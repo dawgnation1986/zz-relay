@@ -376,6 +376,11 @@
                 state.quotaPerUsd = data.quota_per_usd || state.quotaPerUsd;
                 state.usdCnyRate = Number(data.usd_cny_rate || state.usdCnyRate || 7.2);
                 localStorage.setItem('zz_token', data.token);
+                api.get('/me').then(({ data: me }) => {
+                    state.quotaPerCny = Number(me.quota_per_cny || state.quotaPerCny || 70000);
+                    state.announcementUnread = Number(me.announcement_unread || 0);
+                    state.pendingInvoices = Number(me.pending_invoices || 0);
+                }).catch(() => {});
             }
 
             function oauth(provider) {
