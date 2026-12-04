@@ -176,7 +176,9 @@ class InvoiceReceiptService
     {
         $candidates = [
             storage_path('fonts/simhei.ttf'),
+            public_path('assets/simhei.ttf'),
             storage_path('fonts/NotoSansSC-Regular.otf'),
+            public_path('assets/NotoSansSC-Regular.otf'),
             'C:\\Windows\\Fonts\\simhei.ttf',
             'C:\\Windows\\Fonts\\msyh.ttc',
             '/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc',
