@@ -9,6 +9,7 @@ use App\Models\RelayLog;
 use App\Models\Setting;
 use App\Models\Token;
 use App\Models\User;
+use App\Services\BalanceAlertService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
@@ -75,7 +76,7 @@ class DashboardController extends Controller
         ]);
     }
 
-    public function admin(Request $request): JsonResponse
+    public function admin(Request $request, BalanceAlertService $balances): JsonResponse
     {
         $start = Carbon::today()->subDays(6);
         $base = RelayLog::query();
@@ -161,6 +162,8 @@ class DashboardController extends Controller
                 'status' => $channel->status,
                 'auto_disabled' => $channel->auto_disabled,
                 'balance' => $channel->balance,
+                'balance_currency' => $channel->balance_currency ?: 'CNY',
+                'balance_expires_at' => $channel->balance_expires_at?->toDateTimeString(),
                 'test_result' => $channel->test_result,
                 'tested_at' => $channel->tested_at?->toDateTimeString(),
                 'fail_count' => $channel->fail_count,
@@ -169,6 +172,7 @@ class DashboardController extends Controller
         return response()->json([
             'users' => User::query()->count(),
             'channel_count' => Channel::query()->where('status', true)->count(),
+            'balance_summary' => $balances->summary(),
             'total_requests' => (int) ($totals->requests ?? 0),
             'total_quota' => (int) ($totals->quota ?? 0),
             'total_tokens' => (int) ($totals->tokens ?? 0),

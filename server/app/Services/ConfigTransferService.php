@@ -40,12 +40,17 @@ class ConfigTransferService
         'oauth_google_client_id' => '',
         'oauth_google_client_secret' => '',
         'mail_host' => '',
+        'mail_provider' => 'custom',
         'mail_port' => '587',
         'mail_encryption' => 'tls',
         'mail_username' => '',
         'mail_password' => '',
         'mail_from_address' => '',
         'mail_from_name' => '',
+        'balance_alert_enabled' => '0',
+        'balance_alert_threshold' => '5',
+        'balance_expiry_warning_days' => '7',
+        'balance_alert_emails' => '',
         'payment_enabled' => '0',
         'payment_gateway' => 'https://pay.cyru.cn',
         'payment_pid' => '',
@@ -99,6 +104,9 @@ class ConfigTransferService
                 'weight' => $channel->weight,
                 'priority' => $channel->priority,
                 'status' => (bool) $channel->status,
+                'balance' => $channel->balance,
+                'balance_currency' => $channel->balance_currency ?: 'CNY',
+                'balance_expires_at' => $channel->balance_expires_at?->toDateTimeString(),
             ];
         })->values()->all();
 
@@ -188,7 +196,14 @@ class ConfigTransferService
                     'weight' => max(1, (int) ($item['weight'] ?? 1)),
                     'priority' => max(0, (int) ($item['priority'] ?? 0)),
                     'status' => (bool) ($item['status'] ?? true),
+                    'balance_currency' => (string) ($item['balance_currency'] ?? 'CNY'),
+                    'balance_expires_at' => $item['balance_expires_at'] ?? null,
                 ];
+
+                if (array_key_exists('balance', $item)) {
+                    $payload['balance'] = $item['balance'];
+                    $payload['balance_updated_at'] = now();
+                }
 
                 $apiKey = trim((string) ($item['api_key'] ?? ''));
                 if ($apiKey !== '') {

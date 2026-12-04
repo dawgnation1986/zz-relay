@@ -234,17 +234,22 @@ class ChannelController extends Controller
 
     private function validateData(Request $request, ?Channel $channel = null): array
     {
+        $required = $channel ? 'sometimes' : 'required';
+
         $data = $request->validate([
-            'name' => ['required', 'string', 'max:80'],
+            'name' => [$required, 'string', 'max:80'],
             'provider' => ['nullable', 'string', 'max:40'],
-            'type' => ['required', Rule::in(['openai', 'azure', 'anthropic', 'gemini', 'openai_compatible'])],
-            'base_url' => ['required', 'string', 'max:255'],
+            'type' => [$required, Rule::in(['openai', 'azure', 'anthropic', 'gemini', 'openai_compatible'])],
+            'base_url' => [$required, 'string', 'max:255'],
             'api_key' => [$channel ? 'nullable' : 'required', 'string'],
-            'models' => ['required', 'string'],
+            'models' => [$required, 'string'],
             'model_mapping' => ['nullable', 'string'],
             'weight' => ['nullable', 'integer', 'min:1', 'max:100'],
             'priority' => ['nullable', 'integer', 'min:0', 'max:9999'],
             'status' => ['nullable', 'boolean'],
+            'balance' => ['nullable', 'numeric', 'min:0'],
+            'balance_currency' => ['nullable', 'string', 'max:8'],
+            'balance_expires_at' => ['nullable', 'date'],
             'sync_prices' => ['nullable', 'boolean'],
         ]);
 
@@ -258,9 +263,16 @@ class ChannelController extends Controller
             }
         }
 
-        $data['weight'] = $data['weight'] ?? 1;
-        $data['priority'] = $data['priority'] ?? 0;
-        $data['status'] = $data['status'] ?? true;
+        if (! $channel) {
+            $data['weight'] = $data['weight'] ?? 1;
+            $data['priority'] = $data['priority'] ?? 0;
+            $data['status'] = $data['status'] ?? true;
+            $data['balance_currency'] = $data['balance_currency'] ?? 'CNY';
+        }
+
+        if (array_key_exists('balance', $data)) {
+            $data['balance_updated_at'] = now();
+        }
 
         return $data;
     }

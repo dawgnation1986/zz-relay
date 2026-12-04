@@ -3,6 +3,7 @@
 namespace App\Console\Commands;
 
 use App\Models\Channel;
+use App\Services\BalanceAlertService;
 use App\Services\ChannelHealthService;
 use Illuminate\Console\Command;
 
@@ -12,7 +13,7 @@ class CheckChannels extends Command
 
     protected $description = '检查上游渠道连通性、刷新余额，连续失败自动停用';
 
-    public function handle(ChannelHealthService $health): int
+    public function handle(ChannelHealthService $health, BalanceAlertService $balances): int
     {
         $query = Channel::query()->orderBy('id');
         if ($this->option('id')) {
@@ -35,6 +36,11 @@ class CheckChannels extends Command
                 $channel->id,
                 $result['message']
             ));
+        }
+
+        $alert = $balances->check();
+        if ($alert['enabled']) {
+            $this->line($alert['message']);
         }
 
         return self::SUCCESS;

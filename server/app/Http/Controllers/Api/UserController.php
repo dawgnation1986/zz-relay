@@ -3,9 +3,13 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Models\PaymentOrder;
+use App\Models\RelayLog;
+use App\Models\Token;
 use App\Models\User;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Carbon;
 use Illuminate\Validation\Rule;
 
 class UserController extends Controller
@@ -99,7 +103,120 @@ class UserController extends Controller
 
     public function show(User $user): JsonResponse
     {
-        return response()->json(['data' => $user->toPublicArray()]);
+        $start = Carbon::today()->subDays(6);
+        $base = RelayLog::query()->where('user_id', $user->id);
+
+        $totals = (clone $base)
+            ->selectRaw('COUNT(*) as requests, COALESCE(SUM(quota),0) as quota, COALESCE(SUM(total_tokens),0) as tokens')
+            ->first();
+        $todayStart = Carbon::today();
+        $today = (clone $base)
+            ->where('created_at', '>=', $todayStart)
+            ->selectRaw('COUNT(*) as requests, COALESCE(SUM(quota),0) as quota, COALESCE(SUM(total_tokens),0) as tokens')
+            ->first();
+
+        $seriesRows = (clone $base)
+            ->where('created_at', '>=', $start)
+            ->selectRaw('DATE(created_at) as d, COUNT(*) as requests, COALESCE(SUM(quota),0) as quota, COALESCE(SUM(total_tokens),0) as tokens')
+            ->groupBy('d')
+            ->get()
+            ->keyBy('d');
+
+        $series = [];
+        for ($i = 6; $i >= 0; $i--) {
+            $date = Carbon::today()->subDays($i)->toDateString();
+            $row = $seriesRows->get($date);
+            $series[] = [
+                'date' => $date,
+                'requests' => (int) ($row->requests ?? 0),
+                'quota' => (int) ($row->quota ?? 0),
+                'tokens' => (int) ($row->tokens ?? 0),
+            ];
+        }
+
+        $models = (clone $base)
+            ->where('created_at', '>=', $start)
+            ->selectRaw('model, COUNT(*) as requests, COALESCE(SUM(quota),0) as quota')
+            ->groupBy('model')
+            ->orderByDesc('requests')
+            ->limit(8)
+            ->get()
+            ->map(fn ($row) => [
+                'model' => $row->model,
+                'requests' => (int) $row->requests,
+                'quota' => (int) $row->quota,
+            ]);
+
+        $recent = (clone $base)->with(['channel', 'token'])->orderByDesc('id')->limit(10)->get()->map->toApiArray();
+
+        $tokens = Token::query()
+            ->where('user_id', $user->id)
+            ->orderByDesc('id')
+            ->limit(30)
+            ->get()
+            ->map(fn (Token $token) => [
+                'id' => $token->id,
+                'name' => $token->name,
+                'key' => $this->maskKey((string) $token->key),
+                'quota_limit' => $token->unlimited ? null : $token->quota_limit,
+                'used_quota' => $token->used_quota,
+                'unlimited' => $token->unlimited,
+                'status' => $token->status,
+                'expires_at' => $token->expires_at?->toDateTimeString(),
+                'last_used_at' => $token->last_used_at?->toDateTimeString(),
+                'created_at' => $token->created_at?->toDateTimeString(),
+            ]);
+
+        $orders = PaymentOrder::query()
+            ->where('user_id', $user->id)
+            ->orderByDesc('id')
+            ->limit(20)
+            ->get()
+            ->map->toAdminArray();
+
+        $orderSummary = PaymentOrder::query()
+            ->where('user_id', $user->id)
+            ->selectRaw("COUNT(*) as count, COALESCE(SUM(amount),0) as amount, COALESCE(SUM(CASE WHEN status = 'delivered' THEN quota ELSE 0 END),0) as quota")
+            ->first();
+
+        return response()->json([
+            'data' => array_merge($user->toPublicArray(), [
+                'last_login_ip' => $user->last_login_ip,
+                'stats' => [
+                    'total_requests' => (int) ($totals->requests ?? 0),
+                    'total_quota' => (int) ($totals->quota ?? 0),
+                    'total_tokens' => (int) ($totals->tokens ?? 0),
+                    'today' => [
+                        'requests' => (int) ($today->requests ?? 0),
+                        'quota' => (int) ($today->quota ?? 0),
+                        'tokens' => (int) ($today->tokens ?? 0),
+                    ],
+                    'series' => $series,
+                    'models' => $models,
+                    'recent' => $recent,
+                    'token_count' => Token::query()->where('user_id', $user->id)->count(),
+                    'orders' => [
+                        'count' => (int) ($orderSummary->count ?? 0),
+                        'amount' => (float) ($orderSummary->amount ?? 0),
+                        'quota' => (int) ($orderSummary->quota ?? 0),
+                    ],
+                ],
+                'tokens' => $tokens,
+                'orders' => $orders,
+            ]),
+        ]);
+    }
+
+    private function maskKey(string $key): string
+    {
+        if ($key === '') {
+            return '';
+        }
+        if (strlen($key) <= 12) {
+            return substr($key, 0, 4).'****';
+        }
+
+        return substr($key, 0, 8).'****'.substr($key, -4);
     }
 
     public function update(Request $request, User $user): JsonResponse

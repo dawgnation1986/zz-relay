@@ -94,6 +94,8 @@ class ChannelHealthService
             $url = preg_replace('#/(v1|compatible-mode/v1)$#i', '', $base).'/v1/user/info';
         } elseif ($channel->provider === 'deepseek') {
             $url = preg_replace('#/v1$#i', '', $base).'/user/balance';
+        } elseif ($channel->provider === 'openrouter') {
+            $url = preg_replace('#/v1$#i', '', $base).'/api/v1/credits';
         }
 
         if (! $url) {
@@ -126,12 +128,32 @@ class ChannelHealthService
         }
 
         $body = json_decode($raw, true);
+
+        if ($channel->provider === 'openrouter' && is_array($body['data'] ?? null)) {
+            $total = $body['data']['total_credits'] ?? null;
+            $usage = $body['data']['total_usage'] ?? null;
+            if (is_numeric($total)) {
+                $value = (float) $total - (is_numeric($usage) ? (float) $usage : 0);
+                $channel->forceFill([
+                    'balance' => $value,
+                    'balance_currency' => 'USD',
+                    'balance_updated_at' => now(),
+                ])->save();
+
+                return $value;
+            }
+        }
+
         $value = $this->findBalance($body);
         if ($value === null) {
             return null;
         }
 
-        $channel->forceFill(['balance' => $value])->save();
+        $channel->forceFill([
+            'balance' => $value,
+            'balance_currency' => $channel->provider === 'deepseek' ? 'CNY' : ($channel->balance_currency ?: 'CNY'),
+            'balance_updated_at' => now(),
+        ])->save();
 
         return $value;
     }

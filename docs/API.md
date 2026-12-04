@@ -191,8 +191,9 @@ Node 代理在 WebSocket upgrade 时调用内部解析接口，找到支持 Open
 
 - 令牌支持 `rpm_limit`、`tpm_limit`、`concurrency_limit`，`0` 表示不限制；计数在 `rate_limit_counters` 表里原子累加，跨 PHP worker 生效。
 - `POST /api/admin/channels/{id}/health` 手动检查单个渠道并刷新余额；`POST /api/admin/channels/health/all` 检查全部。
-- `php artisan channels:health` 可在命令行执行；Node 代理每 10 分钟自动执行一次，连续失败 3 次自动停用渠道。
-- 渠道表新增 `fail_count`、`last_error`、`auto_disabled`、`balance` 字段，后台渠道页会显示失败次数和余额。
+- `php artisan channels:health` 可在命令行执行；Node 代理每 10 分钟自动执行一次，连续失败 3 次自动停用渠道，并顺带检查 API 余额预警。
+- 渠道表新增 `fail_count`、`last_error`、`auto_disabled`、`balance`、`balance_currency`、`balance_expires_at`、`balance_updated_at`、`balance_alert_at`、`balance_alert_type` 字段，后台渠道页会显示失败次数和余额。
+- DeepSeek、OpenRouter 支持自动查询余额；硅基流动等没有公开余额接口的渠道由管理员在后台手动维护余额和到期时间。
 
 ## 二、控制台接口
 
@@ -229,16 +230,22 @@ Node 代理在 WebSocket upgrade 时调用内部解析接口，找到支持 Open
 | POST | `/api/admin/config/import` | 导入配置 JSON |
 | GET | `/api/admin/dashboard` | 管理员仪表盘，含今日收入、待处理订单、成功率、最近充值订单、渠道健康 |
 | GET/POST/PUT/DELETE | `/api/admin/users` | 用户管理，支持 `search`、`role` 筛选 |
+| GET | `/api/admin/users/{id}` | 用户详情 dashboard：余额、用量、近 7 天、令牌、订单、最近调用 |
 | GET | `/api/admin/users/export` | 按当前筛选导出用户 CSV |
 | POST | `/api/admin/users/{id}/quota` | 调整额度（`delta` 正负均可） |
 | GET/POST/PUT/DELETE | `/api/admin/channels` | 渠道管理 |
+| GET | `/api/admin/balances` | API 余额汇总与每个渠道余额明细 |
+| POST | `/api/admin/balances/refresh` | 刷新支持余额接口的渠道余额 |
+| PUT | `/api/admin/balances/channels/{channel}` | 手动修改渠道余额、币种和到期时间 |
+| GET/PUT | `/api/admin/balances/settings` | API 余额预警开关、阈值、提前天数和收件邮箱 |
+| POST | `/api/admin/balances/check-alerts` | 立即检查余额并发送预警邮件 |
 | GET | `/api/admin/providers` | 厂商预设（Base URL、协议、推荐模型） |
 | POST | `/api/admin/channels/probe` | 用 `type/base_url/api_key` 拉取上游模型，可带 `model` 顺带测试 |
 | POST | `/api/admin/channels/probe/test` | 用 `type/base_url/api_key/model` 测试单个模型 |
 | POST | `/api/admin/channels/{id}/test` | 测试已保存渠道连通性 |
 | GET/POST/PUT/DELETE | `/api/admin/prices` | 模型与价格，列表含 `channel_count` |
 | GET/POST/DELETE | `/api/admin/codes` | 兑换码 |
-| GET/PUT | `/api/admin/settings` | 站点设置，含 SMTP 邮件、账号与登录、OAuth 和 `quota_per_usd`（多少额度 = 1 美元） |
+| GET/PUT | `/api/admin/settings` | 站点设置，含 SMTP 邮件及服务商预设、API 余额预警、账号与登录、OAuth 和 `quota_per_usd`（多少额度 = 1 美元） |
 | POST | `/api/admin/settings/test-mail` | 使用当前 SMTP 配置发送测试邮件，body `{"email":"..."}` |
 | GET | `/api/admin/logs` | 全站调用日志 |
 | GET | `/api/admin/logs/export` | 按当前筛选导出调用日志 CSV |
@@ -266,10 +273,20 @@ Node 代理在 WebSocket upgrade 时调用内部解析接口，找到支持 Open
 - 导出文件均为 UTF-8 BOM 的 CSV，可直接用 Excel 打开；金额和额度均为原始数值，不包含公式。
 - 用户仪表盘增加“接入速查”，直接显示当前站点的 `/v1` Base URL、Chat Completions 地址和复制按钮。
 
+### API 余额与预警
+
+- 侧栏「API 余额」页汇总所有渠道的账户余额；仪表盘显示 API 总余额卡片，点击进入明细。
+- 每个渠道记录 `balance`、`balance_currency`、`balance_expires_at`、`balance_updated_at`；DeepSeek、OpenRouter 可自动刷新，其他渠道在「改余额」中手动维护。
+- 预警设置：`balance_alert_enabled`、`balance_alert_threshold`、`balance_expiry_warning_days`、`balance_alert_emails`。
+- 任一渠道低于阈值、余额耗尽、已过期或将在设定天数内到期时，`channels:health` 每 10 分钟检查并发送一封汇总邮件；同一渠道同一类预警 24 小时内不会重复发送。
+- 收件邮箱留空时自动发给管理员邮箱；SMTP 使用「系统设置 → SMTP 邮件」中的配置。
+- SMTP 预设包含 QQ、163、126、Gmail、Outlook、腾讯企业邮、阿里企业邮；QQ 只需填 QQ 号和授权码，保存时自动补 `@qq.com` 并填好主机、端口和 SSL。
+
 ### 配置导入导出
 
 - `GET /api/admin/config/export` 返回带 `Content-Disposition` 的 JSON 文件，包含 `settings`、`secrets`、`channels`、`prices`。
-- `settings` 覆盖站点信息、额度计费、账号与登录、OAuth、SMTP 邮件（`mail_*`）、支付接口（`payment_*`）等全部站点设置；没有保存过的字段也会导出默认值。
+- `settings` 覆盖站点信息、额度计费、账号与登录、OAuth、SMTP 邮件（`mail_*`）、API 余额预警（`balance_alert_*`、`balance_expiry_warning_days`）、支付接口（`payment_*`）等全部站点设置；没有保存过的字段也会导出默认值。
+- 渠道导出包含 `balance`、`balance_currency`、`balance_expires_at`，换服务器后余额和到期时间一起恢复。
 - `POST /api/admin/config/import` 接收同一份 JSON，覆盖同名渠道/模型/设置，并重新加密支付密钥、OAuth Secret 和 SMTP 密码。
 - `settings` 不包含密钥；密钥单独放在 `secrets` 中（`payment_key`、`oauth_*_client_secret`、`mail_password`），导入时用新服务器的 `APP_KEY` 重新加密，所以换服务器也能用。
 - 导出文件包含上游 API Key、支付密钥和 SMTP 密码，只能保存在安全位置。

@@ -8,8 +8,9 @@ class Channel extends Model
 {
     protected $fillable = [
         'name', 'provider', 'type', 'base_url', 'api_key', 'models', 'model_mapping',
-        'weight', 'priority', 'status', 'balance', 'tested_at', 'test_result',
-        'fail_count', 'last_error', 'auto_disabled',
+        'weight', 'priority', 'status', 'balance', 'balance_currency', 'balance_expires_at',
+        'balance_updated_at', 'balance_alert_at', 'balance_alert_type',
+        'tested_at', 'test_result', 'fail_count', 'last_error', 'auto_disabled',
     ];
 
     protected $hidden = ['api_key'];
@@ -24,6 +25,9 @@ class Channel extends Model
             'weight' => 'integer',
             'priority' => 'integer',
             'balance' => 'decimal:4',
+            'balance_expires_at' => 'datetime',
+            'balance_updated_at' => 'datetime',
+            'balance_alert_at' => 'datetime',
             'tested_at' => 'datetime',
         ];
     }
@@ -89,6 +93,11 @@ class Channel extends Model
             'priority' => $this->priority,
             'status' => $this->status,
             'balance' => $this->balance,
+            'balance_currency' => $this->balance_currency ?: 'CNY',
+            'balance_expires_at' => $this->balance_expires_at?->toDateTimeString(),
+            'balance_updated_at' => $this->balance_updated_at?->toDateTimeString(),
+            'balance_alert_at' => $this->balance_alert_at?->toDateTimeString(),
+            'balance_alert_type' => $this->balance_alert_type,
             'tested_at' => $this->tested_at?->toDateTimeString(),
             'test_result' => $this->test_result,
             'fail_count' => $this->fail_count,

@@ -44,6 +44,10 @@ MAIL_FROM_NAME=ZZ中转站
 
 后台「系统设置 → SMTP 邮件」保存后会覆盖 `.env` 的 `MAIL_*` 配置；SMTP 主机留空时继续使用 `.env`。修改后可在同一面板发送测试邮件。
 
+SMTP 面板提供服务商预设：QQ、163、126、Gmail、Outlook、腾讯企业邮、阿里企业邮。选 QQ 只需填 QQ 号和授权码，主机、465 端口和 SSL 会自动填好，保存时自动补 `@qq.com`。
+
+同一页下方可开启「API 余额预警」，侧栏「API 余额」页可查看每个上游渠道余额、手动改余额和立即检查。Node 代理每 10 分钟执行一次 `channels:health`，会顺带检查余额并发送预警邮件；用 Nginx + PHP-FPM 部署时，需要另配 cron 执行 `php artisan schedule:run`，或常驻 `php artisan schedule:work`。
+
 创建数据库并初始化：
 
 ```bash

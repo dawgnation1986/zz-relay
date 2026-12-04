@@ -402,7 +402,7 @@
             </div>
 
             <div class="stat-grid">
-                <div class="stat-card" v-for="card in cards" :key="card.label">
+                <div class="stat-card" v-for="card in cards" :key="card.label" :class="{ 'stat-clickable': card.to }" @click="card.to ? go(card.to) : null">
                     <div class="stat-icon"><el-icon><component :is="card.icon" /></el-icon></div>
                     <div class="stat-main">
                         <div class="label">{{ card.label }}</div>
@@ -495,6 +495,7 @@
                             <div class="channel-health-main">
                                 <b>{{ ch.name }}</b>
                                 <small>{{ ch.tested_at || '尚未检查' }}<span v-if="ch.test_result"> · {{ ch.test_result }}</span></small>
+                                <small>余额 {{ balanceText(ch.balance, ch.balance_currency) }}</small>
                             </div>
                             <el-tag :type="ch.status ? 'success' : 'danger'" size="small">{{ ch.status ? '启用' : '停用' }}</el-tag>
                         </div>
@@ -547,12 +548,19 @@
                 success_rate: 100,
                 recent_orders: [],
                 channel_health: [],
+                balance_summary: { total: 0, currency: 'CNY', known_count: 0, low_count: 0, expired_count: 0, expiring_count: 0, channels: [] },
                 token_count: 0,
             });
             let chart = null;
             const isAdmin = computed(() => state.user && state.user.role === 'admin');
             const adminView = computed(() => siteMode && isAdmin.value);
             const baseUrl = computed(() => location.origin + '/v1');
+
+            function balanceText(value, currency) {
+                const num = Number(value || 0);
+                const symbol = String(currency || 'CNY').toUpperCase() === 'USD' ? '$' : '¥';
+                return symbol + num.toFixed(2);
+            }
 
             function paymentStatusText(value) {
                 return { pending: '待支付', paid: '已支付', delivered: '已到账', closed: '已关闭' }[value] || value;
@@ -566,6 +574,7 @@
                     return [
                         { label: '用户总数', value: fmt(data.users), sub: '注册账号数', icon: 'User' },
                         { label: '启用渠道', value: fmt(data.channel_count), sub: '当前可用上游', icon: 'Connection' },
+                        { label: 'API 总余额', value: data.balance_summary && data.balance_summary.known_count ? balanceText(data.balance_summary.total, data.balance_summary.currency) : '未填写', sub: data.balance_summary && data.balance_summary.known_count ? ('低余额 ' + fmt(data.balance_summary.low_count) + ' / 已过期 ' + fmt(data.balance_summary.expired_count) + ' · 点击查看') : '尚未填写渠道余额 · 点击去填写', icon: 'Wallet', to: '/balances' },
                         { label: '今日请求', value: fmt(data.today.requests), sub: '今日 Token ' + fmt(data.today.tokens), icon: 'DataLine' },
                         { label: '今日消耗', value: usd(data.today.quota), sub: '累计 ' + usd(data.total_quota), icon: 'Wallet' },
                         { label: '今日收入', value: '¥' + Number(data.today_revenue || 0).toFixed(2), sub: '已到账 ' + fmt(data.today_orders) + ' 笔', icon: 'Coin' },
@@ -658,7 +667,7 @@
                 }
             });
 
-            return { ...common(), loading, data, cards, isAdmin, adminView, baseUrl, paymentStatusText, paymentStatusType, chartEl, load };
+            return { ...common(), loading, data, cards, isAdmin, adminView, baseUrl, balanceText, paymentStatusText, paymentStatusType, chartEl, load };
         },
     };
 
@@ -672,6 +681,7 @@
                 <el-button @click="load">查询</el-button>
                 <span class="spacer"></span>
                 <el-button :loading="healthAllLoading" @click="healthAll">全部健康检查</el-button>
+                <el-button :loading="balanceRefreshing" @click="refreshBalances">刷新上游余额</el-button>
                 <el-button type="primary" @click="openCreate">新建渠道</el-button>
             </div>
 
@@ -705,6 +715,14 @@
                     </el-table-column>
                     <el-table-column label="权重/优先级" width="105" align="center">
                         <template #default="{ row }">{{ row.weight }} / {{ row.priority }}</template>
+                    </el-table-column>
+                    <el-table-column label="账户余额" width="150">
+                        <template #default="{ row }">
+                            <div>{{ moneyText(row.balance, row.balance_currency) }}</div>
+                            <div class="muted" style="font-size: 11px">
+                                {{ row.balance_expires_at ? '到期 ' + row.balance_expires_at.slice(0, 10) : '未设到期' }}
+                            </div>
+                        </template>
                     </el-table-column>
                     <el-table-column label="状态" width="80" align="center">
                         <template #default="{ row }">
@@ -819,6 +837,23 @@
                             <el-input-number v-model="form.priority" :min="0" :max="9999" style="width: 100%" />
                         </el-form-item>
                     </div>
+                    <div class="form-grid">
+                        <el-form-item label="账户余额">
+                            <el-input-number v-model="form.balance" :min="0" :precision="4" :step="1" style="width: 100%" />
+                        </el-form-item>
+                        <el-form-item label="余额币种">
+                            <el-select v-model="form.balance_currency" style="width: 100%">
+                                <el-option label="人民币 CNY" value="CNY" />
+                                <el-option label="美元 USD" value="USD" />
+                            </el-select>
+                        </el-form-item>
+                    </div>
+                    <el-form-item label="余额到期">
+                        <el-date-picker v-model="form.balance_expires_at" type="datetime" value-format="YYYY-MM-DD HH:mm:ss" placeholder="可选，用于到期预警" style="width: 100%" />
+                        <div class="hint">
+                            硅基流动等没有公开余额接口的渠道请手动填写；DeepSeek、OpenRouter 点「刷新上游余额」可自动读取。余额低于预警线或临近到期时发送邮件。
+                        </div>
+                    </el-form-item>
                     <el-form-item label="启用">
                         <el-switch v-model="form.status" />
                     </el-form-item>
@@ -859,9 +894,21 @@
                 priority: 0,
                 status: true,
                 sync_prices: true,
+                balance: null,
+                balance_currency: 'CNY',
+                balance_expires_at: '',
             });
 
             const currentProvider = computed(() => providers.value.find((item) => item.id === form.provider) || null);
+            const balanceRefreshing = ref(false);
+
+            const moneyText = (value, currency) => {
+                if (value === null || value === undefined || value === '') {
+                    return '未填写';
+                }
+                const symbol = String(currency || 'CNY').toUpperCase() === 'USD' ? '$' : '¥';
+                return symbol + Number(value).toFixed(4);
+            };
 
             const typeLabels = {
                 openai: 'OpenAI',
@@ -1043,6 +1090,9 @@
                     priority: 0,
                     status: true,
                     sync_prices: true,
+                    balance: null,
+                    balance_currency: 'CNY',
+                    balance_expires_at: '',
                 });
                 dialog.value = true;
             }
@@ -1065,6 +1115,9 @@
                     priority: row.priority,
                     status: row.status,
                     sync_prices: false,
+                    balance: row.balance === null || row.balance === undefined ? null : Number(row.balance),
+                    balance_currency: row.balance_currency || 'CNY',
+                    balance_expires_at: row.balance_expires_at || '',
                 });
                 selectedModels.value = models.filter((item) => item !== '*');
                 testModel.value = selectedModels.value[0] || '';
@@ -1157,6 +1210,25 @@
                 }
             }
 
+            async function refreshBalances() {
+                balanceRefreshing.value = true;
+                try {
+                    const { data } = await api.post('/admin/balances/refresh');
+                    const refreshed = (data.data && data.data.refreshed) || [];
+                    const failed = (data.data && data.data.failed) || [];
+                    if (failed.length) {
+                        ElMessage.warning('余额刷新完成，' + refreshed.length + ' 个成功，' + failed.length + ' 个未返回余额');
+                    } else {
+                        ElMessage.success('已刷新 ' + refreshed.length + ' 个渠道余额');
+                    }
+                    await load();
+                } catch (e) {
+                    ElMessage.error(errMsg(e, '刷新余额失败'));
+                } finally {
+                    balanceRefreshing.value = false;
+                }
+            }
+
             async function remove(row) {
                 try {
                     await ElMessageBox.confirm('确定删除渠道「' + row.name + '」吗？', '删除确认', { type: 'warning' });
@@ -1187,6 +1259,8 @@
                 testingId,
                 healthId,
                 healthAllLoading,
+                balanceRefreshing,
+                moneyText,
                 providers,
                 availableModels,
                 selectedModels,
@@ -1431,6 +1505,316 @@
         },
     };
 
+    /* ================= API 余额 ================= */
+
+    const BalancesPage = {
+        template: `
+        <div>
+            <div class="welcome">
+                <div class="welcome-copy">
+                    <h2>API 余额</h2>
+                    <p>汇总所有上游渠道的账户余额，低于预警线或临近到期时发送邮件。当前预警阈值 {{ moneyText(summary.threshold, 'CNY') }}，提前 {{ summary.warning_days }} 天提醒。</p>
+                </div>
+                <div class="welcome-actions">
+                    <el-button :loading="refreshing" @click="refresh">刷新上游余额</el-button>
+                    <el-button @click="openSettings">预警设置</el-button>
+                    <el-button type="primary" @click="checkNow">立即检查并发送</el-button>
+                </div>
+            </div>
+
+            <div class="stat-grid">
+                <div class="stat-card">
+                    <div class="stat-icon"><el-icon><Wallet /></el-icon></div>
+                    <div class="stat-main">
+                        <div class="label">API 总余额</div>
+                        <div class="value">{{ summary.known_count ? moneyText(summary.total, summary.currency) : '未填写' }}</div>
+                        <div class="sub">{{ summary.known_count ? summary.count + ' 个渠道，按填写币种汇总' : '点击下方「改余额」填写' }}</div>
+                    </div>
+                </div>
+                <div class="stat-card">
+                    <div class="stat-icon"><el-icon><WarningFilled /></el-icon></div>
+                    <div class="stat-main">
+                        <div class="label">低余额渠道</div>
+                        <div class="value">{{ summary.low_count }}</div>
+                        <div class="sub">低于 {{ moneyText(summary.threshold, 'CNY') }} 的渠道</div>
+                    </div>
+                </div>
+                <div class="stat-card">
+                    <div class="stat-icon"><el-icon><Clock /></el-icon></div>
+                    <div class="stat-main">
+                        <div class="label">即将到期</div>
+                        <div class="value">{{ summary.expiring_count }}</div>
+                        <div class="sub">未来 {{ summary.warning_days }} 天内到期</div>
+                    </div>
+                </div>
+                <div class="stat-card">
+                    <div class="stat-icon"><el-icon><CircleCloseFilled /></el-icon></div>
+                    <div class="stat-main">
+                        <div class="label">已过期</div>
+                        <div class="value">{{ summary.expired_count }}</div>
+                        <div class="sub">需要尽快续期或更换 Key</div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="panel">
+                <div class="panel-title">
+                    <span>渠道余额明细</span>
+                    <span class="muted">{{ settings.enabled ? '余额预警已开启' : '余额预警未开启' }} · 邮件收件人 {{ settings.recipients && settings.recipients.length ? settings.recipients.join('、') : '管理员邮箱' }}</span>
+                </div>
+                <el-table :data="summary.channels" v-loading="loading" empty-text="还没有上游渠道">
+                    <el-table-column label="渠道" min-width="170">
+                        <template #default="{ row }">
+                            <b>{{ row.name }}</b>
+                            <div class="muted" style="font-size: 11px">{{ row.provider || '自定义' }} · #{{ row.id }}</div>
+                        </template>
+                    </el-table-column>
+                    <el-table-column label="余额" width="150" align="right">
+                        <template #default="{ row }">
+                            <b>{{ moneyText(row.balance, row.currency) }}</b>
+                            <div class="muted" style="font-size: 11px">{{ row.can_refresh ? '支持自动刷新' : '手动维护' }}</div>
+                        </template>
+                    </el-table-column>
+                    <el-table-column label="到期时间" width="180">
+                        <template #default="{ row }">
+                            <div>{{ row.expires_at || '未设置' }}</div>
+                            <div class="muted" style="font-size: 11px">{{ expireText(row) }}</div>
+                        </template>
+                    </el-table-column>
+                    <el-table-column label="状态" width="120">
+                        <template #default="{ row }">
+                            <el-tag :type="alertType(row)" size="small">{{ row.alert_label }}</el-tag>
+                        </template>
+                    </el-table-column>
+                    <el-table-column label="最近更新" width="170">
+                        <template #default="{ row }">{{ row.updated_at || row.tested_at || '尚未刷新' }}</template>
+                    </el-table-column>
+                    <el-table-column label="操作" width="110" fixed="right">
+                        <template #default="{ row }">
+                            <el-button link type="primary" @click="openBalance(row)">改余额</el-button>
+                        </template>
+                    </el-table-column>
+                </el-table>
+            </div>
+
+            <el-dialog v-model="dialog" title="修改渠道余额" width="480px" destroy-on-close>
+                <el-form label-width="90px">
+                    <el-form-item label="渠道">
+                        <span>{{ editingChannel ? editingChannel.name : '' }}</span>
+                    </el-form-item>
+                    <el-form-item label="余额">
+                        <el-input-number v-model="form.balance" :min="0" :precision="4" :step="1" style="width: 100%" />
+                    </el-form-item>
+                    <el-form-item label="币种">
+                        <el-select v-model="form.balance_currency" style="width: 100%">
+                            <el-option label="人民币 CNY" value="CNY" />
+                            <el-option label="美元 USD" value="USD" />
+                        </el-select>
+                    </el-form-item>
+                    <el-form-item label="到期时间">
+                        <el-date-picker v-model="form.balance_expires_at" type="datetime" value-format="YYYY-MM-DD HH:mm:ss" placeholder="可选" style="width: 100%" />
+                    </el-form-item>
+                </el-form>
+                <template #footer>
+                    <el-button @click="dialog = false">取消</el-button>
+                    <el-button type="primary" :loading="saving" @click="saveBalance">保存</el-button>
+                </template>
+            </el-dialog>
+
+            <el-dialog v-model="settingsDialog" title="API 余额预警设置" width="560px" destroy-on-close>
+                <el-form label-width="120px">
+                    <el-form-item label="开启预警">
+                        <el-switch v-model="alertForm.enabled" />
+                        <span class="form-tip">低于阈值、余额耗尽、到期或临近到期时发邮件</span>
+                    </el-form-item>
+                    <el-form-item label="余额阈值">
+                        <el-input-number v-model="alertForm.threshold" :min="0" :precision="2" style="width: 100%" />
+                        <div class="hint">按渠道填写的币种比较；CNY 与 USD 暂不自动换算，建议全部渠道使用同一币种。</div>
+                    </el-form-item>
+                    <el-form-item label="到期提前提醒">
+                        <el-input-number v-model="alertForm.warning_days" :min="0" :max="365" style="width: 100%" />
+                        <span class="form-tip">天</span>
+                    </el-form-item>
+                    <el-form-item label="收件邮箱">
+                        <el-input v-model="alertForm.emails" type="textarea" :rows="2" placeholder="多个邮箱用逗号、分号或空格分隔；留空则发给管理员邮箱" />
+                    </el-form-item>
+                    <div class="hint">邮件通过「系统设置 - SMTP 邮件」中配置的邮箱发送。QQ、163、Gmail 等预设可在那里选择。</div>
+                </el-form>
+                <template #footer>
+                    <el-button @click="settingsDialog = false">取消</el-button>
+                    <el-button type="primary" :loading="settingsSaving" @click="saveSettings">保存设置</el-button>
+                </template>
+            </el-dialog>
+        </div>`,
+        setup() {
+            const loading = ref(true);
+            const refreshing = ref(false);
+            const saving = ref(false);
+            const settingsSaving = ref(false);
+            const dialog = ref(false);
+            const settingsDialog = ref(false);
+            const editingChannel = ref(null);
+            const summary = reactive({
+                total: 0,
+                currency: 'CNY',
+                by_currency: {},
+                count: 0,
+                known_count: 0,
+                low_count: 0,
+                expiring_count: 0,
+                expired_count: 0,
+                threshold: 5,
+                warning_days: 7,
+                alert_enabled: false,
+                channels: [],
+            });
+            const settings = reactive({ enabled: false, threshold: 5, warning_days: 7, emails: '', recipients: [] });
+            const form = reactive({ balance: null, balance_currency: 'CNY', balance_expires_at: '' });
+            const alertForm = reactive({ enabled: false, threshold: 5, warning_days: 7, emails: '' });
+
+            const moneyText = (value, currency) => {
+                if (value === null || value === undefined || value === '') {
+                    return '未填写';
+                }
+                const symbol = String(currency || 'CNY').toUpperCase() === 'USD' ? '$' : '¥';
+                return symbol + Number(value).toFixed(2);
+            };
+
+            const alertType = (row) => row.expired ? 'danger' : row.low ? 'warning' : row.expiring ? 'warning' : 'success';
+
+            const expireText = (row) => {
+                if (!row.expires_at) {
+                    return '未设置到期时间';
+                }
+                const diff = new Date(String(row.expires_at).replace(' ', 'T')).getTime() - Date.now();
+                const days = Math.ceil(diff / 86400000);
+                if (days < 0) {
+                    return '已过期 ' + Math.abs(days) + ' 天';
+                }
+                if (days === 0) {
+                    return '今天到期';
+                }
+                return days + ' 天后到期';
+            };
+
+            async function load() {
+                loading.value = true;
+                try {
+                    const { data } = await api.get('/admin/balances');
+                    Object.assign(summary, data.data || {});
+                    Object.assign(settings, data.settings || {});
+                } catch (e) {
+                    ElMessage.error(errMsg(e, '加载 API 余额失败'));
+                } finally {
+                    loading.value = false;
+                }
+            }
+
+            async function refresh() {
+                refreshing.value = true;
+                try {
+                    const { data } = await api.post('/admin/balances/refresh');
+                    const result = data.data || {};
+                    const refreshed = (result.refreshed || []).length;
+                    const failed = (result.failed || []).length;
+                    if (failed) {
+                        ElMessage.warning('刷新完成：' + refreshed + ' 个成功，' + failed + ' 个未返回余额');
+                    } else {
+                        ElMessage.success('已刷新 ' + refreshed + ' 个渠道余额');
+                    }
+                    await load();
+                } catch (e) {
+                    ElMessage.error(errMsg(e, '刷新余额失败'));
+                } finally {
+                    refreshing.value = false;
+                }
+            }
+
+            function openBalance(row) {
+                editingChannel.value = row;
+                form.balance = row.balance === null || row.balance === undefined ? null : Number(row.balance);
+                form.balance_currency = row.currency || 'CNY';
+                form.balance_expires_at = row.expires_at || '';
+                dialog.value = true;
+            }
+
+            async function saveBalance() {
+                if (!editingChannel.value) {
+                    return;
+                }
+                saving.value = true;
+                try {
+                    await api.put('/admin/balances/channels/' + editingChannel.value.id, {
+                        balance: form.balance,
+                        balance_currency: form.balance_currency,
+                        balance_expires_at: form.balance_expires_at || null,
+                    });
+                    ElMessage.success('余额已更新');
+                    dialog.value = false;
+                    await load();
+                } catch (e) {
+                    ElMessage.error(errMsg(e));
+                } finally {
+                    saving.value = false;
+                }
+            }
+
+            function openSettings() {
+                alertForm.enabled = !!settings.enabled;
+                alertForm.threshold = Number(settings.threshold || 5);
+                alertForm.warning_days = Number(settings.warning_days || 7);
+                alertForm.emails = settings.emails || '';
+                settingsDialog.value = true;
+            }
+
+            async function saveSettings() {
+                settingsSaving.value = true;
+                try {
+                    const { data } = await api.put('/admin/balances/settings', {
+                        enabled: alertForm.enabled,
+                        threshold: alertForm.threshold,
+                        warning_days: alertForm.warning_days,
+                        emails: alertForm.emails,
+                    });
+                    Object.assign(settings, data.data || {});
+                    ElMessage.success('预警设置已保存');
+                    settingsDialog.value = false;
+                    await load();
+                } catch (e) {
+                    ElMessage.error(errMsg(e));
+                } finally {
+                    settingsSaving.value = false;
+                }
+            }
+
+            async function checkNow() {
+                try {
+                    await ElMessageBox.confirm('会立即检查所有渠道余额，并可能向预警邮箱发送邮件。继续？', '余额预警检查', { type: 'warning' });
+                } catch (e) {
+                    return;
+                }
+                try {
+                    const { data } = await api.post('/admin/balances/check-alerts');
+                    const result = data.data || {};
+                    if (result.sent) {
+                        ElMessage.success(result.message || '预警邮件已发送');
+                    } else if (result.alerts) {
+                        ElMessage.warning(result.message || '有异常渠道，但邮件未发送');
+                    } else {
+                        ElMessage.success(result.message || '没有需要发送的余额预警');
+                    }
+                    await load();
+                } catch (e) {
+                    ElMessage.error(errMsg(e, '检查余额预警失败'));
+                }
+            }
+
+            onMounted(load);
+
+            return { ...common(), loading, refreshing, saving, settingsSaving, dialog, settingsDialog, editingChannel, summary, settings, form, alertForm, moneyText, alertType, expireText, load, refresh, openBalance, saveBalance, openSettings, saveSettings, checkNow };
+        },
+    };
+
     /* ================= 用户管理 ================= */
 
     const UsersPage = {
@@ -1451,7 +1835,11 @@
             <div class="panel">
                 <el-table :data="rows" v-loading="loading" empty-text="暂无用户">
                     <el-table-column prop="id" label="ID" width="60" />
-                    <el-table-column prop="username" label="用户名" min-width="120" />
+                    <el-table-column prop="username" label="用户名" min-width="120">
+                        <template #default="{ row }">
+                            <el-button link type="primary" @click="openDetail(row)">{{ row.username }}</el-button>
+                        </template>
+                    </el-table-column>
                     <el-table-column label="角色" width="90">
                         <template #default="{ row }">
                             <el-tag :type="row.role === 'admin' ? 'danger' : 'info'" size="small">{{ row.role === 'admin' ? '管理员' : '普通用户' }}</el-tag>
@@ -1473,8 +1861,9 @@
                         </template>
                     </el-table-column>
                     <el-table-column prop="created_at" label="注册时间" width="165" />
-                    <el-table-column label="操作" width="215" fixed="right">
+                    <el-table-column label="操作" width="270" fixed="right">
                         <template #default="{ row }">
+                            <el-button link type="primary" @click="openDetail(row)">详情</el-button>
                             <el-button link type="primary" @click="openQuota(row)">调额度</el-button>
                             <el-button link type="primary" @click="openEdit(row)">编辑</el-button>
                             <el-button link type="danger" @click="remove(row)">删除</el-button>
@@ -1485,6 +1874,124 @@
                     <el-pagination layout="total, prev, pager, next" :total="total" :page-size="perPage" :current-page="page" @current-change="onPage" />
                 </div>
             </div>
+
+            <el-drawer v-model="detailOpen" size="76%" :with-header="false" destroy-on-close @closed="disposeDetailChart">
+                <div class="user-detail" v-loading="detailLoading">
+                    <div class="detail-top">
+                        <div class="detail-identity">
+                            <div class="detail-avatar">{{ detail.username ? detail.username.slice(0, 1).toUpperCase() : 'U' }}</div>
+                            <div>
+                                <h2>
+                                    {{ detail.username || '用户详情' }}
+                                    <el-tag :type="detail.role === 'admin' ? 'danger' : 'info'" size="small">{{ detail.role === 'admin' ? '管理员' : '普通用户' }}</el-tag>
+                                    <el-tag :type="detail.status ? 'success' : 'danger'" size="small">{{ detail.status ? '正常' : '已封禁' }}</el-tag>
+                                </h2>
+                                <p>{{ detail.email || '未绑定邮箱' }} · ID {{ detail.id }} · 分组 {{ detail.group || 'default' }} · 注册 {{ detail.created_at || '-' }}</p>
+                            </div>
+                        </div>
+                        <div class="detail-actions">
+                            <el-button @click="openQuota(detail)">调整余额</el-button>
+                            <el-button :type="detail.status ? 'danger' : 'success'" plain @click="toggleDetailStatus">{{ detail.status ? '封禁账户' : '解封账户' }}</el-button>
+                            <el-button @click="editFromDetail">编辑资料</el-button>
+                            <el-button type="danger" plain @click="removeFromDetail">删除账户</el-button>
+                            <el-button @click="detailOpen = false">关闭</el-button>
+                        </div>
+                    </div>
+
+                    <div class="stat-grid detail-stats">
+                        <div class="stat-card">
+                            <div class="stat-icon"><el-icon><Wallet /></el-icon></div>
+                            <div class="stat-main">
+                                <div class="label">当前余额</div>
+                                <div class="value">{{ usd(detail.quota) }}</div>
+                                <div class="sub">已用 {{ usd(detail.used_quota) }}</div>
+                            </div>
+                        </div>
+                        <div class="stat-card">
+                            <div class="stat-icon"><el-icon><DataLine /></el-icon></div>
+                            <div class="stat-main">
+                                <div class="label">累计请求</div>
+                                <div class="value">{{ fmt(detail.stats && detail.stats.total_requests) }}</div>
+                                <div class="sub">累计 Token {{ fmt(detail.stats && detail.stats.total_tokens) }}</div>
+                            </div>
+                        </div>
+                        <div class="stat-card">
+                            <div class="stat-icon"><el-icon><Coin /></el-icon></div>
+                            <div class="stat-main">
+                                <div class="label">累计消耗</div>
+                                <div class="value">{{ usd(detail.stats && detail.stats.total_quota) }}</div>
+                                <div class="sub">今日 {{ usd(detail.stats && detail.stats.today && detail.stats.today.quota) }}</div>
+                            </div>
+                        </div>
+                        <div class="stat-card">
+                            <div class="stat-icon"><el-icon><Key /></el-icon></div>
+                            <div class="stat-main">
+                                <div class="label">令牌数量</div>
+                                <div class="value">{{ fmt(detail.stats && detail.stats.token_count) }}</div>
+                                <div class="sub">充值订单 {{ fmt(detail.stats && detail.stats.orders && detail.stats.orders.count) }} 笔</div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="panel">
+                        <div class="panel-title"><span>近 7 天调用</span><span class="muted">请求数 / 消耗额度</span></div>
+                        <div ref="detailChartEl" class="chart" style="height: 220px"></div>
+                    </div>
+
+                    <div class="panel">
+                        <div class="panel-title"><span>最近调用</span><span class="muted">最新 10 条</span></div>
+                        <el-table :data="(detail.stats && detail.stats.recent) || []" size="small" empty-text="暂无调用记录">
+                            <el-table-column prop="created_at" label="时间" width="165" />
+                            <el-table-column prop="model" label="模型" min-width="150" show-overflow-tooltip />
+                            <el-table-column prop="channel_name" label="渠道" width="120" show-overflow-tooltip />
+                            <el-table-column label="Token" width="120" align="right">
+                                <template #default="{ row }">{{ fmt(row.prompt_tokens) }} / {{ fmt(row.completion_tokens) }}</template>
+                            </el-table-column>
+                            <el-table-column label="消耗" width="100" align="right">
+                                <template #default="{ row }">{{ usd(row.quota) }}</template>
+                            </el-table-column>
+                            <el-table-column label="状态" width="80" align="center">
+                                <template #default="{ row }"><el-tag :type="row.status < 400 ? 'success' : 'danger'" size="small">{{ row.status }}</el-tag></template>
+                            </el-table-column>
+                        </el-table>
+                    </div>
+
+                    <div class="panel">
+                        <div class="panel-title"><span>令牌</span><span class="muted">最多显示 30 个</span></div>
+                        <el-table :data="detail.tokens || []" size="small" empty-text="该用户还没有令牌">
+                            <el-table-column prop="name" label="名称" min-width="140" />
+                            <el-table-column prop="key" label="Key" min-width="170" show-overflow-tooltip />
+                            <el-table-column label="额度" width="120" align="right">
+                                <template #default="{ row }">{{ row.unlimited ? '无限制' : usd(row.quota_limit) }}</template>
+                            </el-table-column>
+                            <el-table-column label="已用" width="110" align="right">
+                                <template #default="{ row }">{{ usd(row.used_quota) }}</template>
+                            </el-table-column>
+                            <el-table-column label="状态" width="80" align="center">
+                                <template #default="{ row }"><el-tag :type="row.status ? 'success' : 'info'" size="small">{{ row.status ? '启用' : '停用' }}</el-tag></template>
+                            </el-table-column>
+                            <el-table-column prop="last_used_at" label="最近使用" width="165" />
+                        </el-table>
+                    </div>
+
+                    <div class="panel">
+                        <div class="panel-title"><span>充值订单</span><span class="muted">最近 20 笔，累计 ¥{{ Number(detail.stats && detail.stats.orders && detail.stats.orders.amount || 0).toFixed(2) }}</span></div>
+                        <el-table :data="detail.orders || []" size="small" empty-text="暂无充值订单">
+                            <el-table-column prop="order_no" label="订单号" min-width="170" show-overflow-tooltip />
+                            <el-table-column label="金额" width="90" align="right">
+                                <template #default="{ row }">¥{{ Number(row.amount).toFixed(2) }}</template>
+                            </el-table-column>
+                            <el-table-column label="到账额度" width="110" align="right">
+                                <template #default="{ row }">{{ usd(row.quota) }}</template>
+                            </el-table-column>
+                            <el-table-column label="状态" width="90">
+                                <template #default="{ row }"><el-tag :type="orderStatusType(row.status)" size="small">{{ orderStatusText(row.status) }}</el-tag></template>
+                            </el-table-column>
+                            <el-table-column prop="created_at" label="创建时间" width="165" />
+                        </el-table>
+                    </div>
+                </div>
+            </el-drawer>
 
             <el-dialog v-model="dialog" :title="editing ? '编辑用户' : '新建用户'" width="560px" destroy-on-close>
                 <el-form label-width="88px">
@@ -1551,6 +2058,33 @@
             const quotaDialog = ref(false);
             const quotaUser = reactive({ id: null, username: '', quota: 0 });
             const quotaDelta = ref(500000);
+            const detailOpen = ref(false);
+            const detailLoading = ref(false);
+            const detailChartEl = ref(null);
+            const detail = reactive({
+                id: null,
+                username: '',
+                email: '',
+                role: 'user',
+                group: 'default',
+                quota: 0,
+                used_quota: 0,
+                status: true,
+                created_at: '',
+                stats: {
+                    total_requests: 0,
+                    total_quota: 0,
+                    total_tokens: 0,
+                    today: { requests: 0, quota: 0, tokens: 0 },
+                    series: [],
+                    token_count: 0,
+                    orders: { count: 0, amount: 0, quota: 0 },
+                    recent: [],
+                },
+                tokens: [],
+                orders: [],
+            });
+            let detailChart = null;
             const form = reactive({ username: '', email: '', password: '', role: 'user', group: 'default', quota: 0, status: true });
 
             async function load() {
@@ -1627,6 +2161,97 @@
                 quotaDialog.value = true;
             }
 
+            async function openDetail(row) {
+                detailOpen.value = true;
+                detail.id = row.id;
+                detail.username = row.username;
+                await loadDetail(row.id);
+            }
+
+            async function loadDetail(id) {
+                detailLoading.value = true;
+                try {
+                    const { data } = await api.get('/admin/users/' + id);
+                    Object.assign(detail, data.data);
+                    await nextTick();
+                    setTimeout(renderDetailChart, 320);
+                } catch (e) {
+                    ElMessage.error(errMsg(e, '加载用户详情失败'));
+                } finally {
+                    detailLoading.value = false;
+                }
+            }
+
+            function renderDetailChart() {
+                if (!detailChartEl.value) {
+                    return;
+                }
+                if (!detailChart) {
+                    detailChart = echarts.init(detailChartEl.value);
+                }
+                const series = (detail.stats && detail.stats.series) || [];
+                detailChart.setOption({
+                    tooltip: { trigger: 'axis' },
+                    legend: { data: ['请求数', '消耗额度'], right: 0, top: 0 },
+                    grid: { left: 44, right: 62, top: 42, bottom: 28 },
+                    xAxis: {
+                        type: 'category',
+                        data: series.map((item) => String(item.date).slice(5)),
+                        axisTick: { show: false },
+                        axisLine: { lineStyle: { color: '#e2e8f0' } },
+                    },
+                    yAxis: [
+                        { type: 'value', splitLine: { lineStyle: { color: '#f1f5f9' } } },
+                        { type: 'value', splitLine: { show: false } },
+                    ],
+                    series: [
+                        { name: '请求数', type: 'bar', barWidth: 16, itemStyle: { color: '#2563eb', borderRadius: [5, 5, 0, 0] }, data: series.map((item) => item.requests) },
+                        { name: '消耗额度', type: 'line', yAxisIndex: 1, smooth: true, symbolSize: 6, itemStyle: { color: '#0ea5e9' }, data: series.map((item) => item.quota) },
+                    ],
+                });
+            }
+
+            function disposeDetailChart() {
+                if (detailChart) {
+                    detailChart.dispose();
+                    detailChart = null;
+                }
+            }
+
+            async function toggleDetailStatus() {
+                const next = !detail.status;
+                try {
+                    await api.put('/admin/users/' + detail.id, { status: next });
+                    detail.status = next;
+                    ElMessage.success(next ? '账户已解封' : '账户已封禁');
+                    await load();
+                } catch (e) {
+                    ElMessage.error(errMsg(e));
+                }
+            }
+
+            function editFromDetail() {
+                detailOpen.value = false;
+                openEdit(detail);
+            }
+
+            async function removeFromDetail() {
+                try {
+                    await ElMessageBox.confirm('确定删除用户「' + detail.username + '」及其令牌吗？该操作不可恢复。', '删除确认', { type: 'warning' });
+                    await api.delete('/admin/users/' + detail.id);
+                    ElMessage.success('已删除');
+                    detailOpen.value = false;
+                    await load();
+                } catch (e) {
+                    if (e !== 'cancel') {
+                        ElMessage.error(errMsg(e));
+                    }
+                }
+            }
+
+            const orderStatusText = (value) => ({ pending: '待支付', paid: '已支付', delivered: '已到账', closed: '已关闭' }[value] || value);
+            const orderStatusType = (value) => ({ pending: 'warning', paid: 'primary', delivered: 'success', closed: 'info' }[value] || 'info');
+
             async function save() {
                 if (!form.username) {
                     return ElMessage.warning('请填写用户名');
@@ -1662,6 +2287,9 @@
                     ElMessage.success('额度已调整');
                     quotaDialog.value = false;
                     await load();
+                    if (detailOpen.value && detail.id === quotaUser.id) {
+                        await loadDetail(detail.id);
+                    }
                 } catch (e) {
                     ElMessage.error(errMsg(e));
                 } finally {
@@ -1693,6 +2321,7 @@
             }
 
             onMounted(load);
+            onUnmounted(disposeDetailChart);
 
             return {
                 ...common(),
@@ -1710,6 +2339,17 @@
                 quotaDialog,
                 quotaUser,
                 quotaDelta,
+                detailOpen,
+                detailLoading,
+                detail,
+                detailChartEl,
+                openDetail,
+                toggleDetailStatus,
+                editFromDetail,
+                removeFromDetail,
+                disposeDetailChart,
+                orderStatusText,
+                orderStatusType,
                 form,
                 load,
                 searchUsers,
@@ -2723,6 +3363,12 @@
             <div class="panel">
                 <div class="panel-title">SMTP 邮件</div>
                 <el-form label-width="130px">
+                    <el-form-item label="服务商预设">
+                        <el-select v-model="form.mail_provider" style="width: 260px" @change="applyMailPreset">
+                            <el-option v-for="item in mailPresetOptions" :key="item.id" :label="item.name" :value="item.id" />
+                        </el-select>
+                        <div class="hint">{{ mailPresetNote }}</div>
+                    </el-form-item>
                     <el-form-item label="SMTP 主机">
                         <el-input v-model="form.mail_host" placeholder="smtp.example.com；留空则继续使用服务器 .env 邮件配置" />
                     </el-form-item>
@@ -2735,14 +3381,16 @@
                         </el-select>
                         <div class="hint">TLS 常用 587，SSL 常用 465；主机留空时使用 .env 的 MAIL_* 配置。</div>
                     </el-form-item>
-                    <el-form-item label="SMTP 用户名">
-                        <el-input v-model="form.mail_username" placeholder="通常是完整邮箱地址" />
+                    <el-form-item :label="mailUsernameLabel">
+                        <el-input v-model="form.mail_username" :placeholder="mailUsernamePlaceholder" />
+                        <div class="hint" v-if="currentMailPreset && currentMailPreset.usernameHint">{{ currentMailPreset.usernameHint }}</div>
                     </el-form-item>
                     <el-form-item label="SMTP 密码">
                         <el-input v-model="form.mail_password" type="password" show-password :placeholder="form.mail_password_set ? '留空表示不修改，当前已设置' : 'SMTP 授权码 / 密码'" />
                     </el-form-item>
                     <el-form-item label="发件人邮箱">
-                        <el-input v-model="form.mail_from_address" placeholder="留空则使用 SMTP 用户名" />
+                        <el-input v-model="form.mail_from_address" :placeholder="mailFromPlaceholder" />
+                        <div class="hint" v-if="currentMailPreset && currentMailPreset.fromHint">{{ currentMailPreset.fromHint }}</div>
                     </el-form-item>
                     <el-form-item label="发件人名称">
                         <el-input v-model="form.mail_from_name" placeholder="例如 ZZ Relay" />
@@ -2752,6 +3400,28 @@
                         <el-input v-model="testEmail" placeholder="测试收件邮箱" style="width: 230px; margin-left: 10px" />
                         <el-button :loading="testing" @click="testMail">发送测试邮件</el-button>
                         <div class="hint">先保存 SMTP 配置，再发送测试邮件。</div>
+                    </el-form-item>
+                </el-form>
+            </div>
+
+            <div class="panel">
+                <div class="panel-title">API 余额预警</div>
+                <el-form label-width="130px">
+                    <el-form-item label="开启余额预警">
+                        <el-switch v-model="form.balance_alert_enabled" />
+                        <span class="form-tip">余额低于阈值、耗尽、到期或临近到期时发送邮件</span>
+                    </el-form-item>
+                    <el-form-item label="余额阈值">
+                        <el-input-number v-model="form.balance_alert_threshold" :min="0" :precision="2" style="width: 200px" />
+                        <span class="form-tip">按渠道填写的币种比较</span>
+                    </el-form-item>
+                    <el-form-item label="到期提前提醒">
+                        <el-input-number v-model="form.balance_expiry_warning_days" :min="0" :max="365" style="width: 200px" />
+                        <span class="form-tip">天</span>
+                    </el-form-item>
+                    <el-form-item label="预警收件邮箱">
+                        <el-input v-model="form.balance_alert_emails" type="textarea" :rows="2" placeholder="多个邮箱用逗号、分号或空格分隔；留空则发给管理员邮箱" />
+                        <div class="hint">渠道余额明细、刷新和立即检查在侧栏「API 余额」页面。</div>
                     </el-form-item>
                 </el-form>
             </div>
@@ -2814,6 +3484,7 @@
                 oauth_google_client_id: '',
                 oauth_google_client_secret: '',
                 mail_host: '',
+                mail_provider: 'custom',
                 mail_port: 587,
                 mail_encryption: 'tls',
                 mail_username: '',
@@ -2821,8 +3492,45 @@
                 mail_password_set: false,
                 mail_from_address: '',
                 mail_from_name: '',
+                balance_alert_enabled: false,
+                balance_alert_threshold: 5,
+                balance_expiry_warning_days: 7,
+                balance_alert_emails: '',
                 announcement: '',
             });
+
+            const mailPresets = [
+                { id: 'custom', name: '自定义 SMTP', host: '', port: 587, encryption: 'tls', note: '手动填写主机、端口和加密方式。' },
+                { id: 'qq', name: 'QQ 邮箱', host: 'smtp.qq.com', port: 465, encryption: 'ssl', suffix: '@qq.com', usernameLabel: 'QQ 号', usernamePlaceholder: '例如 123456789', usernameHint: '只需填写 QQ 号，保存时自动补 @qq.com；密码填 QQ 邮箱设置里生成的 SMTP 授权码。', fromHint: '留空则自动使用该 QQ 邮箱作为发件人。' },
+                { id: '163', name: '网易 163 邮箱', host: 'smtp.163.com', port: 465, encryption: 'ssl', suffix: '@163.com', usernameLabel: '163 账号', usernamePlaceholder: '例如 yourname 或 yourname@163.com', usernameHint: '可只填 @ 前面的账号，保存时自动补 @163.com；密码填客户端授权码。', fromHint: '留空则自动使用该 163 邮箱作为发件人。' },
+                { id: '126', name: '网易 126 邮箱', host: 'smtp.126.com', port: 465, encryption: 'ssl', suffix: '@126.com', usernameLabel: '126 账号', usernamePlaceholder: '例如 yourname 或 yourname@126.com', usernameHint: '可只填 @ 前面的账号，保存时自动补 @126.com；密码填客户端授权码。', fromHint: '留空则自动使用该 126 邮箱作为发件人。' },
+                { id: 'gmail', name: 'Google Gmail', host: 'smtp.gmail.com', port: 587, encryption: 'tls', usernameLabel: 'Gmail 地址', usernamePlaceholder: 'yourname@gmail.com', usernameHint: '需要先在 Google 账号开启两步验证，再生成应用专用密码。', fromHint: '留空则使用 SMTP 用户名。' },
+                { id: 'outlook', name: 'Outlook / Microsoft 365', host: 'smtp.office365.com', port: 587, encryption: 'tls', usernameLabel: '邮箱地址', usernamePlaceholder: 'yourname@outlook.com', usernameHint: '部分账号需要在 Microsoft 账号中开启 SMTP AUTH。', fromHint: '留空则使用 SMTP 用户名。' },
+                { id: 'exmail', name: '腾讯企业邮', host: 'smtp.exmail.qq.com', port: 465, encryption: 'ssl', usernameLabel: '企业邮箱', usernamePlaceholder: 'name@company.com', usernameHint: '填写完整企业邮箱地址，密码为邮箱密码或客户端专用密码。', fromHint: '留空则使用 SMTP 用户名。' },
+                { id: 'aliyun', name: '阿里企业邮', host: 'smtp.qiye.aliyun.com', port: 465, encryption: 'ssl', usernameLabel: '企业邮箱', usernamePlaceholder: 'name@company.com', usernameHint: '填写完整企业邮箱地址，密码为邮箱密码或客户端专用密码。', fromHint: '留空则使用 SMTP 用户名。' },
+            ];
+            const mailPresetOptions = mailPresets.map((item) => ({ id: item.id, name: item.name }));
+            const currentMailPreset = computed(() => mailPresets.find((item) => item.id === form.mail_provider) || mailPresets[0]);
+            const mailPresetNote = computed(() => currentMailPreset.value.note || '');
+            const mailUsernameLabel = computed(() => currentMailPreset.value.usernameLabel || 'SMTP 用户名');
+            const mailUsernamePlaceholder = computed(() => currentMailPreset.value.usernamePlaceholder || '通常是完整邮箱地址');
+            const mailFromPlaceholder = computed(() => currentMailPreset.value.fromHint ? '留空自动使用 SMTP 用户名' : '留空则使用 SMTP 用户名');
+
+            function applyMailPreset() {
+                const preset = currentMailPreset.value;
+                if (!preset || preset.id === 'custom') {
+                    return;
+                }
+                form.mail_host = preset.host;
+                form.mail_port = preset.port;
+                form.mail_encryption = preset.encryption;
+            }
+
+            function detectMailProvider(host) {
+                const normalized = String(host || '').trim().toLowerCase();
+                const hit = mailPresets.find((item) => item.host && item.host === normalized);
+                return hit ? hit.id : 'custom';
+            }
 
             const callbackBase = window.location.origin;
 
@@ -2842,6 +3550,7 @@
                     form.oauth_google_client_id = settings.oauth_google_client_id || '';
                     form.oauth_google_client_secret = settings.oauth_google_client_secret || '';
                     form.mail_host = settings.mail_host || '';
+                    form.mail_provider = settings.mail_provider || detectMailProvider(settings.mail_host);
                     form.mail_port = Number(settings.mail_port || 587);
                     form.mail_encryption = settings.mail_encryption || 'tls';
                     form.mail_username = settings.mail_username || '';
@@ -2849,6 +3558,10 @@
                     form.mail_password_set = !!settings.mail_password_set;
                     form.mail_from_address = settings.mail_from_address || '';
                     form.mail_from_name = settings.mail_from_name || '';
+                    form.balance_alert_enabled = String(settings.balance_alert_enabled || '0') === '1';
+                    form.balance_alert_threshold = Number(settings.balance_alert_threshold || 5);
+                    form.balance_expiry_warning_days = Number(settings.balance_expiry_warning_days || 7);
+                    form.balance_alert_emails = settings.balance_alert_emails || '';
                     testEmail.value = (state.user && state.user.email) || '';
                     form.announcement = settings.announcement || '';
                     state.quotaPerUsd = data.quota_per_usd;
@@ -2863,13 +3576,30 @@
             async function save() {
                 saving.value = true;
                 try {
-                    const hasMailPassword = !!form.mail_password || !!form.mail_password_set;
+                    const payload = { ...form };
+                    delete payload.mail_password_set;
+                    if (payload.mail_password === '') {
+                        delete payload.mail_password;
+                    }
+
+                    const preset = currentMailPreset.value;
+                    if (preset && preset.suffix && payload.mail_username && !String(payload.mail_username).includes('@')) {
+                        payload.mail_username = String(payload.mail_username).trim() + preset.suffix;
+                    }
+                    if (!payload.mail_from_address && payload.mail_username) {
+                        payload.mail_from_address = payload.mail_username;
+                    }
+
+                    const hasMailPassword = !!payload.mail_password || !!form.mail_password_set;
                     await api.put('/admin/settings', {
-                        ...form,
+                        ...payload,
                         registration_enabled: form.registration_enabled ? 1 : 0,
                         allow_user_create_token: form.allow_user_create_token ? 1 : 0,
                         email_verification_required: form.email_verification_required ? 1 : 0,
+                        balance_alert_enabled: form.balance_alert_enabled ? 1 : 0,
                     });
+                    form.mail_username = payload.mail_username;
+                    form.mail_from_address = payload.mail_from_address;
                     form.mail_password = '';
                     form.mail_password_set = hasMailPassword;
                     state.siteName = form.site_name;
@@ -2957,7 +3687,7 @@
 
             onMounted(load);
 
-            return { ...common(), loading, saving, exporting, importing, testing, testEmail, importInput, form, callbackBase, save, testMail, exportConfig, pickImport, onImportFile };
+            return { ...common(), loading, saving, exporting, importing, testing, testEmail, importInput, form, callbackBase, mailPresetOptions, currentMailPreset, mailPresetNote, mailUsernameLabel, mailUsernamePlaceholder, mailFromPlaceholder, applyMailPreset, save, testMail, exportConfig, pickImport, onImportFile };
         },
     };
 
@@ -3222,6 +3952,7 @@ export ANTHROPIC_AUTH_TOKEN=sk-你的令牌</pre>
         '/forgot-password': ForgotPasswordPage,
         '/reset-password': ResetPasswordPage,
         '/channels': ChannelsPage,
+        '/balances': BalancesPage,
         '/tokens': TokensPage,
         '/users': UsersPage,
         '/prices': PricesPage,
@@ -3350,15 +4081,16 @@ export ANTHROPIC_AUTH_TOKEN=sk-你的令牌</pre>
             const booting = ref(true);
             const isAdmin = computed(() => state.user && state.user.role === 'admin');
             const adminEntry = siteMode;
-            const adminRoutes = ['/channels', '/users', '/prices', '/codes', '/payments', '/audit', '/settings'];
-            const adminEntryRoutes = ['/dashboard', '/channels', '/prices', '/users', '/codes', '/payments', '/audit', '/settings', '/logs', '/forgot-password', '/reset-password'];
+            const adminRoutes = ['/channels', '/balances', '/users', '/prices', '/codes', '/payments', '/audit', '/settings'];
+            const adminEntryRoutes = ['/dashboard', '/channels', '/balances', '/prices', '/users', '/codes', '/payments', '/audit', '/settings', '/logs', '/forgot-password', '/reset-password'];
 
             const menus = computed(() => {
                 if (adminEntry) {
                     return [
-                        { group: '站点后台' },
+                        { group: '站点管理' },
                         { path: '/dashboard', title: '仪表盘', icon: 'Odometer' },
                         { path: '/channels', title: '渠道管理', icon: 'Connection' },
+                        { path: '/balances', title: 'API 余额', icon: 'Coin' },
                         { path: '/prices', title: '模型与价格', icon: 'PriceTag' },
                         { path: '/users', title: '用户管理', icon: 'User' },
                         { path: '/codes', title: '兑换码', icon: 'Ticket' },

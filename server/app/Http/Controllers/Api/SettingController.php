@@ -25,12 +25,17 @@ class SettingController extends Controller
         'oauth_google_client_id' => '',
         'oauth_google_client_secret' => '',
         'mail_host' => '',
+        'mail_provider' => 'custom',
         'mail_port' => '587',
         'mail_encryption' => 'tls',
         'mail_username' => '',
         'mail_password' => '',
         'mail_from_address' => '',
         'mail_from_name' => '',
+        'balance_alert_enabled' => '0',
+        'balance_alert_threshold' => '5',
+        'balance_expiry_warning_days' => '7',
+        'balance_alert_emails' => '',
     ];
 
     public function publicSettings(): JsonResponse
@@ -80,12 +85,17 @@ class SettingController extends Controller
             'oauth_google_client_id' => ['nullable', 'string', 'max:200'],
             'oauth_google_client_secret' => ['nullable', 'string', 'max:200'],
             'mail_host' => ['nullable', 'string', 'max:255'],
+            'mail_provider' => ['nullable', 'string', 'max:30'],
             'mail_port' => ['nullable', 'integer', 'min:1', 'max:65535'],
             'mail_encryption' => ['nullable', 'in:tls,ssl,none'],
             'mail_username' => ['nullable', 'string', 'max:255'],
             'mail_password' => ['nullable', 'string', 'max:500'],
             'mail_from_address' => ['nullable', 'email', 'max:255'],
             'mail_from_name' => ['nullable', 'string', 'max:100'],
+            'balance_alert_enabled' => ['nullable'],
+            'balance_alert_threshold' => ['nullable', 'numeric', 'min:0', 'max:100000000'],
+            'balance_expiry_warning_days' => ['nullable', 'integer', 'min:0', 'max:365'],
+            'balance_alert_emails' => ['nullable', 'string', 'max:1000'],
         ]);
 
         $secretKeys = ['oauth_github_client_secret', 'oauth_google_client_secret', 'mail_password'];
@@ -108,7 +118,7 @@ class SettingController extends Controller
                 $value = 'enc:'.Crypt::encryptString((string) $value);
             }
 
-            if (in_array($key, ['registration_enabled', 'allow_user_create_token', 'email_verification_required'], true)) {
+            if (in_array($key, ['registration_enabled', 'allow_user_create_token', 'email_verification_required', 'balance_alert_enabled'], true)) {
                 $value = filter_var($value, FILTER_VALIDATE_BOOLEAN) ? '1' : '0';
             }
 

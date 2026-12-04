@@ -2,6 +2,7 @@
 
 use App\Http\Controllers\Api\AuditController;
 use App\Http\Controllers\Api\AuthController;
+use App\Http\Controllers\Api\BalanceController;
 use App\Http\Controllers\Api\ChannelController;
 use App\Http\Controllers\Api\CodeController;
 use App\Http\Controllers\Api\ConfigTransferController;
@@ -52,7 +53,14 @@ Route::middleware('api.auth')->group(function () {
     Route::middleware(['admin', 'admin.audit'])->prefix('admin')->group(function () {
         Route::get('dashboard', [DashboardController::class, 'admin']);
 
-        Route::apiResource('users', UserController::class)->only(['index', 'store', 'update', 'destroy']);
+        Route::get('balances', [BalanceController::class, 'index']);
+        Route::post('balances/refresh', [BalanceController::class, 'refresh']);
+        Route::put('balances/channels/{channel}', [BalanceController::class, 'updateChannel']);
+        Route::post('balances/check-alerts', [BalanceController::class, 'checkAlerts']);
+        Route::get('balances/settings', [BalanceController::class, 'settings']);
+        Route::put('balances/settings', [BalanceController::class, 'saveSettings']);
+
+        Route::apiResource('users', UserController::class)->only(['index', 'show', 'store', 'update', 'destroy']);
         Route::get('users/export', [UserController::class, 'export']);
         Route::post('users/{user}/quota', [UserController::class, 'adjustQuota']);
 
