@@ -4781,18 +4781,21 @@
                 <div class="panel-title">邀请奖励</div>
                 <el-form label-width="130px">
                     <el-form-item label="开启邀请奖励">
-                        <el-switch v-model="form.invite_reward_enabled" />
-                        <div class="hint">开启后，新用户填写邀请码注册成功，邀请人和被邀请人都会获得额度。</div>
+                        <el-switch v-model="form.invite_reward_enabled" @change="saveInviteReward()" />
+                        <div class="hint">开启后，新用户填写邀请码注册成功，邀请人和被邀请人都会获得额度；修改后自动保存。</div>
                     </el-form-item>
                     <el-form-item label="邀请人奖励">
-                        <el-input-number v-model="form.invite_reward_inviter" :min="0" :step="50000" style="width: 240px" />
+                        <el-input-number v-model="form.invite_reward_inviter" :min="0" :step="50000" style="width: 240px" @change="saveInviteReward()" />
                         <span class="form-tip">额度</span>
                         <div class="hint">约 {{ usd(form.invite_reward_inviter) }} / 每位成功邀请。</div>
                     </el-form-item>
                     <el-form-item label="被邀请人奖励">
-                        <el-input-number v-model="form.invite_reward_invitee" :min="0" :step="50000" style="width: 240px" />
+                        <el-input-number v-model="form.invite_reward_invitee" :min="0" :step="50000" style="width: 240px" @change="saveInviteReward()" />
                         <span class="form-tip">额度</span>
                         <div class="hint">约 {{ usd(form.invite_reward_invitee) }} / 每位新用户。</div>
+                    </el-form-item>
+                    <el-form-item>
+                        <el-button type="primary" plain size="small" :loading="inviteSaving" @click="saveInviteReward(true)">保存邀请奖励</el-button>
                     </el-form-item>
                 </el-form>
             </div>
@@ -4904,6 +4907,7 @@
         setup() {
             const loading = ref(false);
             const saving = ref(false);
+            const inviteSaving = ref(false);
             const exporting = ref(false);
             const importing = ref(false);
             const testing = ref(false);
@@ -5018,7 +5022,49 @@
                 }
             }
 
+            let inviteSaveTimer = null;
+
+            function saveInviteReward(showMessage) {
+                if (inviteSaveTimer) {
+                    clearTimeout(inviteSaveTimer);
+                    inviteSaveTimer = null;
+                }
+
+                inviteSaveTimer = setTimeout(async () => {
+                    inviteSaveTimer = null;
+                    const inviter = Math.max(0, Number(form.invite_reward_inviter || 0));
+                    const invitee = Math.max(0, Number(form.invite_reward_invitee || 0));
+
+                    if (form.invite_reward_enabled && inviter === 0 && invitee === 0) {
+                        ElMessage.warning('开启邀请奖励时，邀请人和被邀请人的奖励至少一项要大于 0');
+                        return;
+                    }
+
+                    inviteSaving.value = true;
+                    try {
+                        await api.put('/admin/settings', {
+                            invite_reward_enabled: form.invite_reward_enabled ? 1 : 0,
+                            invite_reward_inviter: inviter,
+                            invite_reward_invitee: invitee,
+                        });
+                        if (showMessage === true) {
+                            ElMessage.success('邀请奖励已保存');
+                        }
+                    } catch (e) {
+                        ElMessage.error(errMsg(e, '邀请奖励保存失败'));
+                    } finally {
+                        inviteSaving.value = false;
+                    }
+                }, 300);
+            }
+
             async function save() {
+                if (form.invite_reward_enabled
+                    && Number(form.invite_reward_inviter || 0) <= 0
+                    && Number(form.invite_reward_invitee || 0) <= 0) {
+                    ElMessage.warning('开启邀请奖励时，邀请人和被邀请人的奖励至少一项要大于 0');
+                    return;
+                }
                 saving.value = true;
                 try {
                     const payload = { ...form };
@@ -5134,7 +5180,7 @@
 
             onMounted(load);
 
-            return { ...common(), loading, saving, exporting, importing, testing, testEmail, importInput, form, callbackBase, mailPresetOptions, currentMailPreset, mailPresetNote, mailUsernameLabel, mailUsernamePlaceholder, mailFromPlaceholder, applyMailPreset, save, testMail, exportConfig, pickImport, onImportFile };
+            return { ...common(), loading, saving, inviteSaving, exporting, importing, testing, testEmail, importInput, form, callbackBase, mailPresetOptions, currentMailPreset, mailPresetNote, mailUsernameLabel, mailUsernamePlaceholder, mailFromPlaceholder, applyMailPreset, save, saveInviteReward, testMail, exportConfig, pickImport, onImportFile };
         },
     };
 
