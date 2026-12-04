@@ -4406,11 +4406,15 @@
                     orders.value = list.data.data || [];
                     if (options.enabled) {
                         payType.value = methods.value.includes(options.type) ? options.type : methods.value[0];
-                        currency.value = currencies.value.includes(options.currency) ? options.currency : currencies.value[0];
+                        const preferredCurrency = state.displayCurrency === 'USD' ? 'USD' : 'CNY';
+                        currency.value = currencies.value.includes(preferredCurrency)
+                            ? preferredCurrency
+                            : (currencies.value.includes(options.currency) ? options.currency : currencies.value[0]);
                     }
                     const me = await api.get('/me');
                     state.user = me.data.user;
                     state.usdCnyRate = Number(me.data.usd_cny_rate || state.usdCnyRate);
+                    applyPricingMode(me.data.pricing_mode || state.pricingMode);
                 } catch (e) {
                     ElMessage.error(errMsg(e));
                 } finally {
