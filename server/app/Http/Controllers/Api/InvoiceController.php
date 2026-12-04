@@ -203,10 +203,10 @@ class InvoiceController extends Controller
             'status' => ['required', Rule::in(['pending', 'issued', 'rejected'])],
             'invoice_no' => ['nullable', 'string', 'max:80'],
             'remark' => ['nullable', 'string', 'max:255'],
-            'title' => ['nullable', 'string', 'max:120'],
+            'title' => ['sometimes', 'required', 'string', 'max:120'],
             'tax_no' => ['nullable', 'string', 'max:80'],
             'email' => ['nullable', 'email', 'max:120'],
-            'type' => ['nullable', Rule::in(['personal', 'company'])],
+            'type' => ['sometimes', Rule::in(['personal', 'company'])],
         ]);
 
         if ($data['status'] === 'issued' && trim((string) ($data['invoice_no'] ?? '')) === '') {
