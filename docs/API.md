@@ -245,7 +245,7 @@ Node 代理在 WebSocket upgrade 时调用内部解析接口，找到支持 Open
 | POST | `/api/admin/payment/orders/{order}/simulate` | 补单到账（未支付/已关闭订单也可用） |
 | GET | `/api/admin/config/export` | 导出全部配置 JSON |
 | POST | `/api/admin/config/import` | 导入配置 JSON |
-| GET | `/api/admin/dashboard` | 管理员仪表盘，含今日收入、活跃用户、可用模型、平均响应、待处理订单、成功率、健康评级、警告、错误、最近充值订单、渠道健康 |
+| GET | `/api/admin/dashboard` | 管理员仪表盘，含今日收入、可用模型、平均响应、待处理订单、待处理事件 `pending_events`、成功率、健康评级、警告、错误、最近充值订单、渠道健康 |
 | GET/POST/PUT/DELETE | `/api/admin/users` | 用户管理，支持 `search`、`role` 筛选 |
 | GET | `/api/admin/users/{id}` | 用户详情 dashboard：余额、用量、近 7 天、令牌、订单、最近调用 |
 | GET | `/api/admin/users/export` | 按当前筛选导出用户 CSV |
