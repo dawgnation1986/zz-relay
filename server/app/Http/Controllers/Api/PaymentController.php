@@ -7,6 +7,7 @@ use App\Models\PaymentOrder;
 use App\Services\PaymentService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Carbon;
 
 class PaymentController extends Controller
 {
@@ -75,7 +76,69 @@ class PaymentController extends Controller
 
     public function adminOrders(Request $request): JsonResponse
     {
+        $orders = $this->adminOrderQuery($request)->paginate(30);
+        $orders->getCollection()->transform(fn (PaymentOrder $order) => $order->toAdminArray());
+
+        return response()->json($orders);
+    }
+
+    public function adminSummary(): JsonResponse
+    {
+        $today = Carbon::today();
+
+        return response()->json([
+            'data' => [
+                'today_revenue' => (float) PaymentOrder::query()
+                    ->where('status', 'delivered')
+                    ->where('delivered_at', '>=', $today)
+                    ->sum('amount'),
+                'today_orders' => PaymentOrder::query()
+                    ->where('status', 'delivered')
+                    ->where('delivered_at', '>=', $today)
+                    ->count(),
+                'pending_orders' => PaymentOrder::query()->where('status', 'pending')->count(),
+                'total_orders' => PaymentOrder::query()->count(),
+                'total_revenue' => (float) PaymentOrder::query()->where('status', 'delivered')->sum('amount'),
+            ],
+        ]);
+    }
+
+    public function exportAdminOrders(Request $request)
+    {
+        $query = $this->adminOrderQuery($request);
+
+        return response()->streamDownload(function () use ($query) {
+            $out = fopen('php://output', 'w');
+            fwrite($out, "\xEF\xBB\xBF");
+            fputcsv($out, ['订单号', '用户', '金额', '到账额度', '状态', '支付方式', '网关流水号', '创建时间', '支付时间', '到账时间']);
+            $query->chunk(300, function ($orders) use ($out) {
+                foreach ($orders as $order) {
+                    $status = ['pending' => '待支付', 'paid' => '已支付', 'delivered' => '已到账', 'closed' => '已关闭'][$order->status] ?? $order->status;
+                    $method = ['alipay' => '支付宝', 'wxpay' => '微信支付', 'qqpay' => 'QQ 钱包', 'bank' => '网银'][$order->pay_type] ?? $order->pay_type;
+                    fputcsv($out, [
+                        $order->order_no,
+                        $order->user?->username,
+                        number_format((float) $order->amount, 2, '.', ''),
+                        $order->quota,
+                        $status,
+                        $method,
+                        $order->trade_no,
+                        $order->created_at?->toDateTimeString(),
+                        $order->paid_at?->toDateTimeString(),
+                        $order->delivered_at?->toDateTimeString(),
+                    ]);
+                }
+            });
+            fclose($out);
+        }, 'zz-relay-orders-'.date('Ymd-His').'.csv', [
+            'Content-Type' => 'text/csv; charset=UTF-8',
+        ]);
+    }
+
+    private function adminOrderQuery(Request $request)
+    {
         $query = PaymentOrder::query()->with('user')->latest('id');
+
         if ($search = trim((string) $request->query('search', ''))) {
             $query->where(function ($q) use ($search) {
                 $q->where('order_no', 'like', "%{$search}%")
@@ -87,7 +150,7 @@ class PaymentController extends Controller
             $query->where('status', $status);
         }
 
-        return response()->json($query->paginate(30));
+        return $query;
     }
 
     public function adminSettings(): JsonResponse

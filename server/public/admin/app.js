@@ -392,7 +392,7 @@
             <div class="welcome" v-else>
                 <div class="welcome-copy">
                     <h2>你好，{{ state.user.username }}</h2>
-                    <p>账户余额 <b>{{ usd(state.user.quota) }}</b>，创建令牌后即可开始调用。</p>
+                    <p>账户余额 <b>{{ usd(state.user.quota) }}</b>，{{ data.token_count ? '当前有 ' + fmt(data.token_count) + ' 个令牌，可直接调用。' : '创建令牌后即可开始调用。' }}</p>
                 </div>
                 <div class="welcome-actions">
                     <el-button type="primary" @click="go('/tokens')">创建令牌</el-button>
@@ -455,6 +455,54 @@
                 </div>
             </div>
 
+            <div class="panel" v-if="!adminView">
+                <div class="panel-title"><span>接入速查</span><span class="muted">OpenAI 兼容接口</span></div>
+                <div class="quick-access-row">
+                    <span class="quick-access-label">Base URL</span>
+                    <code class="quick-access-value">{{ baseUrl }}</code>
+                    <el-button link type="primary" @click="copyText(baseUrl)">复制</el-button>
+                </div>
+                <div class="quick-access-row">
+                    <span class="quick-access-label">Chat 接口</span>
+                    <code class="quick-access-value">{{ baseUrl }}/chat/completions</code>
+                    <el-button link type="primary" @click="copyText(baseUrl + '/chat/completions')">复制</el-button>
+                </div>
+                <div class="quick-access-actions">
+                    <el-button @click="go('/tokens')">管理令牌</el-button>
+                    <el-button @click="go('/docs')">查看接入文档</el-button>
+                </div>
+            </div>
+
+            <div class="panel-grid" v-if="adminView">
+                <div class="panel">
+                    <div class="panel-title"><span>最近充值订单</span><el-button link type="primary" @click="go('/payments')">全部订单</el-button></div>
+                    <el-table :data="data.recent_orders" size="small" empty-text="暂无充值订单">
+                        <el-table-column prop="order_no" label="订单号" min-width="170" show-overflow-tooltip />
+                        <el-table-column prop="username" label="用户" width="90" />
+                        <el-table-column label="金额" width="90" align="right">
+                            <template #default="{ row }">¥{{ Number(row.amount).toFixed(2) }}</template>
+                        </el-table-column>
+                        <el-table-column label="状态" width="90">
+                            <template #default="{ row }"><el-tag :type="paymentStatusType(row.status)" size="small">{{ paymentStatusText(row.status) }}</el-tag></template>
+                        </el-table-column>
+                        <el-table-column prop="created_at" label="时间" width="160" />
+                    </el-table>
+                </div>
+                <div class="panel">
+                    <div class="panel-title"><span>渠道状态</span><el-button link type="primary" @click="go('/channels')">管理渠道</el-button></div>
+                    <div class="channel-health-list">
+                        <div v-for="ch in data.channel_health" :key="ch.id" class="channel-health-row">
+                            <div class="channel-health-main">
+                                <b>{{ ch.name }}</b>
+                                <small>{{ ch.tested_at || '尚未检查' }}<span v-if="ch.test_result"> · {{ ch.test_result }}</span></small>
+                            </div>
+                            <el-tag :type="ch.status ? 'success' : 'danger'" size="small">{{ ch.status ? '启用' : '停用' }}</el-tag>
+                        </div>
+                        <div v-if="!data.channel_health.length" class="muted" style="padding: 16px 0">还没有配置渠道</div>
+                    </div>
+                </div>
+            </div>
+
             <div class="panel">
                 <div class="panel-title"><span>最近调用</span><span class="muted">最新 10 条</span></div>
                 <el-table :data="data.recent" size="small" empty-text="暂无调用记录">
@@ -492,10 +540,26 @@
                 total_quota: 0,
                 total_tokens: 0,
                 today: { requests: 0, quota: 0, tokens: 0 },
+                today_revenue: 0,
+                today_orders: 0,
+                pending_orders: 0,
+                new_users_today: 0,
+                success_rate: 100,
+                recent_orders: [],
+                channel_health: [],
+                token_count: 0,
             });
             let chart = null;
             const isAdmin = computed(() => state.user && state.user.role === 'admin');
             const adminView = computed(() => siteMode && isAdmin.value);
+            const baseUrl = computed(() => location.origin + '/v1');
+
+            function paymentStatusText(value) {
+                return { pending: '待支付', paid: '已支付', delivered: '已到账', closed: '已关闭' }[value] || value;
+            }
+            function paymentStatusType(value) {
+                return { pending: 'warning', paid: 'primary', delivered: 'success', closed: 'info' }[value] || 'info';
+            }
 
             const cards = computed(() => {
                 if (adminView.value) {
@@ -504,6 +568,10 @@
                         { label: '启用渠道', value: fmt(data.channel_count), sub: '当前可用上游', icon: 'Connection' },
                         { label: '今日请求', value: fmt(data.today.requests), sub: '今日 Token ' + fmt(data.today.tokens), icon: 'DataLine' },
                         { label: '今日消耗', value: usd(data.today.quota), sub: '累计 ' + usd(data.total_quota), icon: 'Wallet' },
+                        { label: '今日收入', value: '¥' + Number(data.today_revenue || 0).toFixed(2), sub: '已到账 ' + fmt(data.today_orders) + ' 笔', icon: 'Coin' },
+                        { label: '待处理订单', value: fmt(data.pending_orders), sub: '待支付充值订单', icon: 'Ticket' },
+                        { label: '调用成功率', value: Number(data.success_rate || 0).toFixed(1) + '%', sub: '近 7 天', icon: 'CircleCheck' },
+                        { label: '今日新增用户', value: fmt(data.new_users_today), sub: '注册用户', icon: 'UserFilled' },
                     ];
                 }
                 return [
@@ -590,7 +658,7 @@
                 }
             });
 
-            return { ...common(), loading, data, cards, isAdmin, adminView, chartEl, load };
+            return { ...common(), loading, data, cards, isAdmin, adminView, baseUrl, paymentStatusText, paymentStatusType, chartEl, load };
         },
     };
 
@@ -1369,9 +1437,14 @@
         template: `
         <div>
             <div class="toolbar">
-                <el-input v-model="search" placeholder="搜索用户名或邮箱" clearable style="width: 240px" @keyup.enter="load" />
-                <el-button @click="load">查询</el-button>
+                <el-input v-model="search" placeholder="搜索用户名或邮箱" clearable style="width: 240px" @keyup.enter="searchUsers" />
+                <el-select v-model="role" placeholder="全部角色" clearable style="width: 130px" @change="searchUsers">
+                    <el-option label="普通用户" value="user" />
+                    <el-option label="管理员" value="admin" />
+                </el-select>
+                <el-button @click="searchUsers">查询</el-button>
                 <span class="spacer"></span>
+                <el-button :loading="exporting" @click="exportUsers">导出 CSV</el-button>
                 <el-button type="primary" @click="openCreate">新建用户</el-button>
             </div>
 
@@ -1467,7 +1540,9 @@
             const rows = ref([]);
             const loading = ref(false);
             const saving = ref(false);
+            const exporting = ref(false);
             const search = ref('');
+            const role = ref('');
             const page = ref(1);
             const perPage = 20;
             const total = ref(0);
@@ -1481,13 +1556,41 @@
             async function load() {
                 loading.value = true;
                 try {
-                    const { data } = await api.get('/admin/users', { params: { search: search.value || undefined, page: page.value, per_page: perPage } });
+                    const { data } = await api.get('/admin/users', { params: { search: search.value || undefined, role: role.value || undefined, page: page.value, per_page: perPage } });
                     rows.value = data.data;
                     total.value = data.total;
                 } catch (e) {
                     ElMessage.error(errMsg(e));
                 } finally {
                     loading.value = false;
+                }
+            }
+
+            function searchUsers() {
+                page.value = 1;
+                load();
+            }
+
+            async function exportUsers() {
+                exporting.value = true;
+                try {
+                    const response = await api.get('/admin/users/export', {
+                        params: { search: search.value || undefined, role: role.value || undefined },
+                        responseType: 'blob',
+                    });
+                    const url = URL.createObjectURL(response.data);
+                    const link = document.createElement('a');
+                    link.href = url;
+                    link.download = 'zz-relay-users-' + new Date().toISOString().slice(0, 19).replace(/[-:T]/g, '') + '.csv';
+                    document.body.appendChild(link);
+                    link.click();
+                    link.remove();
+                    setTimeout(() => URL.revokeObjectURL(url), 1000);
+                    ElMessage.success('用户已导出');
+                } catch (e) {
+                    ElMessage.error(errMsg(e, '导出失败'));
+                } finally {
+                    exporting.value = false;
                 }
             }
 
@@ -1596,7 +1699,9 @@
                 rows,
                 loading,
                 saving,
+                exporting,
                 search,
+                role,
                 page,
                 perPage,
                 total,
@@ -1607,6 +1712,8 @@
                 quotaDelta,
                 form,
                 load,
+                searchUsers,
+                exportUsers,
                 onPage,
                 openCreate,
                 openEdit,
@@ -1882,6 +1989,8 @@
                 <el-date-picker v-model="dateRange" type="daterange" value-format="YYYY-MM-DD" start-placeholder="开始日期" end-placeholder="结束日期" style="width: 260px" />
                 <el-button type="primary" @click="search">查询</el-button>
                 <el-button @click="reset">重置</el-button>
+                <span class="spacer"></span>
+                <el-button v-if="siteMode" :loading="exporting" @click="exportLogs">导出 CSV</el-button>
             </div>
 
             <div class="panel">
@@ -1923,6 +2032,7 @@
         setup() {
             const rows = ref([]);
             const loading = ref(false);
+            const exporting = ref(false);
             const page = ref(1);
             const perPage = 20;
             const total = ref(0);
@@ -1965,6 +2075,35 @@
                 search();
             }
 
+            async function exportLogs() {
+                exporting.value = true;
+                try {
+                    const response = await api.get('/admin/logs/export', {
+                        params: {
+                            model: filters.model || undefined,
+                            status: filters.status || undefined,
+                            username: filters.username || undefined,
+                            start: dateRange.value ? dateRange.value[0] : undefined,
+                            end: dateRange.value ? dateRange.value[1] : undefined,
+                        },
+                        responseType: 'blob',
+                    });
+                    const url = URL.createObjectURL(response.data);
+                    const link = document.createElement('a');
+                    link.href = url;
+                    link.download = 'zz-relay-logs-' + new Date().toISOString().slice(0, 19).replace(/[-:T]/g, '') + '.csv';
+                    document.body.appendChild(link);
+                    link.click();
+                    link.remove();
+                    setTimeout(() => URL.revokeObjectURL(url), 1000);
+                    ElMessage.success('日志已导出');
+                } catch (e) {
+                    ElMessage.error(errMsg(e, '导出失败'));
+                } finally {
+                    exporting.value = false;
+                }
+            }
+
             function onPage(value) {
                 page.value = value;
                 load();
@@ -1972,7 +2111,7 @@
 
             onMounted(load);
 
-            return { ...common(), rows, loading, page, perPage, total, filters, dateRange, load, search, reset, onPage };
+            return { ...common(), rows, loading, exporting, page, perPage, total, filters, dateRange, load, search, reset, exportLogs, onPage };
         },
     };
 
@@ -2353,6 +2492,24 @@
 
             <div class="panel">
                 <div class="panel-title">充值订单</div>
+                <div class="stat-grid" style="margin-bottom: 14px">
+                    <div class="stat-card">
+                        <div class="stat-icon"><el-icon><Coin /></el-icon></div>
+                        <div class="stat-main"><div class="label">今日收入</div><div class="value">¥{{ Number(summary.today_revenue || 0).toFixed(2) }}</div><div class="sub">已到账 {{ fmt(summary.today_orders) }} 笔</div></div>
+                    </div>
+                    <div class="stat-card">
+                        <div class="stat-icon"><el-icon><Ticket /></el-icon></div>
+                        <div class="stat-main"><div class="label">待处理订单</div><div class="value">{{ fmt(summary.pending_orders) }}</div><div class="sub">待支付充值</div></div>
+                    </div>
+                    <div class="stat-card">
+                        <div class="stat-icon"><el-icon><Wallet /></el-icon></div>
+                        <div class="stat-main"><div class="label">累计收入</div><div class="value">¥{{ Number(summary.total_revenue || 0).toFixed(2) }}</div><div class="sub">全部已到账订单</div></div>
+                    </div>
+                    <div class="stat-card">
+                        <div class="stat-icon"><el-icon><Tickets /></el-icon></div>
+                        <div class="stat-main"><div class="label">订单总数</div><div class="value">{{ fmt(summary.total_orders) }}</div><div class="sub">含历史订单</div></div>
+                    </div>
+                </div>
                 <div class="toolbar">
                     <el-input v-model="search" placeholder="订单号 / 流水号 / 用户名" clearable style="width: 260px" @keyup.enter="loadOrders" />
                     <el-select v-model="status" placeholder="全部状态" clearable style="width: 140px" @change="loadOrders">
@@ -2363,9 +2520,14 @@
                     </el-select>
                     <el-button @click="loadOrders">查询</el-button>
                     <span class="spacer"></span>
+                    <el-button :loading="exporting" @click="exportOrders">导出 CSV</el-button>
                 </div>
                 <el-table :data="orders" v-loading="loadingOrders" empty-text="还没有充值订单">
-                    <el-table-column prop="order_no" label="订单号" min-width="190" show-overflow-tooltip />
+                    <el-table-column label="订单号" min-width="230">
+                        <template #default="{ row }">
+                            <div class="key-cell"><span class="key-text">{{ row.order_no }}</span><el-button link type="primary" @click="copyText(row.order_no)">复制</el-button></div>
+                        </template>
+                    </el-table-column>
                     <el-table-column prop="username" label="用户" width="100" />
                     <el-table-column label="金额" width="100" align="right">
                         <template #default="{ row }">¥{{ Number(row.amount).toFixed(2) }}</template>
@@ -2377,7 +2539,9 @@
                         <template #default="{ row }"><el-tag :type="statusType(row.status)" size="small">{{ statusText(row.status) }}</el-tag></template>
                     </el-table-column>
                     <el-table-column prop="trade_no" label="网关流水号" min-width="150" show-overflow-tooltip />
-                    <el-table-column prop="created_at" label="创建时间" width="170" />
+                    <el-table-column label="创建时间" width="170">
+                        <template #default="{ row }">{{ dt(row.created_at) }}</template>
+                    </el-table-column>
                     <el-table-column label="操作" width="150" fixed="right">
                         <template #default="{ row }">
                             <el-button v-if="row.status !== 'delivered'" link type="primary" @click="simulate(row)">补单到账</el-button>
@@ -2391,7 +2555,9 @@
             const loading = ref(false);
             const loadingOrders = ref(false);
             const saving = ref(false);
+            const exporting = ref(false);
             const orders = ref([]);
+            const summary = reactive({ today_revenue: 0, today_orders: 0, pending_orders: 0, total_orders: 0, total_revenue: 0 });
             const search = ref('');
             const status = ref('');
             const form = reactive({
@@ -2436,14 +2602,41 @@
             async function loadOrders() {
                 loadingOrders.value = true;
                 try {
-                    const { data } = await api.get('/admin/payment/orders', {
-                        params: { search: search.value || undefined, status: status.value || undefined },
-                    });
-                    orders.value = data.data || [];
+                    const [list, sum] = await Promise.all([
+                        api.get('/admin/payment/orders', {
+                            params: { search: search.value || undefined, status: status.value || undefined },
+                        }),
+                        api.get('/admin/payment/summary'),
+                    ]);
+                    orders.value = list.data.data || [];
+                    Object.assign(summary, sum.data.data || {});
                 } catch (e) {
                     ElMessage.error(errMsg(e));
                 } finally {
                     loadingOrders.value = false;
+                }
+            }
+
+            async function exportOrders() {
+                exporting.value = true;
+                try {
+                    const response = await api.get('/admin/payment/orders/export', {
+                        params: { search: search.value || undefined, status: status.value || undefined },
+                        responseType: 'blob',
+                    });
+                    const url = URL.createObjectURL(response.data);
+                    const link = document.createElement('a');
+                    link.href = url;
+                    link.download = 'zz-relay-orders-' + new Date().toISOString().slice(0, 19).replace(/[-:T]/g, '') + '.csv';
+                    document.body.appendChild(link);
+                    link.click();
+                    link.remove();
+                    setTimeout(() => URL.revokeObjectURL(url), 1000);
+                    ElMessage.success('订单已导出');
+                } catch (e) {
+                    ElMessage.error(errMsg(e, '导出失败'));
+                } finally {
+                    exporting.value = false;
                 }
             }
 
@@ -2484,7 +2677,7 @@
                 await loadOrders();
             });
 
-            return { ...common(), loading, loadingOrders, saving, orders, search, status, form, methods: form.methods, methodLabel, statusText, statusType, loadOrders, save, simulate };
+            return { ...common(), loading, loadingOrders, saving, exporting, orders, summary, search, status, form, methods: form.methods, methodLabel, statusText, statusType, loadOrders, exportOrders, save, simulate };
         },
     };
 

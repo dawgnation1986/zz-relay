@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\Channel;
+use App\Models\PaymentOrder;
 use App\Models\RelayLog;
 use App\Models\Setting;
 use App\Models\Token;
@@ -127,6 +128,44 @@ class DashboardController extends Controller
 
         $recent = (clone $base)->with(['user', 'channel', 'token'])->orderByDesc('id')->limit(10)->get()->map->toApiArray();
 
+        $todayStart = Carbon::today();
+        $weekTotal = (clone $base)->where('created_at', '>=', $start)->count();
+        $weekSuccess = (clone $base)->where('created_at', '>=', $start)->where('status', '<', 400)->count();
+        $successRate = $weekTotal > 0 ? round($weekSuccess * 100 / $weekTotal, 1) : 100;
+
+        $todayRevenue = (float) PaymentOrder::query()
+            ->where('status', 'delivered')
+            ->where('delivered_at', '>=', $todayStart)
+            ->sum('amount');
+        $todayOrders = PaymentOrder::query()
+            ->where('status', 'delivered')
+            ->where('delivered_at', '>=', $todayStart)
+            ->count();
+        $pendingOrders = PaymentOrder::query()->where('status', 'pending')->count();
+
+        $recentOrders = PaymentOrder::query()
+            ->with('user')
+            ->orderByDesc('id')
+            ->limit(6)
+            ->get()
+            ->map(fn (PaymentOrder $order) => $order->toAdminArray());
+
+        $channelHealth = Channel::query()
+            ->orderByDesc('status')
+            ->orderBy('priority')
+            ->limit(6)
+            ->get()
+            ->map(fn (Channel $channel) => [
+                'id' => $channel->id,
+                'name' => $channel->name,
+                'status' => $channel->status,
+                'auto_disabled' => $channel->auto_disabled,
+                'balance' => $channel->balance,
+                'test_result' => $channel->test_result,
+                'tested_at' => $channel->tested_at?->toDateTimeString(),
+                'fail_count' => $channel->fail_count,
+            ]);
+
         return response()->json([
             'users' => User::query()->count(),
             'channel_count' => Channel::query()->where('status', true)->count(),
@@ -138,10 +177,17 @@ class DashboardController extends Controller
                 'quota' => (int) ($today->quota ?? 0),
                 'tokens' => (int) ($today->tokens ?? 0),
             ],
+            'today_revenue' => $todayRevenue,
+            'today_orders' => $todayOrders,
+            'pending_orders' => $pendingOrders,
+            'new_users_today' => User::query()->where('created_at', '>=', $todayStart)->count(),
+            'success_rate' => $successRate,
             'series' => $series,
             'models' => $models,
             'channels' => $channels,
+            'channel_health' => $channelHealth,
             'recent' => $recent,
+            'recent_orders' => $recentOrders,
             'quota_per_usd' => Setting::quotaPerUsd(),
         ]);
     }

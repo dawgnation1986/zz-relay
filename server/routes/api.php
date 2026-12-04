@@ -53,6 +53,7 @@ Route::middleware('api.auth')->group(function () {
         Route::get('dashboard', [DashboardController::class, 'admin']);
 
         Route::apiResource('users', UserController::class)->only(['index', 'store', 'update', 'destroy']);
+        Route::get('users/export', [UserController::class, 'export']);
         Route::post('users/{user}/quota', [UserController::class, 'adjustQuota']);
 
         Route::get('providers', [ChannelController::class, 'providers']);
@@ -71,6 +72,7 @@ Route::middleware('api.auth')->group(function () {
         Route::delete('codes/{code}', [CodeController::class, 'destroy']);
 
         Route::get('logs', [LogController::class, 'adminIndex']);
+        Route::get('logs/export', [LogController::class, 'adminExport']);
         Route::get('audit-logs', [AuditController::class, 'index']);
         Route::get('settings', [SettingController::class, 'adminIndex']);
         Route::put('settings', [SettingController::class, 'update']);
@@ -81,6 +83,8 @@ Route::middleware('api.auth')->group(function () {
         Route::get('payment/settings', [PaymentController::class, 'adminSettings']);
         Route::put('payment/settings', [PaymentController::class, 'saveSettings']);
         Route::get('payment/orders', [PaymentController::class, 'adminOrders']);
+        Route::get('payment/orders/export', [PaymentController::class, 'exportAdminOrders']);
+        Route::get('payment/summary', [PaymentController::class, 'adminSummary']);
         Route::post('payment/orders/{order}/simulate', [PaymentController::class, 'simulate']);
     });
 });

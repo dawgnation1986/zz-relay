@@ -32,6 +32,72 @@ class LogController extends Controller
         return $this->respond($request, $query);
     }
 
+    public function adminExport(Request $request)
+    {
+        $query = RelayLog::query();
+
+        if ($request->filled('user_id')) {
+            $query->where('user_id', (int) $request->query('user_id'));
+        }
+
+        if ($username = $request->query('username')) {
+            $query->whereHas('user', fn ($q) => $q->where('username', 'like', '%'.$username.'%'));
+        }
+
+        if ($model = $request->query('model')) {
+            $query->where('model', 'like', '%'.$model.'%');
+        }
+
+        if ($request->filled('status')) {
+            $status = $request->query('status');
+            if ($status === 'success') {
+                $query->where('status', '<', 400);
+            } elseif ($status === 'failed') {
+                $query->where('status', '>=', 400);
+            }
+        }
+
+        if ($request->filled('channel_id')) {
+            $query->where('channel_id', (int) $request->query('channel_id'));
+        }
+
+        if ($request->filled('start')) {
+            $query->where('created_at', '>=', Carbon::parse($request->query('start'))->startOfDay());
+        }
+
+        if ($request->filled('end')) {
+            $query->where('created_at', '<=', Carbon::parse($request->query('end'))->endOfDay());
+        }
+
+        return response()->streamDownload(function () use ($query) {
+            $out = fopen('php://output', 'w');
+            fwrite($out, "\xEF\xBB\xBF");
+            fputcsv($out, ['时间', '用户', '模型', '渠道', '令牌', '输入 Token', '输出 Token', '总 Token', '消耗额度', '耗时 ms', '状态', '流式', '错误']);
+            $query->with(['user', 'channel', 'token'])->orderByDesc('id')->chunk(300, function ($logs) use ($out) {
+                foreach ($logs as $log) {
+                    fputcsv($out, [
+                        $log->created_at?->toDateTimeString(),
+                        $log->user?->username,
+                        $log->model,
+                        $log->channel?->name,
+                        $log->token?->name,
+                        $log->prompt_tokens,
+                        $log->completion_tokens,
+                        $log->total_tokens,
+                        $log->quota,
+                        $log->latency_ms,
+                        $log->status < 400 ? '成功' : '失败',
+                        $log->is_stream ? 'SSE' : '否',
+                        $log->error,
+                    ]);
+                }
+            });
+            fclose($out);
+        }, 'zz-relay-logs-'.date('Ymd-His').'.csv', [
+            'Content-Type' => 'text/csv; charset=UTF-8',
+        ]);
+    }
+
     private function respond(Request $request, $query): JsonResponse
     {
         if ($model = $request->query('model')) {

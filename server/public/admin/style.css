@@ -848,6 +848,83 @@ a {
     transform: translateY(-1px);
 }
 
+.quick-access-row {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 10px 0;
+    border-bottom: 1px dashed #edf2f9;
+}
+
+.quick-access-label {
+    width: 82px;
+    flex: 0 0 82px;
+    color: #7c8ba1;
+    font-size: 12.5px;
+}
+
+.quick-access-value {
+    flex: 1;
+    min-width: 0;
+    padding: 7px 10px;
+    border: 1px solid #e6eef8;
+    border-radius: 8px;
+    background: #f8fbff;
+    color: #2452a4;
+    font-size: 12.5px;
+    white-space: nowrap;
+    overflow: auto;
+}
+
+.quick-access-actions {
+    display: flex;
+    gap: 8px;
+    margin-top: 12px;
+}
+
+.channel-health-list {
+    display: flex;
+    flex-direction: column;
+}
+
+.channel-health-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 11px 0;
+    border-bottom: 1px dashed #edf2f9;
+}
+
+.channel-health-row:last-child {
+    border-bottom: 0;
+}
+
+.channel-health-main {
+    min-width: 0;
+    flex: 1;
+}
+
+.channel-health-main b {
+    display: block;
+    color: var(--ink);
+    font-size: 13px;
+    font-weight: 600;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.channel-health-main small {
+    display: block;
+    margin-top: 3px;
+    color: #9aa8bb;
+    font-size: 11px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
 .qs-num {
     width: 24px;
     height: 24px;

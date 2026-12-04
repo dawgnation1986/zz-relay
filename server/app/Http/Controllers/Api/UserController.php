@@ -34,6 +34,44 @@ class UserController extends Controller
         ]);
     }
 
+    public function export(Request $request)
+    {
+        $query = User::query()->withCount('tokens');
+
+        if ($search = $request->query('search')) {
+            $query->where(fn ($q) => $q->where('username', 'like', '%'.$search.'%')->orWhere('email', 'like', '%'.$search.'%'));
+        }
+
+        if ($request->filled('role')) {
+            $query->where('role', $request->query('role'));
+        }
+
+        return response()->streamDownload(function () use ($query) {
+            $out = fopen('php://output', 'w');
+            fwrite($out, "\xEF\xBB\xBF");
+            fputcsv($out, ['ID', '用户名', '邮箱', '角色', '分组', '余额额度', '已用额度', '令牌数', '状态', '注册时间']);
+            $query->orderByDesc('id')->chunk(300, function ($users) use ($out) {
+                foreach ($users as $user) {
+                    fputcsv($out, [
+                        $user->id,
+                        $user->username,
+                        $user->email,
+                        $user->role === 'admin' ? '管理员' : '普通用户',
+                        $user->group,
+                        $user->quota,
+                        $user->used_quota,
+                        $user->tokens_count,
+                        $user->status ? '启用' : '禁用',
+                        $user->created_at?->toDateTimeString(),
+                    ]);
+                }
+            });
+            fclose($out);
+        }, 'zz-relay-users-'.date('Ymd-His').'.csv', [
+            'Content-Type' => 'text/csv; charset=UTF-8',
+        ]);
+    }
+
     public function store(Request $request): JsonResponse
     {
         $data = $request->validate([

@@ -221,12 +221,15 @@ Node 代理在 WebSocket upgrade 时调用内部解析接口，找到支持 Open
 | GET | `/api/recharge/options` | 在线充值金额选项与支付方式 |
 | GET/POST | `/api/recharge/orders` | 我的充值订单 / 创建支付订单 |
 | GET/PUT | `/api/admin/payment/settings` | 易支付配置 |
-| GET | `/api/admin/payment/orders` | 充值订单列表 |
+| GET | `/api/admin/payment/orders` | 充值订单列表，返回格式化时间和用户名 |
+| GET | `/api/admin/payment/orders/export` | 按当前筛选导出充值订单 CSV |
+| GET | `/api/admin/payment/summary` | 充值汇总：今日收入、待支付、累计收入与订单数 |
 | POST | `/api/admin/payment/orders/{order}/simulate` | 补单到账（未支付/已关闭订单也可用） |
 | GET | `/api/admin/config/export` | 导出全部配置 JSON |
 | POST | `/api/admin/config/import` | 导入配置 JSON |
-| GET | `/api/admin/dashboard` | 管理员仪表盘 |
-| GET/POST/PUT/DELETE | `/api/admin/users` | 用户管理 |
+| GET | `/api/admin/dashboard` | 管理员仪表盘，含今日收入、待处理订单、成功率、最近充值订单、渠道健康 |
+| GET/POST/PUT/DELETE | `/api/admin/users` | 用户管理，支持 `search`、`role` 筛选 |
+| GET | `/api/admin/users/export` | 按当前筛选导出用户 CSV |
 | POST | `/api/admin/users/{id}/quota` | 调整额度（`delta` 正负均可） |
 | GET/POST/PUT/DELETE | `/api/admin/channels` | 渠道管理 |
 | GET | `/api/admin/providers` | 厂商预设（Base URL、协议、推荐模型） |
@@ -237,6 +240,7 @@ Node 代理在 WebSocket upgrade 时调用内部解析接口，找到支持 Open
 | GET/POST/DELETE | `/api/admin/codes` | 兑换码 |
 | GET/PUT | `/api/admin/settings` | 站点设置，含 `quota_per_usd`（多少额度 = 1 美元） |
 | GET | `/api/admin/logs` | 全站调用日志 |
+| GET | `/api/admin/logs/export` | 按当前筛选导出调用日志 CSV |
 | GET | `/api/admin/audit-logs` | 管理员操作审计日志 |
 | POST | `/api/admin/channels/{id}/health` | 渠道健康检查 |
 | POST | `/api/admin/channels/health/all` | 全部渠道健康检查 |
@@ -252,6 +256,14 @@ Node 代理在 WebSocket upgrade 时调用内部解析接口，找到支持 Open
 - 同步返回：`GET /pay/return` 在 `trade_status=TRADE_SUCCESS` 且签名有效时也会补一次入账；本地收不到异步回调时不会一直停在“等待确认”。
 - 本地地址会自动规范成 `http://127.0.0.1`；正式环境请使用公网 HTTPS 域名。
 - 用户已付款但回调丢失时，后台订单列表可以「补单到账」；该操作绕过网关但仍然是幂等的，并写入审计日志。
+
+### 运营面板
+
+- 管理员仪表盘新增今日收入、今日到账订单数、待处理订单、今日新增用户、近 7 天调用成功率，并展示最近充值订单、渠道状态和渠道健康检查结果。
+- 支付管理页展示今日收入、待处理订单、累计收入、订单总数；订单表支持筛选、复制订单号和导出 CSV。
+- 用户管理支持按角色筛选、导出 CSV；调用日志支持按模型、状态、用户名、日期筛选并导出 CSV。
+- 导出文件均为 UTF-8 BOM 的 CSV，可直接用 Excel 打开；金额和额度均为原始数值，不包含公式。
+- 用户仪表盘增加“接入速查”，直接显示当前站点的 `/v1` Base URL、Chat Completions 地址和复制按钮。
 
 ### 配置导入导出
 
