@@ -111,6 +111,8 @@
         state.pricingMode = normalized;
         if (normalized !== 'USER') {
             state.displayCurrency = normalized;
+        } else {
+            state.displayCurrency = localStorage.getItem('zz_display_currency') === 'USD' ? 'USD' : 'CNY';
         }
     }
 
@@ -5633,14 +5635,14 @@ export ANTHROPIC_AUTH_TOKEN=sk-你的令牌</pre>
                 '/dashboard': '首页 概览 数据 面板 dashboard home',
                 '/channels': '上游 供应商 渠道 密钥 channel provider',
                 '/balances': '余额 预警 额度 balance',
-                '/prices': '模型 价格 倍率 上下文 price model',
+                '/prices': '模型 价格 倍率 上下文 计费 人民币 美元 price model',
                 '/models': '模型 价格 广场 model catalog',
                 '/users': '用户 会员 账号 额度 封禁 user',
                 '/codes': '兑换码 充值码 code redeem',
                 '/payments': '支付 充值 订单 易支付 payment order',
                 '/admin-invoices': '发票 开票 抬头 invoice',
                 '/invoices': '发票 开票 抬头 invoice',
-                '/settings': '设置 配置 站点 setting config',
+                '/settings': '设置 配置 站点 计费 币种 人民币 美元 CNY USD setting config',
                 '/admin-announcements': '公告 通知 维护 更新 announcement notice',
                 '/announcements': '公告 通知 维护 更新 announcement notice',
                 '/admin-invites': '邀请 推广 奖励 invite',
