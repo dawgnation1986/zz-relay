@@ -246,6 +246,7 @@ Node 代理在 WebSocket upgrade 时调用内部解析接口，找到支持 Open
 - 后台「支付管理」可配置 `payment_enabled`、网关、商户 PID、密钥、已开通支付方式 `methods`、默认支付方式、1 元到账额度、单笔限额和商品名。
 - 用户充值页只显示 `methods` 中已开通的支付方式；例如只开通支付宝时不会出现微信、QQ、网银。
 - 创建订单：`POST /api/recharge/orders`，body `{"amount": 10, "pay_type": "alipay"}`，返回 `order_no` 和 `pay_url`。
+- 订单列表：`GET /api/recharge/orders` 每条订单也带回 `pay_url`；前端只对 `pending` 订单显示「去付款」，点击直接回到收银台。
 - 收银台：`GET /pay/checkout/{orderNo}?token=...` 自动提交到易支付网关。
 - 异步回调：`POST /api/pay/notify`，按 ksort + MD5 验签，校验金额和订单状态，幂等发货。
 - 同步返回：`GET /pay/return` 在 `trade_status=TRADE_SUCCESS` 且签名有效时也会补一次入账；本地收不到异步回调时不会一直停在“等待确认”。
