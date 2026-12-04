@@ -78,6 +78,10 @@ class BalanceController extends Controller
         $emails = preg_split('/[,，;\s]+/u', (string) ($data['emails'] ?? '')) ?: [];
         $emails = array_values(array_filter(array_map('trim', $emails), fn ($email) => filter_var($email, FILTER_VALIDATE_EMAIL)));
 
+        if (! empty($data['enabled']) && $emails === []) {
+            return response()->json(['message' => '启用预警前请填写至少一个有效的收件邮箱'], 422);
+        }
+
         Setting::set('balance_alert_enabled', ! empty($data['enabled']) ? '1' : '0');
         Setting::set('balance_alert_threshold', (string) $data['threshold']);
         Setting::set('balance_expiry_warning_days', (string) $data['warning_days']);

@@ -100,6 +100,12 @@ class SettingController extends Controller
 
         $secretKeys = ['oauth_github_client_secret', 'oauth_google_client_secret', 'mail_password'];
 
+        if ($request->has('balance_alert_enabled')
+            && $request->boolean('balance_alert_enabled')
+            && trim((string) $request->input('balance_alert_emails', '')) === '') {
+            return response()->json(['message' => '启用 API 余额预警前请填写收件邮箱'], 422);
+        }
+
         foreach ($data as $key => $value) {
             if ($value === null) {
                 // Laravel 会把空字符串转成 null；只有用户确实提交了空值时才清空，
