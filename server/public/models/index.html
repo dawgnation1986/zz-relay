@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>模型广场 - ZZ 中转站</title>
+    <meta name="description" content="查看 ZZ 中转站已上线的全部 AI 模型、上下文参数、能力标签、提供商、价格与调用次数。">
+    <link rel="icon" href="/assets/logo-mark-64.png" type="image/png">
+    <link rel="stylesheet" href="/site/site.css?v=20261205a">
+    <link rel="stylesheet" href="/site/models.css?v=20261205a">
+</head>
+<body>
+
+<header class="site-nav" id="siteNav">
+    <div class="container nav-row">
+        <a class="brand" href="/" aria-label="返回首页">
+            <span class="brand-mark">Z</span>
+            <span class="brand-text">
+                <strong id="brandName">ZZ 中转站</strong>
+                <small>AI API Relay</small>
+            </span>
+        </a>
+
+        <nav class="nav-links" id="navLinks">
+            <a href="/#features">产品能力</a>
+            <a href="/models" class="active">模型广场</a>
+            <a href="/#pricing">模型价格</a>
+            <a href="/#docs">接入文档</a>
+            <a href="/#faq">常见问题</a>
+        </nav>
+
+        <div class="nav-actions">
+            <a class="nav-text-link" href="/console/">控制台</a>
+            <a class="btn btn-primary btn-sm" href="/console/#/register">免费注册</a>
+            <button class="nav-toggle" id="navToggle" aria-label="展开菜单" aria-expanded="false">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+            </button>
+        </div>
+    </div>
+</header>
+
+<main>
+    <section class="models-hero">
+        <div class="models-glow models-glow-a"></div>
+        <div class="models-glow models-glow-b"></div>
+        <div class="container">
+            <div class="models-hero-head">
+                <span class="eyebrow">模型广场</span>
+                <h1>所有已上线模型，<span class="accent">一次看清</span></h1>
+                <p>模型参数、能力标签、提供商、实时价格和历史调用次数都集中在这里。找到模型后，直接把名称复制到你的客户端。</p>
+            </div>
+
+            <div class="models-summary">
+                <div class="models-summary-item">
+                    <span class="summary-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg></span>
+                    <div><strong id="modelCount">—</strong><span>在线模型</span></div>
+                </div>
+                <div class="models-summary-item">
+                    <span class="summary-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h11M4 12h8M4 17h13"/><path d="m17 5 3 3-3 3"/></svg></span>
+                    <div><strong id="providerCount">—</strong><span>提供商</span></div>
+                </div>
+                <div class="models-summary-item">
+                    <span class="summary-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19V5M4 19h16"/><path d="m7 15 4-5 3 3 4-6"/></svg></span>
+                    <div><strong id="callCount">—</strong><span>累计调用</span></div>
+                </div>
+                <div class="models-summary-item">
+                    <span class="summary-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v18M5 8h14M5 16h14"/></svg></span>
+                    <div><strong>OpenAI</strong><span>统一兼容</span></div>
+                </div>
+            </div>
+        </div>
+    </section>
+
+    <section class="section models-section">
+        <div class="container">
+            <div class="models-toolbar">
+                <div class="segmented" id="modelTypeFilter">
+                    <button class="active" data-type="all">全部</button>
+                    <button data-type="chat">对话</button>
+                    <button data-type="embedding">向量</button>
+                    <button data-type="image">图像</button>
+                </div>
+                <label class="models-search">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+                    <input id="modelSearch" type="search" placeholder="搜索模型、提供商，例如 Qwen" autocomplete="off">
+                </label>
+            </div>
+
+            <div class="models-result-head">
+                <span id="modelsResultText">正在加载模型…</span>
+                <span class="models-result-hint">价格单位：美元 / 100 万 tokens</span>
+            </div>
+
+            <div class="models-grid" id="modelsGrid">
+                <div class="models-loading">正在加载模型…</div>
+            </div>
+        </div>
+    </section>
+
+    <section class="section models-cta-section">
+        <div class="container">
+            <div class="models-cta">
+                <div>
+                    <span class="eyebrow">开始调用</span>
+                    <h2>一个 Key，调用上面所有模型</h2>
+                    <p>注册后创建令牌，把 base_url 换成当前站点即可接入 OpenAI SDK。</p>
+                </div>
+                <div class="models-cta-actions">
+                    <a class="btn btn-primary btn-lg" href="/console/#/register">免费注册</a>
+                    <a class="btn btn-ghost btn-lg" href="/console/#/docs">查看接入文档</a>
+                </div>
+            </div>
+        </div>
+    </section>
+</main>
+
+<footer class="site-footer">
+    <div class="container footer-grid">
+        <div class="footer-brand">
+            <a class="brand" href="/">
+                <span class="brand-mark">Z</span>
+                <span class="brand-text"><strong class="footer-name">ZZ 中转站</strong><small>AI API Relay</small></span>
+            </a>
+            <p>统一的 AI 模型 API 中转服务，兼容 OpenAI、Anthropic 与 Gemini 协议。</p>
+        </div>
+        <div class="footer-col">
+            <h4>产品</h4>
+            <a href="/#features">产品能力</a>
+            <a href="/models">模型广场</a>
+            <a href="/console/">控制台</a>
+        </div>
+        <div class="footer-col">
+            <h4>开发</h4>
+            <a href="/#docs">接入文档</a>
+            <a href="/#docs">API 端点</a>
+            <a href="/#faq">常见问题</a>
+        </div>
+        <div class="footer-col">
+            <h4>账户</h4>
+            <a href="/console/#/login">登录</a>
+            <a href="/console/#/register">注册</a>
+            <a href="/console/#/recharge">充值</a>
+        </div>
+    </div>
+    <div class="container footer-bottom">
+        <span>© <span id="year">2026</span> ZZ 中转站</span>
+        <span>Laravel · Vue 3 · Element Plus</span>
+    </div>
+</footer>
+
+<script src="/site/models.js?v=20261205a"></script>
+</body>
+</html>

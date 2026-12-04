@@ -8,6 +8,7 @@ use App\Http\Controllers\Api\CodeController;
 use App\Http\Controllers\Api\ConfigTransferController;
 use App\Http\Controllers\Api\DashboardController;
 use App\Http\Controllers\Api\LogController;
+use App\Http\Controllers\Api\ModelCatalogController;
 use App\Http\Controllers\Api\ModelController;
 use App\Http\Controllers\Api\OAuthController;
 use App\Http\Controllers\Api\PaymentController;
@@ -15,10 +16,12 @@ use App\Http\Controllers\Api\PriceController;
 use App\Http\Controllers\Api\RealtimeController;
 use App\Http\Controllers\Api\SettingController;
 use App\Http\Controllers\Api\TokenController;
+use App\Http\Controllers\Api\UsageController;
 use App\Http\Controllers\Api\UserController;
 use Illuminate\Support\Facades\Route;
 
 Route::get('public/pricing', [PriceController::class, 'publicIndex']);
+Route::get('public/models', [ModelCatalogController::class, 'index']);
 
 Route::post('pay/notify', [PaymentController::class, 'notify']);
 Route::post('internal/realtime/resolve', [RealtimeController::class, 'resolve']);
@@ -42,6 +45,7 @@ Route::middleware('api.auth')->group(function () {
 
     Route::get('dashboard', [DashboardController::class, 'user']);
     Route::get('models', [ModelController::class, 'available']);
+    Route::get('usage', [UsageController::class, 'stats']);
 
     Route::apiResource('tokens', TokenController::class)->only(['index', 'store', 'update', 'destroy']);
     Route::get('logs', [LogController::class, 'index']);

@@ -197,7 +197,7 @@ Node 代理在 WebSocket upgrade 时调用内部解析接口，找到支持 Open
 
 ## 二、控制台接口
 
-除登录、注册、公开设置外，都需要 `Authorization: Bearer at_xxx`（登录返回的会话令牌，不是 sk- 开头的 API Key）。
+除登录、注册、公开设置、公开价格和公开模型目录外，都需要 `Authorization: Bearer at_xxx`（登录返回的会话令牌，不是 sk- 开头的 API Key）。
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
@@ -211,10 +211,12 @@ Node 代理在 WebSocket upgrade 时调用内部解析接口，找到支持 Open
 | GET | `/api/auth/oauth/{provider}/callback` | OAuth 回调 |
 | GET | `/api/auth/settings` | 站点公开设置 |
 | GET | `/api/public/pricing` | 公开价格表（无需登录，供官网使用） |
+| GET | `/api/public/models` | 公开模型目录（无需登录）：已上线模型、参数、提供商、累计与近 7 天调用量 |
 | GET | `/api/me` | 当前用户 |
 | POST | `/api/logout` | 退出登录 |
 | POST | `/api/password` | 修改密码 |
 | GET | `/api/dashboard` | 用户仪表盘数据 |
+| GET | `/api/usage` | 当前账号近 30 天用量：汇总、每日趋势、模型分布 |
 | GET | `/api/models` | 可用模型与价格 |
 | GET/POST/PUT/DELETE | `/api/tokens` | 令牌管理 |
 | GET | `/api/logs` | 自己的调用日志 |
@@ -273,6 +275,12 @@ Node 代理在 WebSocket upgrade 时调用内部解析接口，找到支持 Open
 - 用户管理支持按角色筛选、导出 CSV；调用日志支持按模型、状态、用户名、日期筛选并导出 CSV。
 - 导出文件均为 UTF-8 BOM 的 CSV，可直接用 Excel 打开；金额和额度均为原始数值，不包含公式。
 - 用户仪表盘增加“接入速查”，直接显示当前站点的 `/v1` Base URL、Chat Completions 地址和复制按钮。
+
+### 模型广场与用量统计
+
+- `GET /api/public/models` 无需登录，返回所有启用且至少有一个启用渠道支持的模型。每个模型带 `providers`、`channels`、`channel_count`、`calls_total`、`calls_7d`、`last_called_at`，以及 `context_window`、`max_output`、`supports_tools`、`supports_vision`、`supports_reasoning`、价格字段。顶层 `summary` 返回 `model_count`、`provider_count`、`calls_total`。
+- `GET /api/usage` 需要登录，返回当前账号的 `summary`、`series` 和 `models`。`summary` 包含总请求、总 Token、总消耗、今日/近 7 天/近 30 天数据、30 天成功率和令牌数；`series` 是 30 天逐日数据；`models` 按模型聚合请求数、Token、消耗和最近调用时间。
+- 两个接口只读取元数据，不包含请求正文或响应正文。
 
 ### API 余额与预警
 

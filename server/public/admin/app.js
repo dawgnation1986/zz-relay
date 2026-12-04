@@ -2720,6 +2720,261 @@
         },
     };
 
+    /* ================= 模型广场 ================= */
+
+    const ModelsPage = {
+        template: `
+        <div class="catalog-page">
+            <div class="catalog-hero">
+                <div>
+                    <span class="catalog-eyebrow">模型广场</span>
+                    <h2>所有可用模型，一处查看</h2>
+                    <p>查看模型参数、能力、提供商与历史调用量，复制模型名即可用于请求。</p>
+                </div>
+                <div class="catalog-base">
+                    <span>Base URL</span>
+                    <code>{{ baseUrl }}</code>
+                    <el-button link type="primary" @click="copyText(baseUrl)">复制</el-button>
+                </div>
+            </div>
+
+            <div class="stat-grid catalog-stats">
+                <div class="stat-card">
+                    <div class="stat-icon"><el-icon><Grid /></el-icon></div>
+                    <div class="stat-main"><div class="label">在线模型</div><div class="value">{{ fmt(summary.model_count) }}</div><div class="sub">已启用且有可用渠道</div></div>
+                </div>
+                <div class="stat-card">
+                    <div class="stat-icon"><el-icon><Connection /></el-icon></div>
+                    <div class="stat-main"><div class="label">提供商</div><div class="value">{{ fmt(summary.provider_count) }}</div><div class="sub">覆盖的上游厂商</div></div>
+                </div>
+                <div class="stat-card">
+                    <div class="stat-icon"><el-icon><DataLine /></el-icon></div>
+                    <div class="stat-main"><div class="label">累计调用</div><div class="value">{{ fmt(summary.calls_total) }}</div><div class="sub">全部模型历史调用</div></div>
+                </div>
+                <div class="stat-card">
+                    <div class="stat-icon"><el-icon><Key /></el-icon></div>
+                    <div class="stat-main"><div class="label">我的令牌</div><div class="value">{{ fmt(summary.token_count) }}</div><div class="sub">当前账号令牌数</div></div>
+                </div>
+            </div>
+
+            <div class="toolbar">
+                <el-input v-model="search" placeholder="搜索模型、提供商" clearable style="width: 240px" />
+                <el-select v-model="type" style="width: 130px">
+                    <el-option label="全部类型" value="all" />
+                    <el-option label="对话" value="chat" />
+                    <el-option label="向量" value="embedding" />
+                    <el-option label="图像" value="image" />
+                </el-select>
+                <span class="spacer"></span>
+                <el-button :loading="loading" @click="load">刷新</el-button>
+            </div>
+
+            <div v-loading="loading" class="catalog-grid">
+                <article v-for="item in filtered" :key="item.model" class="catalog-card">
+                    <div class="catalog-card-top">
+                        <span :class="['catalog-type', typeClass(item.type)]">{{ typeLabel(item.type) }}</span>
+                        <el-button link type="primary" @click="copyText(item.model)">复制模型名</el-button>
+                    </div>
+                    <h3 :title="item.model">{{ item.model }}</h3>
+                    <div class="catalog-providers">
+                        <span v-for="provider in item.providers" :key="provider" class="catalog-provider">{{ provider }}</span>
+                        <small>{{ item.channel_count }} 个渠道</small>
+                    </div>
+                    <p class="catalog-remark">{{ item.remark || 'OpenAI 兼容模型' }}</p>
+                    <div class="catalog-specs">
+                        <div><span>上下文</span><b>{{ compact(item.context_window) }}</b></div>
+                        <div><span>最大输出</span><b>{{ compact(item.max_output) }}</b></div>
+                        <div><span>累计调用</span><b>{{ fmt(item.calls_total) }}</b></div>
+                    </div>
+                    <div class="catalog-caps">
+                        <el-tag v-if="item.supports_tools" size="small" effect="plain">工具</el-tag>
+                        <el-tag v-if="item.supports_vision" size="small" effect="plain" type="success">视觉</el-tag>
+                        <el-tag v-if="item.supports_reasoning" size="small" effect="plain" type="warning">推理</el-tag>
+                        <el-tag v-if="!item.supports_tools && !item.supports_vision && !item.supports_reasoning" size="small" effect="plain" type="info">基础对话</el-tag>
+                    </div>
+                    <div class="catalog-prices">
+                        <div><span>{{ item.type === 'image' ? '单张价格' : '输入 / 1M' }}</span><b>{{ price(item.prompt_price, item.fixed_price, item.type) }}</b></div>
+                        <div v-if="item.type !== 'image'"><span>输出 / 1M</span><b>{{ item.type === 'embedding' ? '—' : price(item.completion_price) }}</b></div>
+                    </div>
+                    <div class="catalog-foot">
+                        <span>近 7 天 <b>{{ fmt(item.calls_7d) }}</b> 次</span>
+                        <span>{{ item.last_called_at ? '最近 ' + item.last_called_at.slice(0, 16) : '暂无调用' }}</span>
+                    </div>
+                </article>
+                <div v-if="!loading && !filtered.length" class="catalog-empty">
+                    <el-empty description="没有匹配的模型" />
+                </div>
+            </div>
+        </div>`,
+        setup() {
+            const loading = ref(false);
+            const models = ref([]);
+            const summary = reactive({ model_count: 0, provider_count: 0, calls_total: 0, token_count: 0 });
+            const search = ref('');
+            const type = ref('all');
+            const baseUrl = location.origin + '/v1';
+
+            const typeLabels = { chat: '对话', embedding: '向量', image: '图像' };
+            const typeClasses = { chat: 'catalog-type-chat', embedding: 'catalog-type-embedding', image: 'catalog-type-image' };
+
+            const filtered = computed(() => {
+                const keyword = search.value.trim().toLowerCase();
+                return models.value.filter((item) => {
+                    const typeOk = type.value === 'all' || item.type === type.value;
+                    const text = [item.model, item.remark || ''].concat(item.providers || [], item.channels || []).join(' ').toLowerCase();
+                    return typeOk && (!keyword || text.indexOf(keyword) !== -1);
+                });
+            });
+
+            function typeLabel(value) {
+                return typeLabels[value] || value || '对话';
+            }
+
+            function typeClass(value) {
+                return typeClasses[value] || 'catalog-type-chat';
+            }
+
+            function compact(value) {
+                const num = Number(value || 0);
+                if (!num) return '—';
+                if (num >= 1000000) return (num / 1000000).toFixed(1).replace(/\.0$/, '') + 'M';
+                if (num >= 1000) return (num / 1000).toFixed(1).replace(/\.0$/, '') + 'K';
+                return String(num);
+            }
+
+            function price(value, fixed, modelType) {
+                const num = Number(modelType === 'image' ? fixed : value) || 0;
+                if (!num) return '免费';
+                const text = num >= 1 ? num.toFixed(2) : num.toFixed(4);
+                return '$' + text.replace(/\.?0+$/, '');
+            }
+
+            async function load() {
+                loading.value = true;
+                try {
+                    const { data } = await api.get('/public/models');
+                    models.value = Array.isArray(data.data) ? data.data : [];
+                    Object.assign(summary, data.summary || {});
+                    const mine = await api.get('/usage');
+                    summary.token_count = mine.data.summary ? mine.data.summary.token_count : 0;
+                } catch (e) {
+                    ElMessage.error(errMsg(e, '模型加载失败'));
+                } finally {
+                    loading.value = false;
+                }
+            }
+
+            onMounted(load);
+
+            return { ...common(), loading, models, summary, search, type, baseUrl, filtered, typeLabel, typeClass, compact, price, load };
+        },
+    };
+
+    /* ================= 用量统计 ================= */
+
+    const UsagePage = {
+        template: `
+        <div class="usage-page">
+            <div class="panel usage-head">
+                <div>
+                    <span class="catalog-eyebrow">用量统计</span>
+                    <h2>近 30 天使用情况</h2>
+                    <p>按天查看请求、Token 和额度消耗，定位高峰期与主要模型。</p>
+                </div>
+                <el-button :loading="loading" @click="load">刷新</el-button>
+            </div>
+
+            <div class="stat-grid">
+                <div class="stat-card"><div class="stat-icon"><el-icon><DataLine /></el-icon></div><div class="stat-main"><div class="label">30 天请求</div><div class="value">{{ fmt(summary.month_requests) }}</div><div class="sub">今日 {{ fmt(summary.today_requests) }} 次</div></div></div>
+                <div class="stat-card"><div class="stat-icon"><el-icon><TrendCharts /></el-icon></div><div class="stat-main"><div class="label">30 天 Token</div><div class="value">{{ fmt(summary.month_tokens) }}</div><div class="sub">累计 {{ fmt(summary.total_tokens) }}</div></div></div>
+                <div class="stat-card"><div class="stat-icon"><el-icon><Coin /></el-icon></div><div class="stat-main"><div class="label">30 天消耗</div><div class="value">{{ usd(summary.month_quota) }}</div><div class="sub">累计 {{ usd(summary.total_quota) }}</div></div></div>
+                <div class="stat-card"><div class="stat-icon"><el-icon><CircleCheck /></el-icon></div><div class="stat-main"><div class="label">30 天成功率</div><div class="value">{{ Number(summary.month_success_rate || 0).toFixed(1) }}%</div><div class="sub">按请求状态统计</div></div></div>
+            </div>
+
+            <div class="panel">
+                <div class="panel-title"><span>每日趋势</span><span class="muted">请求数 / Token</span></div>
+                <div ref="chartEl" class="usage-chart"></div>
+            </div>
+
+            <div class="panel">
+                <div class="panel-title"><span>模型用量</span><span class="muted">近 30 天</span></div>
+                <el-table :data="models" v-loading="loading" empty-text="近 30 天还没有调用记录">
+                    <el-table-column prop="model" label="模型" min-width="220" show-overflow-tooltip />
+                    <el-table-column label="请求" width="100" align="right"><template #default="{ row }">{{ fmt(row.requests) }}</template></el-table-column>
+                    <el-table-column label="Token" width="120" align="right"><template #default="{ row }">{{ fmt(row.tokens) }}</template></el-table-column>
+                    <el-table-column label="消耗" width="110" align="right"><template #default="{ row }">{{ usd(row.quota) }}</template></el-table-column>
+                    <el-table-column prop="last_called_at" label="最近调用" width="170" />
+                </el-table>
+            </div>
+        </div>`,
+        setup() {
+            const loading = ref(false);
+            const chartEl = ref(null);
+            let chart = null;
+            const summary = reactive({
+                total_requests: 0, total_tokens: 0, total_quota: 0,
+                today_requests: 0, today_tokens: 0, today_quota: 0,
+                week_requests: 0, week_tokens: 0, week_quota: 0,
+                month_requests: 0, month_tokens: 0, month_quota: 0,
+                month_success_rate: 100, token_count: 0,
+            });
+            const models = ref([]);
+            const series = ref([]);
+
+            function drawChart() {
+                if (!chartEl.value) return;
+                if (!chart) chart = echarts.init(chartEl.value);
+                chart.setOption({
+                    tooltip: { trigger: 'axis' },
+                    legend: { data: ['请求数', 'Token'], right: 0, top: 0 },
+                    grid: { left: 44, right: 50, top: 40, bottom: 28 },
+                    xAxis: {
+                        type: 'category',
+                        data: series.value.map((item) => item.date.slice(5)),
+                        axisTick: { show: false },
+                        axisLine: { lineStyle: { color: '#e2e8f0' } },
+                    },
+                    yAxis: [
+                        { type: 'value', splitLine: { lineStyle: { color: '#f1f5f9' } } },
+                        { type: 'value', splitLine: { show: false } },
+                    ],
+                    series: [
+                        { name: '请求数', type: 'bar', barMaxWidth: 18, itemStyle: { color: '#2563eb', borderRadius: [4, 4, 0, 0] }, data: series.value.map((item) => item.requests) },
+                        { name: 'Token', type: 'line', yAxisIndex: 1, smooth: true, symbol: 'none', lineStyle: { color: '#0ea5e9', width: 2 }, areaStyle: { color: 'rgba(14,165,233,.08)' }, data: series.value.map((item) => item.tokens) },
+                    ],
+                });
+            }
+
+            async function load() {
+                loading.value = true;
+                try {
+                    const { data } = await api.get('/usage');
+                    Object.assign(summary, data.summary || {});
+                    series.value = data.series || [];
+                    models.value = data.models || [];
+                    await nextTick();
+                    drawChart();
+                } catch (e) {
+                    ElMessage.error(errMsg(e, '用量加载失败'));
+                } finally {
+                    loading.value = false;
+                }
+            }
+
+            function resize() {
+                if (chart) chart.resize();
+            }
+
+            onMounted(() => {
+                load();
+                window.addEventListener('resize', resize);
+            });
+            onUnmounted(() => window.removeEventListener('resize', resize));
+
+            return { ...common(), loading, summary, models, series, chartEl, load };
+        },
+    };
+
     /* ================= 调用日志 ================= */
 
     const LogsPage = {
@@ -4055,6 +4310,8 @@ export ANTHROPIC_AUTH_TOKEN=sk-你的令牌</pre>
 
     const views = {
         '/dashboard': DashboardPage,
+        '/models': ModelsPage,
+        '/usage': UsagePage,
         '/forgot-password': ForgotPasswordPage,
         '/reset-password': ResetPasswordPage,
         '/channels': ChannelsPage,
@@ -4211,8 +4468,10 @@ export ANTHROPIC_AUTH_TOKEN=sk-你的令牌</pre>
                 return [
                     { group: '工作台' },
                     { path: '/dashboard', title: '仪表盘', icon: 'Odometer' },
+                    { path: '/models', title: '模型广场', icon: 'Grid' },
                     { path: '/tokens', title: '令牌管理', icon: 'Key' },
                     { group: '使用记录' },
+                    { path: '/usage', title: '用量统计', icon: 'TrendCharts' },
                     { path: '/logs', title: '调用日志', icon: 'Document' },
                     { path: '/docs', title: '接入文档', icon: 'Reading' },
                     { group: '账户' },

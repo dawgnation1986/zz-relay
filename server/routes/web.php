@@ -4,6 +4,8 @@ use App\Http\Controllers\Api\PaymentController;
 use Illuminate\Support\Facades\Route;
 
 Route::get('/', fn () => response()->file(public_path('index.html')));
+Route::get('/models', fn () => response()->file(public_path('models/index.html')));
+Route::get('/models/', fn () => response()->file(public_path('models/index.html')));
 
 Route::get('/pay/checkout/{orderNo}', [PaymentController::class, 'checkout']);
 Route::get('/pay/return', [PaymentController::class, 'returnPage']);
