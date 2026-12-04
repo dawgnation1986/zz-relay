@@ -74,11 +74,9 @@ class InvoiceReceiptService
         imagerectangle($image, 80, 390, 1160, 550, imagecolorallocate($image, 219, 230, 245));
         $this->text($image, 112, 435, 18, $font, '#64748b', '实付金额');
 
-        $currency = strtoupper((string) ($invoice->order?->currency ?: 'CNY'));
-        $symbol = $currency === 'USD' ? '$' : 'CNY ';
-        $amount = number_format((float) ($invoice->order?->pay_amount ?: $invoice->amount), 2, '.', ',');
-        $this->text($image, 112, 510, 56, $font, '#0f172a', $symbol.$amount);
-        $this->text($image, 112, 538, 16, $font, '#64748b', $currency === 'USD' ? 'USD · 充值订单' : '人民币 · 充值订单');
+        $amount = number_format((float) $invoice->amount, 2, '.', ',');
+        $this->text($image, 112, 510, 56, $font, '#0f172a', 'CNY '.$amount);
+        $this->text($image, 112, 538, 16, $font, '#64748b', '人民币 · 充值订单');
 
         imagefilledrectangle($image, 860, 420, 1120, 468, imagecolorallocate($image, 220, 252, 231));
         $this->text($image, 892, 450, 18, $font, '#15803d', '已开票');
