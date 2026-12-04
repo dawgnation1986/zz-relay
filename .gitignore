@@ -1,4 +1,5 @@
 .runtime/
+dist/
 server/database/*.sqlite
 server/database/*.sqlite-*
 server/database/*.broken
