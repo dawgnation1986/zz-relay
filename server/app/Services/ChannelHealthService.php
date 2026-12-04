@@ -89,16 +89,22 @@ class ChannelHealthService
     {
         $base = rtrim((string) $channel->base_url, '/');
         $url = null;
+        $unsupported = null;
 
         if ($channel->provider === 'siliconflow') {
+            // SiliconFlow 的 /user/info 曾下线，但仍然先尝试；接口不可用时记录失败原因并转手动维护。
             $url = preg_replace('#/(v1|compatible-mode/v1)$#i', '', $base).'/v1/user/info';
         } elseif ($channel->provider === 'deepseek') {
             $url = preg_replace('#/v1$#i', '', $base).'/user/balance';
         } elseif ($channel->provider === 'openrouter') {
             $url = preg_replace('#/v1$#i', '', $base).'/api/v1/credits';
+        } else {
+            $unsupported = '该上游未提供余额查询接口，请手动维护';
         }
 
         if (! $url) {
+            $this->storeBalanceError($channel, (string) $unsupported);
+
             return null;
         }
 
@@ -119,10 +125,20 @@ class ChannelHealthService
         curl_setopt_array($ch, $options);
         $raw = curl_exec($ch);
         $status = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        $curlError = curl_error($ch);
         curl_close($ch);
 
         if ($status < 200 || $status >= 300 || ! is_string($raw)) {
             Log::debug('channel balance query failed', ['channel' => $channel->id, 'status' => $status]);
+            $message = 'HTTP '.$status;
+            if ($curlError !== '') {
+                $message .= '：'.$curlError;
+            }
+            $decoded = json_decode((string) $raw, true);
+            if (is_array($decoded)) {
+                $message .= '：'.mb_substr((string) ($decoded['message'] ?? $decoded['error'] ?? ''), 0, 160);
+            }
+            $this->storeBalanceError($channel, $message);
 
             return null;
         }
@@ -133,29 +149,48 @@ class ChannelHealthService
             $total = $body['data']['total_credits'] ?? null;
             $usage = $body['data']['total_usage'] ?? null;
             if (is_numeric($total)) {
-                $value = (float) $total - (is_numeric($usage) ? (float) $usage : 0);
-                $channel->forceFill([
-                    'balance' => $value,
-                    'balance_currency' => 'USD',
-                    'balance_updated_at' => now(),
-                ])->save();
+                $value = max(0, (float) $total - (is_numeric($usage) ? (float) $usage : 0));
 
-                return $value;
+                return $this->storeBalance($channel, $value, 'USD');
             }
         }
 
         $value = $this->findBalance($body);
         if ($value === null) {
+            $this->storeBalanceError($channel, '上游返回数据中没有可识别的余额字段');
+
             return null;
         }
 
+        $currency = $channel->provider === 'deepseek' ? 'CNY' : ($channel->balance_currency ?: 'CNY');
+
+        return $this->storeBalance($channel, $value, $currency);
+    }
+
+    private function storeBalance(Channel $channel, float $value, string $currency): float
+    {
         $channel->forceFill([
             'balance' => $value,
-            'balance_currency' => $channel->provider === 'deepseek' ? 'CNY' : ($channel->balance_currency ?: 'CNY'),
+            'balance_currency' => strtoupper($currency),
             'balance_updated_at' => now(),
+            'balance_source' => 'auto',
+            'balance_error' => null,
         ])->save();
 
         return $value;
+    }
+
+    private function storeBalanceError(Channel $channel, string $message): void
+    {
+        $message = mb_substr($message, 0, 500);
+
+        if ($channel->balance_error === $message) {
+            return;
+        }
+
+        $channel->forceFill([
+            'balance_error' => $message,
+        ])->save();
     }
 
     private function findBalance(mixed $node): ?float

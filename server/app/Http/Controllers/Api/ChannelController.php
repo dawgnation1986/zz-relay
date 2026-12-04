@@ -272,6 +272,8 @@ class ChannelController extends Controller
 
         if (array_key_exists('balance', $data)) {
             $data['balance_updated_at'] = now();
+            $data['balance_source'] = 'manual';
+            $data['balance_error'] = null;
         }
 
         return $data;

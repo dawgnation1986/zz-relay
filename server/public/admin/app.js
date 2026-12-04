@@ -412,6 +412,68 @@
                 </div>
             </div>
 
+            <div class="health-board" v-if="adminView">
+                <div class="health-card health-score-card" :class="'grade-' + String(data.health.grade || 'c').toLowerCase()">
+                    <div class="health-card-head">
+                        <div>
+                            <div class="health-kicker">站点健康度</div>
+                            <div class="health-grade">{{ data.health.grade || '-' }}</div>
+                        </div>
+                        <el-tag :type="healthGradeType(data.health.grade)" effect="dark" round>{{ data.health.label || '待评估' }}</el-tag>
+                    </div>
+                    <div class="health-score-line"><b>{{ data.health.score || 0 }}</b><span>/ 100</span></div>
+                    <div class="health-summary">{{ data.health.summary || '等待健康检查数据' }}</div>
+                    <div class="health-metrics">
+                        <div v-for="metric in data.health.metrics" :key="metric.key" class="health-metric">
+                            <div class="health-metric-top"><span>{{ metric.label }}</span><b>{{ metric.value }}</b></div>
+                            <div class="health-bar"><i :style="{ width: metric.score + '%', background: metricColor(metric.score) }"></i></div>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="health-card">
+                    <div class="health-card-head">
+                        <div>
+                            <div class="health-kicker">警告</div>
+                            <div class="health-count">{{ data.warnings.count || 0 }}<small> 条</small></div>
+                        </div>
+                        <el-tag :type="healthLevelType(data.warnings.level)" effect="light" round>{{ data.warnings.label || '正常' }}</el-tag>
+                    </div>
+                    <div class="health-list">
+                        <div v-for="(item, index) in data.warnings.items" :key="index" class="health-list-item" :class="{ 'is-clickable': item.action }" @click="item.action ? go(item.action) : null">
+                            <span class="health-dot" :class="'dot-' + item.level"></span>
+                            <div class="health-list-copy">
+                                <b>{{ item.title }}</b>
+                                <small>{{ item.detail }}</small>
+                            </div>
+                        </div>
+                        <div v-if="!data.warnings.items.length" class="health-empty">当前没有警告，运行状态正常。</div>
+                    </div>
+                    <div class="health-foot">点击条目跳转处理 · 每 10 分钟自动检查</div>
+                </div>
+
+                <div class="health-card">
+                    <div class="health-card-head">
+                        <div>
+                            <div class="health-kicker">错误</div>
+                            <div class="health-count">{{ data.errors.count || 0 }}<small> 次 / 24h</small></div>
+                        </div>
+                        <el-tag :type="healthLevelType(data.errors.level)" effect="light" round>{{ data.errors.label || '正常' }}</el-tag>
+                    </div>
+                    <div class="health-list">
+                        <div v-for="item in data.errors.items" :key="item.id" class="health-error-item">
+                            <span class="health-log-status" :class="item.status >= 500 ? 'is-danger' : 'is-warn'">{{ item.status }}</span>
+                            <div class="health-list-copy">
+                                <b>{{ item.model || '未知模型' }}<span v-if="item.channel"> · {{ item.channel }}</span></b>
+                                <small>{{ item.error || '请求失败' }}</small>
+                            </div>
+                        </div>
+                        <div v-if="!data.errors.items.length" class="health-empty">近 24 小时没有错误调用。</div>
+                    </div>
+                    <div class="health-foot">24h 错误率 {{ Number(data.errors.rate || 0).toFixed(1) }}% · 服务端错误 {{ data.errors.server_count || 0 }} 次</div>
+                </div>
+            </div>
+
             <div class="panel" v-if="adminView">
                 <div class="panel-title"><span>上线步骤</span><span class="muted">按顺序完成，即可对外提供 API</span></div>
                 <div class="quick-steps">
@@ -495,7 +557,12 @@
                             <div class="channel-health-main">
                                 <b>{{ ch.name }}</b>
                                 <small>{{ ch.tested_at || '尚未检查' }}<span v-if="ch.test_result"> · {{ ch.test_result }}</span></small>
-                                <small>余额 {{ balanceText(ch.balance, ch.balance_currency) }}</small>
+                                <small>余额 {{ balanceText(ch.balance, ch.balance_currency) }} ·
+                                    <span v-if="ch.balance_error && ch.balance_source === 'auto'">自动获取失败</span>
+                                    <span v-else-if="ch.balance_source === 'auto'">自动获取</span>
+                                    <span v-else>手动维护</span>
+                                </small>
+                                <small v-if="ch.balance_error" class="text-danger" :title="ch.balance_error">{{ ch.balance_error }}</small>
                             </div>
                             <el-tag :type="ch.status ? 'success' : 'danger'" size="small">{{ ch.status ? '启用' : '停用' }}</el-tag>
                         </div>
@@ -549,6 +616,9 @@
                 recent_orders: [],
                 channel_health: [],
                 balance_summary: { total: 0, currency: 'CNY', known_count: 0, low_count: 0, expired_count: 0, expiring_count: 0, channels: [] },
+                health: { score: 0, grade: 'C', label: '待评估', summary: '', metrics: [] },
+                warnings: { count: 0, level: 'low', label: '正常', items: [] },
+                errors: { count: 0, server_count: 0, rate: 0, level: 'low', label: '正常', items: [] },
                 token_count: 0,
             });
             let chart = null;
@@ -560,6 +630,21 @@
                 const num = Number(value || 0);
                 const symbol = String(currency || 'CNY').toUpperCase() === 'USD' ? '$' : '¥';
                 return symbol + num.toFixed(2);
+            }
+
+            function healthGradeType(grade) {
+                return { A: 'success', B: 'primary', C: 'warning', D: 'warning', E: 'danger' }[grade] || 'info';
+            }
+
+            function healthLevelType(level) {
+                return { high: 'danger', medium: 'warning', low: 'success' }[level] || 'info';
+            }
+
+            function metricColor(score) {
+                if (score >= 90) return '#16a34a';
+                if (score >= 75) return '#2563eb';
+                if (score >= 60) return '#d97706';
+                return '#dc2626';
             }
 
             function paymentStatusText(value) {
@@ -667,7 +752,7 @@
                 }
             });
 
-            return { ...common(), loading, data, cards, isAdmin, adminView, baseUrl, balanceText, paymentStatusText, paymentStatusType, chartEl, load };
+            return { ...common(), loading, data, cards, isAdmin, adminView, baseUrl, balanceText, paymentStatusText, paymentStatusType, healthGradeType, healthLevelType, metricColor, chartEl, load };
         },
     };
 
@@ -719,6 +804,12 @@
                     <el-table-column label="账户余额" width="150">
                         <template #default="{ row }">
                             <div>{{ moneyText(row.balance, row.balance_currency) }}</div>
+                            <div class="muted" style="font-size: 11px" :title="row.balance_error || ''">
+                                <span v-if="row.balance_error && row.balance_source === 'auto'">自动获取失败</span>
+                                <span v-else-if="row.balance_source === 'auto'">自动获取</span>
+                                <span v-else>手动维护</span>
+                                <span v-if="row.balance_error && row.balance_source !== 'auto'" class="text-danger"> · 获取失败</span>
+                            </div>
                             <div class="muted" style="font-size: 11px">
                                 {{ row.balance_expires_at ? '到期 ' + row.balance_expires_at.slice(0, 10) : '未设到期' }}
                             </div>
@@ -851,7 +942,7 @@
                     <el-form-item label="余额到期">
                         <el-date-picker v-model="form.balance_expires_at" type="datetime" value-format="YYYY-MM-DD HH:mm:ss" placeholder="可选，用于到期预警" style="width: 100%" />
                         <div class="hint">
-                            硅基流动等没有公开余额接口的渠道请手动填写；DeepSeek、OpenRouter 点「刷新上游余额」可自动读取。余额低于预警线或临近到期时发送邮件。
+                            DeepSeek、OpenRouter 会自动读取；其他上游接口不可用时保留上次值并转手动维护。余额低于预警线或临近到期时发送邮件。
                         </div>
                     </el-form-item>
                     <el-form-item label="启用">
@@ -1513,7 +1604,7 @@
             <div class="welcome">
                 <div class="welcome-copy">
                     <h2>API 余额</h2>
-                    <p>汇总所有上游渠道的账户余额，低于预警线或临近到期时发送邮件。当前预警阈值 {{ moneyText(summary.threshold, 'CNY') }}，提前 {{ summary.warning_days }} 天提醒。</p>
+                    <p>汇总所有上游渠道的账户余额。支持余额接口的上游自动获取，取不到时保留上次值并转手动维护；低于预警线或临近到期时发送邮件。当前预警阈值 {{ moneyText(summary.threshold, 'CNY') }}，提前 {{ summary.warning_days }} 天提醒。</p>
                 </div>
                 <div class="welcome-actions">
                     <el-button :loading="refreshing" @click="refresh">刷新上游余额</el-button>
@@ -1528,7 +1619,7 @@
                     <div class="stat-main">
                         <div class="label">API 总余额</div>
                         <div class="value">{{ summary.known_count ? moneyText(summary.total, summary.currency) : '未填写' }}</div>
-                        <div class="sub">{{ summary.known_count ? summary.count + ' 个渠道，按填写币种汇总' : '点击下方「改余额」填写' }}</div>
+                        <div class="sub">{{ summary.known_count ? summary.count + ' 个渠道 · 自动 ' + summary.auto_count + ' / 手动 ' + summary.manual_count : '点击下方「改余额」填写' }}</div>
                     </div>
                 </div>
                 <div class="stat-card">
@@ -1569,10 +1660,16 @@
                             <div class="muted" style="font-size: 11px">{{ row.provider || '自定义' }} · #{{ row.id }}</div>
                         </template>
                     </el-table-column>
-                    <el-table-column label="余额" width="150" align="right">
+                    <el-table-column label="余额" width="190" align="right">
                         <template #default="{ row }">
                             <b>{{ moneyText(row.balance, row.currency) }}</b>
-                            <div class="muted" style="font-size: 11px">{{ row.can_refresh ? '支持自动刷新' : '手动维护' }}</div>
+                            <div class="muted" style="font-size: 11px" :title="row.error || ''">
+                                <span v-if="row.error && row.source === 'auto'">自动获取失败 · 保留上次值</span>
+                                <span v-else-if="row.source === 'auto'">自动获取</span>
+                                <span v-else-if="row.can_refresh">自动获取失败 · 手动维护</span>
+                                <span v-else>手动维护</span>
+                            </div>
+                            <div v-if="row.error" class="text-danger" style="font-size: 11px; max-width: 150px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap" :title="row.error">{{ row.error }}</div>
                         </template>
                     </el-table-column>
                     <el-table-column label="到期时间" width="180">
@@ -1660,6 +1757,8 @@
                 by_currency: {},
                 count: 0,
                 known_count: 0,
+                auto_count: 0,
+                manual_count: 0,
                 low_count: 0,
                 expiring_count: 0,
                 expired_count: 0,
@@ -1716,9 +1815,10 @@
                     const { data } = await api.post('/admin/balances/refresh');
                     const result = data.data || {};
                     const refreshed = (result.refreshed || []).length;
-                    const failed = (result.failed || []).length;
-                    if (failed) {
-                        ElMessage.warning('刷新完成：' + refreshed + ' 个成功，' + failed + ' 个未返回余额');
+                    const failed = result.failed || [];
+                    if (failed.length) {
+                        const first = failed[0];
+                        ElMessage.warning('刷新完成：' + refreshed + ' 个成功，' + failed.length + ' 个失败。' + first.name + '：' + first.message);
                     } else {
                         ElMessage.success('已刷新 ' + refreshed + ' 个渠道余额');
                     }

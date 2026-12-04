@@ -10,6 +10,7 @@ use App\Models\Setting;
 use App\Models\Token;
 use App\Models\User;
 use App\Services\BalanceAlertService;
+use App\Services\SiteHealthService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
@@ -76,7 +77,7 @@ class DashboardController extends Controller
         ]);
     }
 
-    public function admin(Request $request, BalanceAlertService $balances): JsonResponse
+    public function admin(Request $request, BalanceAlertService $balances, SiteHealthService $siteHealth): JsonResponse
     {
         $start = Carbon::today()->subDays(6);
         $base = RelayLog::query();
@@ -163,16 +164,24 @@ class DashboardController extends Controller
                 'auto_disabled' => $channel->auto_disabled,
                 'balance' => $channel->balance,
                 'balance_currency' => $channel->balance_currency ?: 'CNY',
+                'balance_source' => $channel->balance_source ?: 'manual',
+                'balance_error' => $channel->balance_error,
                 'balance_expires_at' => $channel->balance_expires_at?->toDateTimeString(),
                 'test_result' => $channel->test_result,
                 'tested_at' => $channel->tested_at?->toDateTimeString(),
                 'fail_count' => $channel->fail_count,
             ]);
 
+        $balanceSummary = $balances->summary();
+        $siteReport = $siteHealth->report($balanceSummary, (float) $successRate, (int) $pendingOrders);
+
         return response()->json([
             'users' => User::query()->count(),
             'channel_count' => Channel::query()->where('status', true)->count(),
-            'balance_summary' => $balances->summary(),
+            'balance_summary' => $balanceSummary,
+            'health' => $siteReport['health'],
+            'warnings' => $siteReport['warnings'],
+            'errors' => $siteReport['errors'],
             'total_requests' => (int) ($totals->requests ?? 0),
             'total_quota' => (int) ($totals->quota ?? 0),
             'total_tokens' => (int) ($totals->tokens ?? 0),

@@ -107,6 +107,8 @@ class ConfigTransferService
                 'balance' => $channel->balance,
                 'balance_currency' => $channel->balance_currency ?: 'CNY',
                 'balance_expires_at' => $channel->balance_expires_at?->toDateTimeString(),
+                'balance_source' => $channel->balance_source ?: 'manual',
+                'balance_error' => $channel->balance_error,
             ];
         })->values()->all();
 
@@ -203,6 +205,10 @@ class ConfigTransferService
                 if (array_key_exists('balance', $item)) {
                     $payload['balance'] = $item['balance'];
                     $payload['balance_updated_at'] = now();
+                    $payload['balance_source'] = in_array(($item['balance_source'] ?? 'manual'), ['auto', 'manual'], true)
+                        ? $item['balance_source']
+                        : 'manual';
+                    $payload['balance_error'] = $item['balance_error'] ?? null;
                 }
 
                 $apiKey = trim((string) ($item['api_key'] ?? ''));

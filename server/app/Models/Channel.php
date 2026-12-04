@@ -9,7 +9,7 @@ class Channel extends Model
     protected $fillable = [
         'name', 'provider', 'type', 'base_url', 'api_key', 'models', 'model_mapping',
         'weight', 'priority', 'status', 'balance', 'balance_currency', 'balance_expires_at',
-        'balance_updated_at', 'balance_alert_at', 'balance_alert_type',
+        'balance_updated_at', 'balance_source', 'balance_error', 'balance_alert_at', 'balance_alert_type',
         'tested_at', 'test_result', 'fail_count', 'last_error', 'auto_disabled',
     ];
 
@@ -96,6 +96,8 @@ class Channel extends Model
             'balance_currency' => $this->balance_currency ?: 'CNY',
             'balance_expires_at' => $this->balance_expires_at?->toDateTimeString(),
             'balance_updated_at' => $this->balance_updated_at?->toDateTimeString(),
+            'balance_source' => $this->balance_source ?: 'manual',
+            'balance_error' => $this->balance_error,
             'balance_alert_at' => $this->balance_alert_at?->toDateTimeString(),
             'balance_alert_type' => $this->balance_alert_type,
             'tested_at' => $this->tested_at?->toDateTimeString(),

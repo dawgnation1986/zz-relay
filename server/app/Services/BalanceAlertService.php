@@ -9,11 +9,12 @@ use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
 
 /**
- * 上游 API 账户余额汇总、手动刷新和余额预警。
+ * 上游 API 账户余额汇总、自动刷新和余额预警。
  *
- * 余额来源有两种：
- * - 硅基流动、DeepSeek、OpenRouter 等支持余额接口的渠道会自动刷新；
- * - 其他渠道可在渠道编辑里手动填写余额和到期时间。
+ * 余额来源：
+ * - 支持余额接口的渠道（DeepSeek、OpenRouter 等）自动刷新；
+ * - 接口不可用或未提供接口时保留上次值，并转入手动维护；
+ * - 手动修改余额后来源标记为 manual。
  */
 class BalanceAlertService
 {
@@ -34,16 +35,26 @@ class BalanceAlertService
         $expiringCount = 0;
         $expiredCount = 0;
         $knownCount = 0;
+        $autoCount = 0;
+        $manualCount = 0;
 
         foreach ($channels as $channel) {
             $state = $this->state($channel, $threshold, $warningDays);
             $balance = $channel->balance !== null ? (float) $channel->balance : null;
             $currency = strtoupper((string) ($channel->balance_currency ?: 'CNY'));
+            $autoSupported = in_array($channel->provider, ['siliconflow', 'deepseek', 'openrouter'], true);
+            $source = $channel->balance_source ?: 'manual';
 
             if ($balance !== null) {
                 $knownCount++;
                 $total += $balance;
                 $byCurrency[$currency] = ($byCurrency[$currency] ?? 0) + $balance;
+            }
+
+            if ($source === 'auto') {
+                $autoCount++;
+            } else {
+                $manualCount++;
             }
 
             if ($state['low']) {
@@ -73,7 +84,9 @@ class BalanceAlertService
                 'expiring' => $state['expiring'],
                 'expired' => $state['expired'],
                 'alert_label' => $state['label'],
-                'can_refresh' => in_array($channel->provider, ['deepseek', 'openrouter'], true),
+                'can_refresh' => $autoSupported,
+                'source' => $source,
+                'error' => $channel->balance_error,
             ];
         }
 
@@ -83,6 +96,8 @@ class BalanceAlertService
             'by_currency' => array_map(fn ($value) => round($value, 4), $byCurrency),
             'count' => count($items),
             'known_count' => $knownCount,
+            'auto_count' => $autoCount,
+            'manual_count' => $manualCount,
             'low_count' => $lowCount,
             'expiring_count' => $expiringCount,
             'expired_count' => $expiredCount,
@@ -102,9 +117,18 @@ class BalanceAlertService
             try {
                 $value = $this->health->refreshBalance($channel);
                 if ($value === null) {
-                    $failed[] = ['id' => $channel->id, 'name' => $channel->name, 'message' => '上游未返回余额'];
+                    $failed[] = [
+                        'id' => $channel->id,
+                        'name' => $channel->name,
+                        'message' => $channel->balance_error ?: '上游未返回余额，请手动维护',
+                    ];
                 } else {
-                    $refreshed[] = ['id' => $channel->id, 'name' => $channel->name, 'balance' => $value];
+                    $refreshed[] = [
+                        'id' => $channel->id,
+                        'name' => $channel->name,
+                        'balance' => $value,
+                        'currency' => $channel->balance_currency ?: 'CNY',
+                    ];
                 }
             } catch (\Throwable $e) {
                 $failed[] = ['id' => $channel->id, 'name' => $channel->name, 'message' => $e->getMessage()];
