@@ -63,9 +63,9 @@ chmod -R ug+rw storage bootstrap/cache database
 
 ## 三、启动方式
 
-### 方式 A：Nginx + PHP-FPM（推荐）
+### 方式 A：Nginx 或 Apache + PHP-FPM（纯 PHP，推荐）
 
-Web 根目录必须指向 `server/public`。PHP-FPM 本身支持并发，不需要 Node 代理也能解决后台转圈；但 Realtime WebSocket 需要 Node 代理。
+Nginx 和 Apache 二选一即可，业务代码不需要改，两套配置示例都在 `deploy/`。PHP-FPM 本身支持并发，普通 HTTP 中转和 SSE 流式输出不需要 Node；只有 `/v1/realtime` 的 WebSocket 转发才需要额外的 Node 代理。
 
 Nginx 关键配置：
 
@@ -91,16 +91,8 @@ server {
         fastcgi_buffering off;
     }
 
-    location /v1/ {
-        proxy_pass http://127.0.0.1:8000;
-        proxy_http_version 1.1;
-        proxy_set_header Host $host;
-        proxy_set_header X-Forwarded-Proto $scheme;
-        proxy_buffering off;
-        proxy_read_timeout 600;
-    }
-
-    location /v1/realtime {
+    # 可选：只有启用 Realtime 才需要，并需要另起 Node 代理
+    location ^~ /v1/realtime {
         proxy_pass http://127.0.0.1:8000;
         proxy_http_version 1.1;
         proxy_set_header Upgrade $http_upgrade;
@@ -111,7 +103,7 @@ server {
 }
 ```
 
-如果只做普通文本/图片中转、不需要 Realtime，可以只保留 PHP-FPM，不启动 Node。
+不需要 Realtime 时删掉 `/v1/realtime` 这段即可，其他 `/v1/*` 请求会直接进入 PHP-FPM。Apache 配置见 `deploy/apache-vhost.conf.example`，同样不需要 Node。
 
 ### 方式 B：Node 代理 + PHP worker（和本机一致）
 
