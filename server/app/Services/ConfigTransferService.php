@@ -37,6 +37,7 @@ class ConfigTransferService
         'quota_per_usd' => '500000',
         'pricing_mode' => 'USER',
         'invite_reward_enabled' => '0',
+        'invite_reward_unit' => 'quota',
         'invite_reward_inviter' => '0',
         'invite_reward_invitee' => '0',
         'oauth_github_client_id' => '',

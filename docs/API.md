@@ -215,18 +215,19 @@ Node 代理在 WebSocket upgrade 时调用内部解析接口，找到支持 Open
 | GET | `/api/public/announcements` | 公开公告列表（无需登录）：只返回已发布且在生效时间内的公告 |
 | GET | `/api/announcements` | 当前用户可见公告，支持 `status=all\|unread\|type` 和 `type=notice\|update\|maintenance` |
 | POST | `/api/announcements/{announcement}/read` | 标记公告已读 |
-| GET | `/api/invite` | 我的邀请码、邀请链接、邀请人数、累计奖励和邀请记录 |
+| GET | `/api/invite` | 我的邀请码、链接、邀请人数、奖励形式（额度 / CNY / USD）、双方奖励和邀请记录 |
 | GET | `/api/billing/summary` | 账单汇总：请求数、Token、额度、成功率、每日趋势、模型分布和调用明细，`start/end` 可选 |
 | GET | `/api/billing/recharges` | 充值账单：已到账订单、原币金额、实付人民币和到账额度 |
 | GET | `/api/billing/export` | 导出账单 CSV，`type=usage\|recharge`，其余筛选同汇总接口 |
 | GET/POST | `/api/invoice/profiles` | 发票抬头列表 / 新增企业或个人抬头 |
 | PUT/DELETE | `/api/invoice/profiles/{profile}` | 修改 / 删除自己的发票抬头 |
-| GET/POST | `/api/invoices` | 我的发票申请 / 对已到账订单申请开票 |
+| GET/POST | `/api/invoices` | 我的发票申请 / 对已到账订单申请开票；开票记录含 `invoice_file_url`、`invoice_file_name` |
 | GET/POST/PUT/DELETE | `/api/admin/announcements` | 后台公告管理，支持 `status` 与 `type` 筛选 |
 | GET | `/api/admin/invites` | 邀请记录：邀请人、被邀请人、双方奖励、注册时间 |
 | GET | `/api/admin/invoices` | 后台发票申请列表，支持 `status`、`search` 筛选 |
-| PUT | `/api/admin/invoices/{invoice}` | 标记已开票（`invoice_no`）或驳回（`status=rejected`、`remark`） |
-| GET | `/api/me` | 当前用户 |
+| POST | `/api/admin/invoices/{invoice}/file` | 上传或替换电子票据（multipart `file`，支持 PDF/JPG/PNG，最大 10MB） |
+| PUT | `/api/admin/invoices/{invoice}` | 编辑发票抬头、税号、邮箱、类型，标记已开票（`invoice_no`）或驳回（`status=rejected`、`remark`） |
+| GET | `/api/me` | 当前用户；额外返回公告未读数 `announcement_unread` 和后台待处理发票数 `pending_invoices` |
 | POST | `/api/logout` | 退出登录 |
 | POST | `/api/password` | 修改密码 |
 | GET | `/api/dashboard` | 用户仪表盘数据 |
@@ -261,7 +262,7 @@ Node 代理在 WebSocket upgrade 时调用内部解析接口，找到支持 Open
 | POST | `/api/admin/channels/{id}/test` | 测试已保存渠道连通性 |
 | GET/POST/PUT/DELETE | `/api/admin/prices` | 模型与价格，列表含 `channel_count` |
 | GET/POST/DELETE | `/api/admin/codes` | 兑换码 |
-| GET/PUT | `/api/admin/settings` | 站点设置，含 SMTP 邮件及服务商预设、API 余额预警、账号与登录、OAuth、`quota_per_usd`（多少额度 = 1 美元）、`pricing_mode`（`CNY` / `USD` / `USER`）和邀请奖励 `invite_reward_*` |
+| GET/PUT | `/api/admin/settings` | 站点设置，含 SMTP 邮件及服务商预设、API 余额预警、账号与登录、OAuth、`quota_per_usd`（多少额度 = 1 美元）、`pricing_mode`（`CNY` / `USD` / `USER`）和邀请奖励 `invite_reward_*`（含 `invite_reward_unit=quota\|CNY\|USD`） |
 | POST | `/api/admin/settings/test-mail` | 使用当前 SMTP 配置发送测试邮件，body `{"email":"..."}` |
 | GET | `/api/admin/logs` | 全站调用日志 |
 | GET | `/api/admin/logs/export` | 按当前筛选导出调用日志 CSV |
@@ -280,9 +281,9 @@ Node 代理在 WebSocket upgrade 时调用内部解析接口，找到支持 Open
 ### 公告、邀请、账单与发票
 
 - 公告：后台 `POST/PUT /api/admin/announcements` 支持 `title`、`content`、`type`（`notice/update/maintenance`）、`pinned`、`status`、`starts_at`、`ends_at`。用户端 `GET /api/announcements?status=unread` 只看未读，`POST /api/announcements/{id}/read` 写入已读表；公开接口只返回已发布且在时间窗口内的公告。
-- 邀请：注册 body 增加可选 `invite_code`；注册成功后由 `InviteService` 在同一事务里给邀请人和被邀请人加额度，并写 `invite_rewards`。`invite_reward_enabled` 关闭时只记录邀请关系，不发奖励；同一被邀请人只发一次。
+- 邀请：注册 body 增加可选 `invite_code`；注册成功后由 `InviteService` 在同一事务里给邀请人和被邀请人加额度，并写 `invite_rewards`。`invite_reward_enabled` 关闭时只记录邀请关系，不发奖励；同一被邀请人只发一次。`invite_reward_unit` 为 `quota` 时按额度发放，为 `CNY` / `USD` 时按金额换算成额度到账（人民币按 `payment_quota_per_cny`，美元按 `quota_per_usd`），记录同时保存 `reward_unit`、`inviter_amount`、`invitee_amount`。
 - 账单：`GET /api/billing/summary` 返回 `summary`、`series`、`models`、`logs`；`GET /api/billing/recharges` 返回已到账订单和 `pay_amount`。导出接口的 `type=usage` 是调用明细，`type=recharge` 是充值订单，均为 UTF-8 BOM CSV。
-- 发票：`GET /api/invoices` 返回可开票订单和申请记录；`POST /api/invoices` body `{"order_id": 1, "profile_id": 2}`，也可以不传 `profile_id` 而直接传 `title`、`tax_no`、`email`、`type`。后台 `PUT /api/admin/invoices/{id}` body `{"status":"issued","invoice_no":"..."}` 或 `{"status":"rejected","remark":"..."}`；已开票和待处理状态不能重复申请同一订单。
+- 发票：`GET /api/invoices` 返回可开票订单和申请记录；`POST /api/invoices` body `{"order_id": 1, "profile_id": 2}`，也可以不传 `profile_id` 而直接传 `title`、`tax_no`、`email`、`type`。后台 `PUT /api/admin/invoices/{id}` body `{"status":"issued","invoice_no":"..."}` 或 `{"status":"rejected","remark":"..."}`；已开票和待处理状态不能重复申请同一订单。后台还可以用 `POST /api/admin/invoices/{id}/file` 上传 PDF/JPG/PNG 电子票据，记录返回 `invoice_file_url` 供用户预览和下载；`PUT` 同时支持修改 `title`、`tax_no`、`email`、`type`。
 
 ### 易支付说明
 

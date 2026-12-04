@@ -17,6 +17,7 @@ class InviteController extends Controller
         $user = $request->attributes->get('auth_user')->fresh();
         $code = InviteService::ensureCode($user);
         $enabled = (string) Setting::get('invite_reward_enabled', '0') === '1';
+        $reward = InviteService::rewardConfig();
 
         $rewards = InviteReward::query()
             ->where('inviter_id', $user->id)
@@ -30,12 +31,18 @@ class InviteController extends Controller
             ->get()
             ->map(function (User $invitee) use ($rewards) {
                 $reward = $rewards->get($invitee->id);
+                $unit = $reward ? ($reward->reward_unit ?: 'quota') : 'quota';
+                $amount = $reward
+                    ? ($unit === 'quota' ? (float) $reward->inviter_quota : (float) $reward->inviter_amount)
+                    : 0;
 
                 return [
                     'id' => $invitee->id,
                     'username' => $invitee->username,
                     'created_at' => $invitee->created_at?->toDateTimeString(),
                     'reward_quota' => $reward ? (int) $reward->inviter_quota : 0,
+                    'reward_amount' => $amount,
+                    'reward_unit' => $unit,
                     'reward_status' => $reward ? $reward->status : 'pending',
                 ];
             });
@@ -45,10 +52,14 @@ class InviteController extends Controller
                 'enabled' => $enabled,
                 'code' => $code,
                 'link' => url('/console/#/register?invite='.$code),
-                'inviter_quota' => (int) Setting::get('invite_reward_inviter', 0),
-                'invitee_quota' => (int) Setting::get('invite_reward_invitee', 0),
+                'reward_unit' => $reward['unit'],
+                'inviter_amount' => $reward['inviter_amount'],
+                'invitee_amount' => $reward['invitee_amount'],
+                'inviter_quota' => $reward['inviter_quota'],
+                'invitee_quota' => $reward['invitee_quota'],
                 'invited_count' => User::query()->where('invited_by', $user->id)->count(),
                 'total_reward_quota' => (int) $rewards->sum('inviter_quota'),
+                'total_reward_amount' => (float) $rewards->sum(fn (InviteReward $item) => ($item->reward_unit ?: 'quota') === 'quota' ? (float) $item->inviter_quota : (float) $item->inviter_amount),
                 'invitees' => $invitees,
             ],
             'quota_per_usd' => Setting::quotaPerUsd(),
@@ -76,6 +87,9 @@ class InviteController extends Controller
                     'invitee' => $reward->invitee?->username,
                     'inviter_quota' => (int) $reward->inviter_quota,
                     'invitee_quota' => (int) $reward->invitee_quota,
+                    'reward_unit' => $reward->reward_unit ?: 'quota',
+                    'inviter_amount' => (float) $reward->inviter_amount,
+                    'invitee_amount' => (float) $reward->invitee_amount,
                     'status' => $reward->status,
                     'created_at' => $reward->created_at?->toDateTimeString(),
                 ];

@@ -3,7 +3,9 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Models\Announcement;
 use App\Models\Channel;
+use App\Models\InvoiceRequest;
 use App\Models\ModelPrice;
 use App\Models\PaymentOrder;
 use App\Models\RelayLog;
@@ -183,6 +185,85 @@ class DashboardController extends Controller
         $balanceSummary = $balances->summary();
         $siteReport = $siteHealth->report($balanceSummary, (float) $successRate, (int) $pendingOrders);
 
+        $pendingInvoiceQuery = InvoiceRequest::query()->with(['user', 'order'])->where('status', 'pending');
+        $pendingInvoiceCount = (clone $pendingInvoiceQuery)->count();
+        $pendingEventItems = [];
+
+        foreach ((clone $pendingInvoiceQuery)->latest('id')->limit(10)->get() as $invoice) {
+            $pendingEventItems[] = [
+                'id' => 'invoice-'.$invoice->id,
+                'type' => 'invoice',
+                'level' => 'warning',
+                'title' => '发票申请：'.$invoice->title,
+                'description' => trim(($invoice->order?->order_no ?: '订单 #'.$invoice->payment_order_id).' · '.($invoice->user?->username ?: '用户').' · ¥'.number_format((float) $invoice->amount, 2)),
+                'count' => 1,
+                'path' => '/admin-invoices',
+                'action' => '去开票',
+            ];
+        }
+
+        $balanceIssueCount = (int) ($balanceSummary['low_count'] ?? 0) + (int) ($balanceSummary['expired_count'] ?? 0);
+        $balanceIssueNames = collect($balanceSummary['channels'] ?? [])
+            ->filter(fn ($channel) => ! empty($channel['low']) || ! empty($channel['expired']))
+            ->pluck('name')
+            ->filter()
+            ->take(3)
+            ->implode('、');
+
+        if ($pendingOrders > 0) {
+            $pendingEventItems[] = [
+                'id' => 'orders',
+                'type' => 'payment',
+                'level' => 'primary',
+                'title' => '待支付充值订单',
+                'description' => '共有 '.$pendingOrders.' 笔订单等待支付或补单',
+                'count' => (int) $pendingOrders,
+                'path' => '/payments',
+                'action' => '查看订单',
+            ];
+        }
+
+        if ($balanceIssueCount > 0) {
+            $pendingEventItems[] = [
+                'id' => 'balances',
+                'type' => 'balance',
+                'level' => 'danger',
+                'title' => '渠道余额需要处理',
+                'description' => ($balanceIssueNames ?: '部分渠道').' 余额不足或已过期',
+                'count' => $balanceIssueCount,
+                'path' => '/balances',
+                'action' => '查看余额',
+            ];
+        }
+
+        $draftAnnouncementCount = Announcement::query()->where('status', false)->count();
+        if ($draftAnnouncementCount > 0) {
+            $pendingEventItems[] = [
+                'id' => 'announcements',
+                'type' => 'announcement',
+                'level' => 'info',
+                'title' => '公告尚未发布',
+                'description' => '共有 '.$draftAnnouncementCount.' 条公告处于关闭状态',
+                'count' => $draftAnnouncementCount,
+                'path' => '/admin-announcements',
+                'action' => '管理公告',
+            ];
+        }
+
+        $pendingEventCount = $pendingInvoiceCount + (int) $pendingOrders + $balanceIssueCount + $draftAnnouncementCount;
+        $pendingSummary = collect([
+            $pendingInvoiceCount > 0 ? '发票 '.$pendingInvoiceCount : null,
+            $pendingOrders > 0 ? '充值 '.$pendingOrders : null,
+            $balanceIssueCount > 0 ? '余额 '.$balanceIssueCount : null,
+            $draftAnnouncementCount > 0 ? '公告 '.$draftAnnouncementCount : null,
+        ])->filter()->implode(' · ');
+
+        $pendingEvents = [
+            'count' => $pendingEventCount,
+            'summary' => $pendingSummary ?: '当前没有待处理事项',
+            'items' => $pendingEventItems,
+        ];
+
         return response()->json([
             'users' => User::query()->count(),
             'channel_count' => Channel::query()->where('status', true)->count(),
@@ -201,6 +282,7 @@ class DashboardController extends Controller
             'today_revenue' => $todayRevenue,
             'today_orders' => $todayOrders,
             'pending_orders' => $pendingOrders,
+            'pending_events' => $pendingEvents,
             'new_users_today' => User::query()->where('created_at', '>=', $todayStart)->count(),
             'active_users_today' => $activeUsersToday,
             'model_count' => $enabledModelCount,

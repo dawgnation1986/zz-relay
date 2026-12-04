@@ -8,6 +8,8 @@ use App\Models\InvoiceRequest;
 use App\Models\PaymentOrder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\File;
+use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 
 class InvoiceController extends Controller
@@ -201,21 +203,66 @@ class InvoiceController extends Controller
             'status' => ['required', Rule::in(['pending', 'issued', 'rejected'])],
             'invoice_no' => ['nullable', 'string', 'max:80'],
             'remark' => ['nullable', 'string', 'max:255'],
+            'title' => ['nullable', 'string', 'max:120'],
+            'tax_no' => ['nullable', 'string', 'max:80'],
+            'email' => ['nullable', 'email', 'max:120'],
+            'type' => ['nullable', Rule::in(['personal', 'company'])],
         ]);
 
         if ($data['status'] === 'issued' && trim((string) ($data['invoice_no'] ?? '')) === '') {
             return response()->json(['message' => '开票完成时请填写发票号码'], 422);
         }
 
-        $invoice->update([
+        $payload = [
             'status' => $data['status'],
             'invoice_no' => $data['invoice_no'] ?? $invoice->invoice_no,
             'remark' => $data['remark'] ?? $invoice->remark,
             'handled_by' => $request->attributes->get('auth_user')->id,
             'issued_at' => $data['status'] === 'issued' ? now() : null,
-        ]);
+        ];
+
+        foreach (['title', 'tax_no', 'email', 'type'] as $field) {
+            if (array_key_exists($field, $data)) {
+                $payload[$field] = $data[$field];
+            }
+        }
+
+        $invoice->update($payload);
 
         return response()->json(['data' => $invoice->fresh()->load(['user', 'order'])->toApiArray(), 'message' => '发票状态已更新']);
+    }
+
+    public function adminUpload(Request $request, InvoiceRequest $invoice): JsonResponse
+    {
+        $request->validate([
+            'file' => ['required', 'file', 'max:10240', 'mimes:pdf,jpg,jpeg,png'],
+        ]);
+
+        $file = $request->file('file');
+        $extension = strtolower($file->getClientOriginalExtension() ?: 'pdf');
+        $extension = in_array($extension, ['pdf', 'jpg', 'jpeg', 'png'], true) ? $extension : 'pdf';
+        $directory = public_path('invoices');
+        File::ensureDirectoryExists($directory);
+
+        $filename = 'invoice-'.$invoice->id.'-'.Str::random(28).'.'.$extension;
+        $file->move($directory, $filename);
+
+        if ($invoice->invoice_file && str_starts_with((string) $invoice->invoice_file, 'invoices/')) {
+            $old = public_path((string) $invoice->invoice_file);
+            if (is_file($old)) {
+                @unlink($old);
+            }
+        }
+
+        $invoice->update([
+            'invoice_file' => 'invoices/'.$filename,
+            'invoice_file_name' => $file->getClientOriginalName(),
+        ]);
+
+        return response()->json([
+            'data' => $invoice->fresh()->load(['user', 'order'])->toApiArray(),
+            'message' => '电子票据已上传',
+        ]);
     }
 
     private function validatedProfile(Request $request): array

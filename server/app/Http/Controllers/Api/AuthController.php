@@ -3,7 +3,9 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Models\Announcement;
 use App\Models\AuthToken;
+use App\Models\InvoiceRequest;
 use App\Models\Setting;
 use App\Models\User;
 use App\Services\InviteService;
@@ -92,6 +94,7 @@ class AuthController extends Controller
 
         try {
             InviteService::grant($user, $inviter);
+            $user->refresh();
         } catch (\Throwable $e) {
             Log::error('invite reward failed', ['user_id' => $user->id, 'error' => $e->getMessage()]);
         }
@@ -114,13 +117,23 @@ class AuthController extends Controller
     {
         $user = $request->attributes->get('auth_user')->fresh();
 
+        $announcementUnread = Announcement::visible()
+            ->whereDoesntHave('reads', fn ($query) => $query->where('user_id', $user->id))
+            ->count();
+        $pendingInvoices = $user->isAdmin()
+            ? InvoiceRequest::query()->where('status', 'pending')->count()
+            : 0;
+
         return response()->json([
             'user' => $user->toPublicArray(),
             'quota_per_usd' => Setting::quotaPerUsd(),
+            'quota_per_cny' => max(1, (int) Setting::get('payment_quota_per_cny', 70000)),
             'usd_cny_rate' => (float) Setting::get('payment_usd_rate', 7.2),
             'pricing_mode' => (string) Setting::get('pricing_mode', 'USER'),
             'site_name' => Setting::get('site_name', config('app.name')),
             'announcement' => Setting::get('announcement', ''),
+            'announcement_unread' => $announcementUnread,
+            'pending_invoices' => $pendingInvoices,
         ]);
     }
 

@@ -12,9 +12,12 @@
         registrationEnabled: true,
         oauthProviders: { github: false, google: false },
         quotaPerUsd: 500000,
+        quotaPerCny: 70000,
         usdCnyRate: 7.2,
         pricingMode: 'USER',
         displayCurrency: localStorage.getItem('zz_display_currency') === 'USD' ? 'USD' : 'CNY',
+        announcementUnread: 0,
+        pendingInvoices: 0,
         route: normalizeRoute(),
     });
 
@@ -466,7 +469,7 @@
             </div>
 
             <div class="stat-grid">
-                <div class="stat-card" v-for="card in cards" :key="card.label" :class="{ 'stat-clickable': card.to }" @click="card.to ? go(card.to) : null">
+                <div class="stat-card" v-for="card in cards" :key="card.label" :class="{ 'stat-clickable': card.to || card.action }" @click="onCard(card)">
                     <div class="stat-icon"><el-icon><component :is="card.icon" /></el-icon></div>
                     <div class="stat-main">
                         <div class="label">{{ card.label }}</div>
@@ -475,6 +478,27 @@
                     </div>
                 </div>
             </div>
+
+            <el-dialog v-model="pendingVisible" title="待处理事件" width="680px">
+                <div class="pending-summary">
+                    <div><b>{{ fmt(data.pending_events.count) }}</b><span>项待处理</span></div>
+                    <small>{{ data.pending_events.summary }}</small>
+                </div>
+                <div v-if="!pendingItems.length" class="pending-empty">
+                    <el-empty description="当前没有需要处理的待办事项" :image-size="80" />
+                </div>
+                <div v-else class="pending-list">
+                    <div v-for="item in pendingItems" :key="item.id" class="pending-item" @click="openPendingItem(item)">
+                        <el-tag size="small" :type="pendingTypeTag(item.type)" effect="light">{{ pendingTypeLabel(item.type) }}</el-tag>
+                        <div class="pending-item-main">
+                            <b>{{ item.title }}</b>
+                            <small>{{ item.description }}</small>
+                        </div>
+                        <span v-if="item.count > 1" class="pending-item-count">{{ item.count }}</span>
+                        <el-button link type="primary">{{ item.action }}</el-button>
+                    </div>
+                </div>
+            </el-dialog>
 
             <div class="health-board" v-if="adminView">
                 <div class="health-card health-score-card" :class="'grade-' + String(data.health.grade || 'c').toLowerCase()">
@@ -675,6 +699,7 @@
                 today_revenue: 0,
                 today_orders: 0,
                 pending_orders: 0,
+                pending_events: { count: 0, summary: '', items: [] },
                 new_users_today: 0,
                 active_users_today: 0,
                 model_count: 0,
@@ -733,7 +758,7 @@
                         { label: '待处理订单', value: fmt(data.pending_orders), sub: '待支付充值订单', icon: 'Ticket' },
                         { label: '调用成功率', value: Number(data.success_rate || 0).toFixed(1) + '%', sub: '近 7 天', icon: 'CircleCheck' },
                         { label: '今日新增用户', value: fmt(data.new_users_today), sub: '注册用户', icon: 'UserFilled' },
-                        { label: '今日活跃用户', value: fmt(data.active_users_today), sub: '今日有调用', icon: 'User' },
+                        { label: '待处理事件', value: fmt(data.pending_events.count), sub: data.pending_events.summary || '点击查看需要处理的事项', icon: 'Bell', action: 'pending' },
                         { label: '可用模型', value: fmt(data.model_count), sub: '已启用模型', icon: 'Grid' },
                         { label: '平均响应', value: data.avg_latency_ms ? fmt(data.avg_latency_ms) + ' ms' : '—', sub: data.avg_latency_ms ? '今日成功调用均值' : '今日暂无成功调用', icon: 'Timer' },
                     ];
@@ -745,6 +770,34 @@
                     { label: '累计 Token', value: fmt(data.total_tokens), sub: '累计请求 ' + fmt(data.total_requests), icon: 'TrendCharts' },
                 ];
             });
+
+            const pendingVisible = ref(false);
+            const pendingItems = computed(() => (data.pending_events && data.pending_events.items) || []);
+
+            function onCard(card) {
+                if (card.action === 'pending') {
+                    pendingVisible.value = true;
+                    return;
+                }
+                if (card.to) {
+                    go(card.to);
+                }
+            }
+
+            function pendingTypeLabel(type) {
+                return { invoice: '发票', payment: '充值', balance: '余额', announcement: '公告' }[type] || '待办';
+            }
+
+            function pendingTypeTag(type) {
+                return { invoice: 'warning', payment: 'primary', balance: 'danger', announcement: 'info' }[type] || 'info';
+            }
+
+            function openPendingItem(item) {
+                pendingVisible.value = false;
+                if (item.path) {
+                    go(item.path);
+                }
+            }
 
             function renderChart() {
                 if (!chartEl.value) {
@@ -822,7 +875,7 @@
                 }
             });
 
-            return { ...common(), loading, data, cards, isAdmin, adminView, baseUrl, balanceText, paymentStatusText, paymentStatusType, healthGradeType, healthLevelType, metricColor, chartEl, load };
+            return { ...common(), loading, data, cards, isAdmin, adminView, baseUrl, balanceText, paymentStatusText, paymentStatusType, healthGradeType, healthLevelType, metricColor, chartEl, load, pendingVisible, pendingItems, onCard, pendingTypeLabel, pendingTypeTag, openPendingItem };
         },
     };
 
@@ -3121,6 +3174,7 @@
                     const { data } = await api.get('/announcements');
                     items.value = data.data || [];
                     unreadCount.value = Number(data.unread_count || 0);
+                    state.announcementUnread = unreadCount.value;
                 } catch (e) {
                     ElMessage.error(errMsg(e, '公告加载失败'));
                 } finally {
@@ -3134,6 +3188,7 @@
                     await api.post('/announcements/' + item.id + '/read');
                     item.read = true;
                     unreadCount.value = Math.max(0, unreadCount.value - 1);
+                    state.announcementUnread = unreadCount.value;
                 } catch (e) {
                     ElMessage.error(errMsg(e));
                 }
@@ -3159,7 +3214,7 @@
             <div class="panel invite-hero">
                 <div>
                     <span class="catalog-eyebrow">邀请奖励</span>
-                    <h2>邀请朋友，双方获得额度</h2>
+                    <h2>邀请朋友，双方获得奖励</h2>
                     <p>把专属链接发给朋友，朋友注册成功后奖励会自动到账。</p>
                 </div>
                 <el-tag :type="info.enabled ? 'success' : 'info'" effect="plain">{{ info.enabled ? '邀请奖励已开启' : '邀请奖励暂未开启' }}</el-tag>
@@ -3177,16 +3232,16 @@
                 </div>
                 <div class="invite-link-box">{{ info.link }}</div>
                 <div class="invite-rules">
-                    <span>邀请人奖励 <b>{{ usd(info.inviter_quota) }}</b></span>
-                    <span>被邀请人奖励 <b>{{ usd(info.invitee_quota) }}</b></span>
+                    <span>邀请人奖励 <b>{{ rewardText(info.inviter_amount, info.inviter_quota, info.reward_unit) }}</b></span>
+                    <span>被邀请人奖励 <b>{{ rewardText(info.invitee_amount, info.invitee_quota, info.reward_unit) }}</b></span>
                     <span>奖励在注册成功后自动到账</span>
                 </div>
             </div>
 
             <div class="stat-grid">
                 <div class="stat-card"><div class="stat-icon"><el-icon><UserFilled /></el-icon></div><div class="stat-main"><div class="label">已邀请</div><div class="value">{{ fmt(info.invited_count) }}</div><div class="sub">通过你的链接注册</div></div></div>
-                <div class="stat-card"><div class="stat-icon"><el-icon><Coin /></el-icon></div><div class="stat-main"><div class="label">累计奖励</div><div class="value">{{ usd(info.total_reward_quota) }}</div><div class="sub">邀请人额度</div></div></div>
-                <div class="stat-card"><div class="stat-icon"><el-icon><Present /></el-icon></div><div class="stat-main"><div class="label">被邀请人奖励</div><div class="value">{{ usd(info.invitee_quota) }}</div><div class="sub">每位新用户</div></div></div>
+                <div class="stat-card"><div class="stat-icon"><el-icon><Coin /></el-icon></div><div class="stat-main"><div class="label">累计奖励</div><div class="value">{{ rewardText(info.total_reward_amount, info.total_reward_quota, info.reward_unit) }}</div><div class="sub">邀请人奖励合计</div></div></div>
+                <div class="stat-card"><div class="stat-icon"><el-icon><Present /></el-icon></div><div class="stat-main"><div class="label">被邀请人奖励</div><div class="value">{{ rewardText(info.invitee_amount, info.invitee_quota, info.reward_unit) }}</div><div class="sub">每位新用户</div></div></div>
             </div>
 
             <div class="panel">
@@ -3194,14 +3249,20 @@
                 <el-table :data="info.invitees" v-loading="loading" empty-text="还没有邀请记录，复制链接分享给朋友吧">
                     <el-table-column prop="username" label="用户" min-width="160" />
                     <el-table-column label="注册时间" width="180"><template #default="{ row }">{{ dt(row.created_at) }}</template></el-table-column>
-                    <el-table-column label="我的奖励" width="120" align="right"><template #default="{ row }">{{ usd(row.reward_quota) }}</template></el-table-column>
+                    <el-table-column label="我的奖励" width="150" align="right"><template #default="{ row }">{{ rewardText(row.reward_amount, row.reward_quota, row.reward_unit) }}</template></el-table-column>
                     <el-table-column label="状态" width="110"><template #default="{ row }"><el-tag size="small" :type="row.reward_status === 'granted' ? 'success' : 'info'">{{ row.reward_status === 'granted' ? '已发放' : '待发放' }}</el-tag></template></el-table-column>
                 </el-table>
             </div>
         </div>`,
         setup() {
             const loading = ref(false);
-            const info = reactive({ enabled: false, code: '', link: '', inviter_quota: 0, invitee_quota: 0, invited_count: 0, total_reward_quota: 0, invitees: [] });
+            const info = reactive({ enabled: false, code: '', link: '', reward_unit: 'quota', inviter_amount: 0, invitee_amount: 0, inviter_quota: 0, invitee_quota: 0, invited_count: 0, total_reward_quota: 0, total_reward_amount: 0, invitees: [] });
+
+            function rewardText(amount, quota, unit) {
+                if (unit === 'CNY') return '¥' + Number(amount || 0).toFixed(2);
+                if (unit === 'USD') return '$' + Number(amount || 0).toFixed(2);
+                return fmt(quota) + ' 额度';
+            }
 
             async function load() {
                 loading.value = true;
@@ -3217,7 +3278,7 @@
 
             onMounted(load);
 
-            return { ...common(), loading, info, load };
+            return { ...common(), loading, info, rewardText, load };
         },
     };
 
@@ -3474,6 +3535,12 @@
                             <el-table-column label="金额" width="110" align="right"><template #default="{ row }">¥{{ Number(row.amount).toFixed(2) }}</template></el-table-column>
                             <el-table-column label="状态" width="100"><template #default="{ row }"><el-tag size="small" :type="statusType(row.status)">{{ statusText(row.status) }}</el-tag></template></el-table-column>
                             <el-table-column prop="invoice_no" label="发票号码" min-width="140" show-overflow-tooltip />
+                            <el-table-column label="电子票据" width="150">
+                                <template #default="{ row }">
+                                    <el-button v-if="row.invoice_file_url" link type="primary" @click="openPreview(row)">预览 / 下载</el-button>
+                                    <span v-else class="muted">暂未上传</span>
+                                </template>
+                            </el-table-column>
                             <el-table-column label="申请时间" width="180"><template #default="{ row }">{{ dt(row.created_at) }}</template></el-table-column>
                         </el-table>
                     </div>
@@ -3526,6 +3593,16 @@
                 </el-form>
                 <template #footer><el-button @click="applyVisible = false">取消</el-button><el-button type="primary" :loading="submitting" :disabled="!profiles.length" @click="submitApply">提交申请</el-button></template>
             </el-dialog>
+
+            <el-dialog v-model="previewVisible" title="电子票据预览" width="860px" top="5vh">
+                <div class="invoice-preview-meta">
+                    <span>{{ previewName || '电子票据' }}</span>
+                    <el-button link type="primary" @click="downloadPreview">下载原文件</el-button>
+                </div>
+                <iframe v-if="previewType === 'pdf'" class="invoice-preview-frame" :src="previewUrl"></iframe>
+                <img v-else-if="previewUrl" class="invoice-preview-image" :src="previewUrl" :alt="previewName || '电子票据'" />
+                <el-empty v-else description="暂无可预览的电子票据" :image-size="80" />
+            </el-dialog>
         </div>`,
         setup() {
             const loading = ref(false);
@@ -3537,6 +3614,10 @@
             const eligibleOrders = ref([]);
             const profileVisible = ref(false);
             const applyVisible = ref(false);
+            const previewVisible = ref(false);
+            const previewUrl = ref('');
+            const previewName = ref('');
+            const previewType = ref('pdf');
             const profileForm = reactive({ id: null, type: 'company', title: '', tax_no: '', email: '', phone: '', address: '', bank_name: '', bank_account: '', is_default: false });
             const applyForm = reactive({ profile_id: '' });
             const applyOrder = ref(null);
@@ -3612,6 +3693,23 @@
                 applyVisible.value = true;
             }
 
+            function openPreview(row) {
+                previewUrl.value = row.invoice_file_url || '';
+                previewName.value = row.invoice_file_name || '电子票据';
+                previewType.value = String(previewUrl.value).toLowerCase().split('?')[0].endsWith('.pdf') ? 'pdf' : 'image';
+                previewVisible.value = true;
+            }
+
+            function downloadPreview() {
+                if (!previewUrl.value) return;
+                const link = document.createElement('a');
+                link.href = previewUrl.value;
+                link.download = previewName.value || '';
+                link.target = '_blank';
+                link.rel = 'noopener';
+                link.click();
+            }
+
             async function submitApply() {
                 if (!applyForm.profile_id) {
                     ElMessage.warning('请选择发票抬头');
@@ -3632,7 +3730,7 @@
 
             onMounted(load);
 
-            return { ...common(), loading, saving, submitting, tab, profiles, requests, eligibleOrders, profileVisible, applyVisible, profileForm, applyForm, applyOrder, statusText, statusType, load, openProfile, saveProfile, removeProfile, openApply, submitApply };
+            return { ...common(), loading, saving, submitting, tab, profiles, requests, eligibleOrders, profileVisible, applyVisible, previewVisible, previewUrl, previewName, previewType, profileForm, applyForm, applyOrder, statusText, statusType, load, openProfile, saveProfile, removeProfile, openApply, submitApply, openPreview, downloadPreview };
         },
     };
 
@@ -3859,12 +3957,18 @@
                     <el-table-column label="金额" width="110" align="right"><template #default="{ row }">¥{{ Number(row.amount).toFixed(2) }}</template></el-table-column>
                     <el-table-column label="状态" width="100"><template #default="{ row }"><el-tag size="small" :type="statusType(row.status)">{{ statusText(row.status) }}</el-tag></template></el-table-column>
                     <el-table-column prop="invoice_no" label="发票号" min-width="140" show-overflow-tooltip />
+                    <el-table-column label="电子票据" width="130">
+                        <template #default="{ row }">
+                            <el-button v-if="row.invoice_file_url" link type="primary" @click="preview(row)">预览</el-button>
+                            <span v-else class="muted">未上传</span>
+                        </template>
+                    </el-table-column>
                     <el-table-column label="申请时间" width="180"><template #default="{ row }">{{ dt(row.created_at) }}</template></el-table-column>
-                    <el-table-column label="操作" width="160" fixed="right">
+                    <el-table-column label="操作" width="190" fixed="right">
                         <template #default="{ row }">
                             <el-button v-if="row.status === 'pending'" link type="primary" @click="openIssue(row)">开票</el-button>
                             <el-button v-if="row.status === 'pending'" link type="danger" @click="reject(row)">驳回</el-button>
-                            <el-button v-if="row.status === 'issued'" link type="primary" @click="openIssue(row)">修改发票号</el-button>
+                            <el-button v-if="row.status === 'issued'" link type="primary" @click="openIssue(row)">编辑 / 票据</el-button>
                             <span v-if="row.status === 'rejected'" class="muted">-</span>
                         </template>
                     </el-table-column>
@@ -3872,14 +3976,47 @@
                 <div class="pager" v-if="total > perPage"><el-pagination layout="prev, pager, next" :total="total" :page-size="perPage" :current-page="page" @current-change="changePage" /></div>
             </div>
 
-            <el-dialog v-model="visible" title="开票信息" width="480px">
-                <el-form label-width="88px">
+            <el-dialog v-model="visible" title="开票与电子票据" width="620px">
+                <el-form label-width="96px">
                     <el-form-item label="订单号"><span class="muted">{{ form.order_no }}</span></el-form-item>
-                    <el-form-item label="发票抬头">{{ form.title }}</el-form-item>
+                    <el-form-item label="抬头类型">
+                        <el-radio-group v-model="form.type">
+                            <el-radio label="company">企业</el-radio>
+                            <el-radio label="personal">个人</el-radio>
+                        </el-radio-group>
+                    </el-form-item>
+                    <el-form-item label="发票抬头"><el-input v-model="form.title" /></el-form-item>
+                    <el-form-item label="税号"><el-input v-model="form.tax_no" placeholder="个人抬头可留空" /></el-form-item>
+                    <el-form-item label="收票邮箱"><el-input v-model="form.email" /></el-form-item>
                     <el-form-item label="发票号码"><el-input v-model="form.invoice_no" placeholder="开票完成后填写" /></el-form-item>
                     <el-form-item label="备注"><el-input v-model="form.remark" placeholder="选填" /></el-form-item>
+                    <el-form-item label="电子票据">
+                        <div class="invoice-upload-row">
+                            <input type="file" accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/*" @change="onFileChange" />
+                            <span class="muted">支持 PDF / JPG / PNG，最大 10MB</span>
+                        </div>
+                        <div v-if="form.invoice_file_url" class="invoice-file-row">
+                            <a :href="form.invoice_file_url" target="_blank" rel="noopener">预览当前票据</a>
+                            <span class="muted">{{ form.invoice_file_name }}</span>
+                            <el-button v-if="selectedFile" link type="primary" @click="clearSelectedFile">撤销新选择</el-button>
+                        </div>
+                        <div v-else-if="selectedFile" class="invoice-file-row">
+                            <span>待上传：{{ selectedFile.name }}</span>
+                            <el-button link type="primary" @click="clearSelectedFile">撤销</el-button>
+                        </div>
+                    </el-form-item>
                 </el-form>
-                <template #footer><el-button @click="visible = false">取消</el-button><el-button type="primary" :loading="saving" @click="issue">确认开票</el-button></template>
+                <template #footer><el-button @click="visible = false">取消</el-button><el-button type="primary" :loading="saving" @click="issue">保存开票信息</el-button></template>
+            </el-dialog>
+
+            <el-dialog v-model="previewVisible" title="电子票据预览" width="860px" top="5vh">
+                <div class="invoice-preview-meta">
+                    <span>{{ previewName || '电子票据' }}</span>
+                    <el-button link type="primary" @click="downloadPreview">下载原文件</el-button>
+                </div>
+                <iframe v-if="previewType === 'pdf'" class="invoice-preview-frame" :src="previewUrl"></iframe>
+                <img v-else-if="previewUrl" class="invoice-preview-image" :src="previewUrl" :alt="previewName || '电子票据'" />
+                <el-empty v-else description="暂无可预览的电子票据" :image-size="80" />
             </el-dialog>
         </div>`,
         setup() {
@@ -3893,7 +4030,12 @@
             const total = ref(0);
             const summary = reactive({ pending: 0, issued: 0, amount: 0 });
             const visible = ref(false);
-            const form = reactive({ id: null, order_no: '', title: '', invoice_no: '', remark: '' });
+            const previewVisible = ref(false);
+            const previewUrl = ref('');
+            const previewName = ref('');
+            const previewType = ref('pdf');
+            const selectedFile = ref(null);
+            const form = reactive({ id: null, order_no: '', title: '', tax_no: '', email: '', type: 'company', invoice_no: '', remark: '', invoice_file_url: '', invoice_file_name: '' });
 
             function statusText(value) {
                 return { pending: '待处理', issued: '已开票', rejected: '已驳回' }[value] || value;
@@ -3909,6 +4051,7 @@
                     items.value = data.data || [];
                     total.value = Number(data.total || 0);
                     Object.assign(summary, data.summary || {});
+                    state.pendingInvoices = Number(summary.pending || 0);
                 } catch (e) {
                     ElMessage.error(errMsg(e));
                 } finally {
@@ -3917,8 +4060,52 @@
             }
 
             function openIssue(row) {
-                Object.assign(form, { id: row.id, order_no: row.order_no, title: row.title, invoice_no: row.invoice_no || '', remark: row.remark || '' });
+                Object.assign(form, {
+                    id: row.id,
+                    order_no: row.order_no,
+                    title: row.title || '',
+                    tax_no: row.tax_no || '',
+                    email: row.email || '',
+                    type: row.type || 'company',
+                    invoice_no: row.invoice_no || '',
+                    remark: row.remark || '',
+                    invoice_file_url: row.invoice_file_url || '',
+                    invoice_file_name: row.invoice_file_name || '',
+                });
+                selectedFile.value = null;
                 visible.value = true;
+            }
+
+            function onFileChange(event) {
+                const file = event.target.files && event.target.files[0];
+                if (!file) return;
+                if (file.size > 10 * 1024 * 1024) {
+                    ElMessage.warning('电子票据不能超过 10MB');
+                    event.target.value = '';
+                    return;
+                }
+                selectedFile.value = file;
+            }
+
+            function clearSelectedFile() {
+                selectedFile.value = null;
+            }
+
+            function preview(row) {
+                previewUrl.value = row.invoice_file_url || '';
+                previewName.value = row.invoice_file_name || '电子票据';
+                previewType.value = String(previewUrl.value).toLowerCase().split('?')[0].endsWith('.pdf') ? 'pdf' : 'image';
+                previewVisible.value = true;
+            }
+
+            function downloadPreview() {
+                if (!previewUrl.value) return;
+                const link = document.createElement('a');
+                link.href = previewUrl.value;
+                link.download = previewName.value || '';
+                link.target = '_blank';
+                link.rel = 'noopener';
+                link.click();
             }
 
             async function issue() {
@@ -3926,11 +4113,30 @@
                     ElMessage.warning('请填写发票号码');
                     return;
                 }
+                if (!form.title.trim()) {
+                    ElMessage.warning('请填写发票抬头');
+                    return;
+                }
                 saving.value = true;
                 try {
-                    await api.put('/admin/invoices/' + form.id, { status: 'issued', invoice_no: form.invoice_no.trim(), remark: form.remark || null });
+                    await api.put('/admin/invoices/' + form.id, {
+                        status: 'issued',
+                        invoice_no: form.invoice_no.trim(),
+                        remark: form.remark || null,
+                        title: form.title.trim(),
+                        tax_no: form.tax_no || null,
+                        email: form.email || null,
+                        type: form.type,
+                    });
+
+                    if (selectedFile.value) {
+                        const payload = new FormData();
+                        payload.append('file', selectedFile.value);
+                        await api.post('/admin/invoices/' + form.id + '/file', payload);
+                    }
+
                     visible.value = false;
-                    ElMessage.success('发票状态已更新');
+                    ElMessage.success('发票信息已保存');
                     await load();
                 } catch (e) {
                     ElMessage.error(errMsg(e));
@@ -3957,7 +4163,7 @@
 
             onMounted(load);
 
-            return { ...common(), loading, saving, items, search, status, page, perPage, total, summary, visible, form, statusText, statusType, load, openIssue, issue, reject, changePage };
+            return { ...common(), loading, saving, items, search, status, page, perPage, total, summary, visible, form, statusText, statusType, load, openIssue, issue, reject, changePage, previewVisible, previewUrl, previewName, previewType, selectedFile, onFileChange, clearSelectedFile, preview, downloadPreview };
         },
     };
 
@@ -4782,17 +4988,25 @@
                 <el-form label-width="130px">
                     <el-form-item label="开启邀请奖励">
                         <el-switch v-model="form.invite_reward_enabled" @change="saveInviteReward()" />
-                        <div class="hint">开启后，新用户填写邀请码注册成功，邀请人和被邀请人都会获得额度；修改后自动保存。</div>
+                        <div class="hint">开启后，新用户填写邀请码注册成功，邀请人和被邀请人都会获得奖励；修改后自动保存。</div>
+                    </el-form-item>
+                    <el-form-item label="奖励形式">
+                        <el-radio-group v-model="form.invite_reward_unit" @change="onInviteUnitChange">
+                            <el-radio-button label="quota">额度</el-radio-button>
+                            <el-radio-button label="CNY">人民币金额</el-radio-button>
+                            <el-radio-button label="USD">美元金额</el-radio-button>
+                        </el-radio-group>
+                        <div class="hint">选择“额度”时按内部额度发放；选择金额时按所选币种金额换算成额度到账，邀请人和被邀请人使用同一种形式。</div>
                     </el-form-item>
                     <el-form-item label="邀请人奖励">
-                        <el-input-number v-model="form.invite_reward_inviter" :min="0" :step="50000" style="width: 240px" @change="saveInviteReward()" />
-                        <span class="form-tip">额度</span>
-                        <div class="hint">约 {{ usd(form.invite_reward_inviter) }} / 每位成功邀请。</div>
+                        <el-input-number v-model="form.invite_reward_inviter" :min="0" :step="inviteStep" :precision="invitePrecision" style="width: 240px" @change="saveInviteReward()" />
+                        <span class="form-tip">{{ inviteUnitLabel }}</span>
+                        <div class="hint">{{ inviteRewardHint(form.invite_reward_inviter) }} / 每位成功邀请。</div>
                     </el-form-item>
                     <el-form-item label="被邀请人奖励">
-                        <el-input-number v-model="form.invite_reward_invitee" :min="0" :step="50000" style="width: 240px" @change="saveInviteReward()" />
-                        <span class="form-tip">额度</span>
-                        <div class="hint">约 {{ usd(form.invite_reward_invitee) }} / 每位新用户。</div>
+                        <el-input-number v-model="form.invite_reward_invitee" :min="0" :step="inviteStep" :precision="invitePrecision" style="width: 240px" @change="saveInviteReward()" />
+                        <span class="form-tip">{{ inviteUnitLabel }}</span>
+                        <div class="hint">{{ inviteRewardHint(form.invite_reward_invitee) }} / 每位新用户。</div>
                     </el-form-item>
                     <el-form-item>
                         <el-button type="primary" plain size="small" :loading="inviteSaving" @click="saveInviteReward(true)">保存邀请奖励</el-button>
@@ -4940,6 +5154,7 @@
                 balance_alert_emails: '',
                 announcement: '',
                 invite_reward_enabled: false,
+                invite_reward_unit: 'quota',
                 invite_reward_inviter: 0,
                 invite_reward_invitee: 0,
             });
@@ -4960,6 +5175,45 @@
             const mailUsernameLabel = computed(() => currentMailPreset.value.usernameLabel || 'SMTP 用户名');
             const mailUsernamePlaceholder = computed(() => currentMailPreset.value.usernamePlaceholder || '通常是完整邮箱地址');
             const mailFromPlaceholder = computed(() => currentMailPreset.value.fromHint ? '留空自动使用 SMTP 用户名' : '留空则使用 SMTP 用户名');
+
+            let lastInviteUnit = 'quota';
+            const inviteStep = computed(() => (form.invite_reward_unit === 'quota' ? 50000 : 1));
+            const invitePrecision = computed(() => (form.invite_reward_unit === 'quota' ? 0 : 2));
+            const inviteUnitLabel = computed(() => ({ quota: '额度', CNY: '元', USD: '美元' }[form.invite_reward_unit] || '额度'));
+
+            function inviteToQuota(value, unit) {
+                const amount = Math.max(0, Number(value || 0));
+                if (unit === 'CNY') return amount * (state.quotaPerCny || 70000);
+                if (unit === 'USD') return amount * (state.quotaPerUsd || 500000);
+                return amount;
+            }
+
+            function inviteFromQuota(quota, unit) {
+                const value = Math.max(0, Number(quota || 0));
+                if (unit === 'CNY') return value / (state.quotaPerCny || 70000);
+                if (unit === 'USD') return value / (state.quotaPerUsd || 500000);
+                return Math.round(value);
+            }
+
+            function onInviteUnitChange(unit) {
+                if (unit === lastInviteUnit) return;
+                const inviterQuota = inviteToQuota(form.invite_reward_inviter, lastInviteUnit);
+                const inviteeQuota = inviteToQuota(form.invite_reward_invitee, lastInviteUnit);
+                form.invite_reward_inviter = Number(inviteFromQuota(inviterQuota, unit).toFixed(unit === 'quota' ? 0 : 2));
+                form.invite_reward_invitee = Number(inviteFromQuota(inviteeQuota, unit).toFixed(unit === 'quota' ? 0 : 2));
+                lastInviteUnit = unit;
+                saveInviteReward();
+            }
+
+            function inviteRewardHint(value) {
+                const amount = Math.max(0, Number(value || 0));
+                if (form.invite_reward_unit === 'quota') {
+                    return '等值 ' + usd(amount);
+                }
+                const quota = inviteToQuota(amount, form.invite_reward_unit);
+                const symbol = form.invite_reward_unit === 'USD' ? '$' : '¥';
+                return symbol + amount.toFixed(2) + '，到账 ' + fmt(Math.round(quota)) + ' 额度';
+            }
 
             function applyMailPreset() {
                 const preset = currentMailPreset.value;
@@ -5011,6 +5265,8 @@
                     testEmail.value = (state.user && state.user.email) || '';
                     form.announcement = settings.announcement || '';
                     form.invite_reward_enabled = String(settings.invite_reward_enabled || '0') === '1';
+                    form.invite_reward_unit = ['quota', 'CNY', 'USD'].includes(settings.invite_reward_unit) ? settings.invite_reward_unit : 'quota';
+                    lastInviteUnit = form.invite_reward_unit;
                     form.invite_reward_inviter = Number(settings.invite_reward_inviter || 0);
                     form.invite_reward_invitee = Number(settings.invite_reward_invitee || 0);
                     state.quotaPerUsd = data.quota_per_usd;
@@ -5044,6 +5300,7 @@
                     try {
                         await api.put('/admin/settings', {
                             invite_reward_enabled: form.invite_reward_enabled ? 1 : 0,
+                            invite_reward_unit: form.invite_reward_unit,
                             invite_reward_inviter: inviter,
                             invite_reward_invitee: invitee,
                         });
@@ -5180,7 +5437,7 @@
 
             onMounted(load);
 
-            return { ...common(), loading, saving, inviteSaving, exporting, importing, testing, testEmail, importInput, form, callbackBase, mailPresetOptions, currentMailPreset, mailPresetNote, mailUsernameLabel, mailUsernamePlaceholder, mailFromPlaceholder, applyMailPreset, save, saveInviteReward, testMail, exportConfig, pickImport, onImportFile };
+            return { ...common(), loading, saving, inviteSaving, exporting, importing, testing, testEmail, importInput, form, callbackBase, mailPresetOptions, currentMailPreset, mailPresetNote, mailUsernameLabel, mailUsernamePlaceholder, mailFromPlaceholder, inviteStep, invitePrecision, inviteUnitLabel, inviteRewardHint, onInviteUnitChange, applyMailPreset, save, saveInviteReward, testMail, exportConfig, pickImport, onImportFile };
         },
     };
 
@@ -5526,6 +5783,7 @@ export ANTHROPIC_AUTH_TOKEN=sk-你的令牌</pre>
                         <el-menu-item v-else :index="item.path">
                             <el-icon><component :is="item.icon" /></el-icon>
                             <span>{{ item.title }}</span>
+                            <span v-if="item.badge" class="menu-badge">{{ item.badge > 99 ? '99+' : item.badge }}</span>
                         </el-menu-item>
                     </template>
                 </el-menu>
@@ -5639,7 +5897,7 @@ export ANTHROPIC_AUTH_TOKEN=sk-你的令牌</pre>
                         { path: '/users', title: '用户管理', icon: 'User' },
                         { path: '/codes', title: '兑换码', icon: 'Ticket' },
                         { path: '/payments', title: '支付管理', icon: 'Wallet' },
-                        { path: '/admin-invoices', title: '发票管理', icon: 'Tickets' },
+                        { path: '/admin-invoices', title: '发票管理', icon: 'Tickets', badge: state.pendingInvoices },
                         { path: '/settings', title: '系统设置', icon: 'Setting' },
                         { group: '内容与增长' },
                         { path: '/admin-announcements', title: '公告管理', icon: 'Bell' },
@@ -5665,7 +5923,7 @@ export ANTHROPIC_AUTH_TOKEN=sk-你的令牌</pre>
                     { path: '/redeem', title: '兑换中心', icon: 'Ticket' },
                     { path: '/invoices', title: '发票管理', icon: 'Files' },
                     { path: '/invite', title: '邀请奖励', icon: 'Present' },
-                    { path: '/announcements', title: '公告中心', icon: 'Bell' },
+                    { path: '/announcements', title: '公告中心', icon: 'Bell', badge: state.announcementUnread },
                     { path: '/profile', title: '个人中心', icon: 'UserFilled' },
                 ];
             });
@@ -5815,10 +6073,13 @@ export ANTHROPIC_AUTH_TOKEN=sk-你的令牌</pre>
                 const { data } = await api.get('/me');
                 state.user = data.user;
                 state.quotaPerUsd = data.quota_per_usd;
+                state.quotaPerCny = Number(data.quota_per_cny || state.quotaPerCny || 70000);
                 state.usdCnyRate = Number(data.usd_cny_rate || state.usdCnyRate || 7.2);
                 applyPricingMode(data.pricing_mode || 'USER');
                 state.siteName = data.site_name;
                 state.announcement = data.announcement;
+                state.announcementUnread = Number(data.announcement_unread || 0);
+                state.pendingInvoices = Number(data.pending_invoices || 0);
                 guard();
             }
 

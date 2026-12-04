@@ -8,7 +8,8 @@ class InvoiceRequest extends Model
 {
     protected $fillable = [
         'user_id', 'payment_order_id', 'invoice_profile_id', 'type', 'title', 'tax_no',
-        'email', 'amount', 'status', 'invoice_no', 'remark', 'handled_by', 'issued_at',
+        'email', 'amount', 'status', 'invoice_no', 'invoice_file', 'invoice_file_name',
+        'remark', 'handled_by', 'issued_at',
     ];
 
     protected function casts(): array
@@ -46,6 +47,9 @@ class InvoiceRequest extends Model
             'amount' => (float) $this->amount,
             'status' => $this->status,
             'invoice_no' => $this->invoice_no,
+            'invoice_file' => $this->invoice_file,
+            'invoice_file_url' => $this->invoice_file ? url('/'.ltrim((string) $this->invoice_file, '/')) : null,
+            'invoice_file_name' => $this->invoice_file_name,
             'remark' => $this->remark,
             'issued_at' => $this->issued_at?->toDateTimeString(),
             'created_at' => $this->created_at?->toDateTimeString(),
