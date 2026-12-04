@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\AuthToken;
 use App\Models\Setting;
 use App\Models\User;
+use App\Services\MailConfigService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
@@ -246,6 +247,7 @@ class AuthController extends Controller
         }
 
         try {
+            MailConfigService::apply();
             Mail::raw($text, function ($message) use ($email, $subject) {
                 $message->to($email)->subject($subject);
             });

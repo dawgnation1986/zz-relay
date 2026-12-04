@@ -21,11 +21,48 @@ class ConfigTransferService
         'payment_key',
         'oauth_github_client_secret',
         'oauth_google_client_secret',
+        'mail_password',
+    ];
+
+    /**
+     * 即使某个配置项还没保存过，导出文件也保留完整字段，迁移后不会丢分类。
+     */
+    private const DEFAULT_SETTINGS = [
+        'site_name' => 'ZZ Relay',
+        'registration_enabled' => '1',
+        'email_verification_required' => '0',
+        'default_quota' => '500000',
+        'announcement' => '',
+        'allow_user_create_token' => '1',
+        'quota_per_usd' => '500000',
+        'oauth_github_client_id' => '',
+        'oauth_github_client_secret' => '',
+        'oauth_google_client_id' => '',
+        'oauth_google_client_secret' => '',
+        'mail_host' => '',
+        'mail_port' => '587',
+        'mail_encryption' => 'tls',
+        'mail_username' => '',
+        'mail_password' => '',
+        'mail_from_address' => '',
+        'mail_from_name' => '',
+        'payment_enabled' => '0',
+        'payment_gateway' => 'https://pay.cyru.cn',
+        'payment_pid' => '',
+        'payment_key' => '',
+        'payment_type' => 'alipay',
+        'payment_methods' => 'alipay',
+        'payment_quota_per_cny' => '70000',
+        'payment_min' => '0.01',
+        'payment_max' => '10000',
+        'payment_shop_name' => 'ZZ 中转站充值',
+        'payment_notify_url' => '',
+        'payment_return_url' => '',
     ];
 
     public function export(): array
     {
-        $settings = Setting::allAsArray();
+        $settings = array_merge(self::DEFAULT_SETTINGS, Setting::allAsArray());
         $secrets = [];
 
         foreach (self::SECRET_KEYS as $key) {

@@ -4,9 +4,11 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\Setting;
+use App\Services\MailConfigService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Crypt;
+use Illuminate\Support\Facades\Mail;
 
 class SettingController extends Controller
 {
@@ -22,6 +24,13 @@ class SettingController extends Controller
         'oauth_github_client_secret' => '',
         'oauth_google_client_id' => '',
         'oauth_google_client_secret' => '',
+        'mail_host' => '',
+        'mail_port' => '587',
+        'mail_encryption' => 'tls',
+        'mail_username' => '',
+        'mail_password' => '',
+        'mail_from_address' => '',
+        'mail_from_name' => '',
     ];
 
     public function publicSettings(): JsonResponse
@@ -47,6 +56,9 @@ class SettingController extends Controller
             $settings['oauth_'.$provider.'_client_secret'] = '';
         }
 
+        $settings['mail_password_set'] = (string) ($settings['mail_password'] ?? '') !== '';
+        $settings['mail_password'] = '';
+
         return response()->json([
             'settings' => $settings,
             'quota_per_usd' => Setting::quotaPerUsd(),
@@ -67,18 +79,32 @@ class SettingController extends Controller
             'oauth_github_client_secret' => ['nullable', 'string', 'max:200'],
             'oauth_google_client_id' => ['nullable', 'string', 'max:200'],
             'oauth_google_client_secret' => ['nullable', 'string', 'max:200'],
+            'mail_host' => ['nullable', 'string', 'max:255'],
+            'mail_port' => ['nullable', 'integer', 'min:1', 'max:65535'],
+            'mail_encryption' => ['nullable', 'in:tls,ssl,none'],
+            'mail_username' => ['nullable', 'string', 'max:255'],
+            'mail_password' => ['nullable', 'string', 'max:500'],
+            'mail_from_address' => ['nullable', 'email', 'max:255'],
+            'mail_from_name' => ['nullable', 'string', 'max:100'],
         ]);
+
+        $secretKeys = ['oauth_github_client_secret', 'oauth_google_client_secret', 'mail_password'];
 
         foreach ($data as $key => $value) {
             if ($value === null) {
+                // Laravel 会把空字符串转成 null；只有用户确实提交了空值时才清空，
+                // 未传入的字段保持原值。密码等密钥字段留空表示不修改。
+                if (! $request->has($key) || in_array($key, ['mail_port', 'default_quota', 'quota_per_usd'], true)) {
+                    continue;
+                }
+                $value = '';
+            }
+
+            if (in_array($key, $secretKeys, true) && (string) $value === '') {
                 continue;
             }
 
-            if (in_array($key, ['oauth_github_client_secret', 'oauth_google_client_secret'], true) && (string) $value === '') {
-                continue;
-            }
-
-            if (in_array($key, ['oauth_github_client_secret', 'oauth_google_client_secret'], true)) {
+            if (in_array($key, $secretKeys, true)) {
                 $value = 'enc:'.Crypt::encryptString((string) $value);
             }
 
@@ -90,5 +116,28 @@ class SettingController extends Controller
         }
 
         return response()->json(['message' => '设置已保存']);
+    }
+
+    public function testMail(Request $request): JsonResponse
+    {
+        $data = $request->validate([
+            'email' => ['required', 'email', 'max:255'],
+        ]);
+
+        if (! MailConfigService::isConfigured()) {
+            return response()->json(['message' => '请先填写并保存 SMTP 主机'], 422);
+        }
+
+        try {
+            MailConfigService::apply();
+            $siteName = (string) Setting::get('site_name', 'ZZ Relay');
+            Mail::raw("这是一封来自 {$siteName} 的 SMTP 测试邮件。\n\n发送时间：".now()->toDateTimeString(), function ($message) use ($data, $siteName) {
+                $message->to($data['email'])->subject($siteName.' SMTP 测试');
+            });
+
+            return response()->json(['message' => '测试邮件已发送到 '.$data['email']]);
+        } catch (\Throwable $e) {
+            return response()->json(['message' => 'SMTP 发送失败：'.$e->getMessage()], 422);
+        }
     }
 }

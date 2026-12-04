@@ -238,7 +238,8 @@ Node 代理在 WebSocket upgrade 时调用内部解析接口，找到支持 Open
 | POST | `/api/admin/channels/{id}/test` | 测试已保存渠道连通性 |
 | GET/POST/PUT/DELETE | `/api/admin/prices` | 模型与价格，列表含 `channel_count` |
 | GET/POST/DELETE | `/api/admin/codes` | 兑换码 |
-| GET/PUT | `/api/admin/settings` | 站点设置，含 `quota_per_usd`（多少额度 = 1 美元） |
+| GET/PUT | `/api/admin/settings` | 站点设置，含 SMTP 邮件、账号与登录、OAuth 和 `quota_per_usd`（多少额度 = 1 美元） |
+| POST | `/api/admin/settings/test-mail` | 使用当前 SMTP 配置发送测试邮件，body `{"email":"..."}` |
 | GET | `/api/admin/logs` | 全站调用日志 |
 | GET | `/api/admin/logs/export` | 按当前筛选导出调用日志 CSV |
 | GET | `/api/admin/audit-logs` | 管理员操作审计日志 |
@@ -268,9 +269,10 @@ Node 代理在 WebSocket upgrade 时调用内部解析接口，找到支持 Open
 ### 配置导入导出
 
 - `GET /api/admin/config/export` 返回带 `Content-Disposition` 的 JSON 文件，包含 `settings`、`secrets`、`channels`、`prices`。
-- `POST /api/admin/config/import` 接收同一份 JSON，覆盖同名渠道/模型/设置，并重新加密支付密钥和 OAuth Secret。
-- `settings` 不包含密钥；密钥单独放在 `secrets` 中，导入时用新服务器的 `APP_KEY` 重新加密，所以换服务器也能用。
-- 导出文件包含上游 API Key 和支付密钥，只能保存在安全位置。
+- `settings` 覆盖站点信息、额度计费、账号与登录、OAuth、SMTP 邮件（`mail_*`）、支付接口（`payment_*`）等全部站点设置；没有保存过的字段也会导出默认值。
+- `POST /api/admin/config/import` 接收同一份 JSON，覆盖同名渠道/模型/设置，并重新加密支付密钥、OAuth Secret 和 SMTP 密码。
+- `settings` 不包含密钥；密钥单独放在 `secrets` 中（`payment_key`、`oauth_*_client_secret`、`mail_password`），导入时用新服务器的 `APP_KEY` 重新加密，所以换服务器也能用。
+- 导出文件包含上游 API Key、支付密钥和 SMTP 密码，只能保存在安全位置。
 
 ### 渠道预设与探测
 

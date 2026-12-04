@@ -76,6 +76,7 @@ Route::middleware('api.auth')->group(function () {
         Route::get('audit-logs', [AuditController::class, 'index']);
         Route::get('settings', [SettingController::class, 'adminIndex']);
         Route::put('settings', [SettingController::class, 'update']);
+        Route::post('settings/test-mail', [SettingController::class, 'testMail']);
 
         Route::get('config/export', [ConfigTransferController::class, 'export']);
         Route::post('config/import', [ConfigTransferController::class, 'import']);

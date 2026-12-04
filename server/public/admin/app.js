@@ -2721,6 +2721,42 @@
             </div>
 
             <div class="panel">
+                <div class="panel-title">SMTP 邮件</div>
+                <el-form label-width="130px">
+                    <el-form-item label="SMTP 主机">
+                        <el-input v-model="form.mail_host" placeholder="smtp.example.com；留空则继续使用服务器 .env 邮件配置" />
+                    </el-form-item>
+                    <el-form-item label="端口与加密">
+                        <el-input-number v-model="form.mail_port" :min="1" :max="65535" style="width: 160px" />
+                        <el-select v-model="form.mail_encryption" style="width: 160px; margin-left: 10px">
+                            <el-option label="TLS / STARTTLS" value="tls" />
+                            <el-option label="SSL" value="ssl" />
+                            <el-option label="不加密" value="none" />
+                        </el-select>
+                        <div class="hint">TLS 常用 587，SSL 常用 465；主机留空时使用 .env 的 MAIL_* 配置。</div>
+                    </el-form-item>
+                    <el-form-item label="SMTP 用户名">
+                        <el-input v-model="form.mail_username" placeholder="通常是完整邮箱地址" />
+                    </el-form-item>
+                    <el-form-item label="SMTP 密码">
+                        <el-input v-model="form.mail_password" type="password" show-password :placeholder="form.mail_password_set ? '留空表示不修改，当前已设置' : 'SMTP 授权码 / 密码'" />
+                    </el-form-item>
+                    <el-form-item label="发件人邮箱">
+                        <el-input v-model="form.mail_from_address" placeholder="留空则使用 SMTP 用户名" />
+                    </el-form-item>
+                    <el-form-item label="发件人名称">
+                        <el-input v-model="form.mail_from_name" placeholder="例如 ZZ Relay" />
+                    </el-form-item>
+                    <el-form-item>
+                        <el-button type="primary" :loading="saving" @click="save">保存设置</el-button>
+                        <el-input v-model="testEmail" placeholder="测试收件邮箱" style="width: 230px; margin-left: 10px" />
+                        <el-button :loading="testing" @click="testMail">发送测试邮件</el-button>
+                        <div class="hint">先保存 SMTP 配置，再发送测试邮件。</div>
+                    </el-form-item>
+                </el-form>
+            </div>
+
+            <div class="panel">
                 <div class="panel-title">账号与登录</div>
                 <el-form label-width="130px">
                     <el-form-item label="强制邮箱验证">
@@ -2749,7 +2785,7 @@
             <div class="panel">
                 <div class="panel-title">配置导入导出</div>
                 <div class="muted" style="margin-bottom: 12px">
-                    导出渠道、模型价格、支付配置和站点设置，换服务器时可直接导入。导出文件包含上游 Key 和支付密钥，请只保存在安全位置。
+                    导出全部站点配置：站点信息、额度计费、账号与登录、OAuth、SMTP 邮件、支付接口、渠道和模型价格。换服务器后导入同一份文件即可恢复。导出文件包含上游 Key、支付密钥、OAuth Secret 和 SMTP 密码，请只保存在安全位置。
                 </div>
                 <div class="toolbar" style="margin-bottom: 0">
                     <el-button type="primary" :loading="exporting" @click="exportConfig">导出全部配置</el-button>
@@ -2763,7 +2799,9 @@
             const saving = ref(false);
             const exporting = ref(false);
             const importing = ref(false);
+            const testing = ref(false);
             const importInput = ref(null);
+            const testEmail = ref('');
             const form = reactive({
                 site_name: '',
                 registration_enabled: true,
@@ -2775,6 +2813,14 @@
                 oauth_github_client_secret: '',
                 oauth_google_client_id: '',
                 oauth_google_client_secret: '',
+                mail_host: '',
+                mail_port: 587,
+                mail_encryption: 'tls',
+                mail_username: '',
+                mail_password: '',
+                mail_password_set: false,
+                mail_from_address: '',
+                mail_from_name: '',
                 announcement: '',
             });
 
@@ -2795,6 +2841,15 @@
                     form.oauth_github_client_secret = settings.oauth_github_client_secret || '';
                     form.oauth_google_client_id = settings.oauth_google_client_id || '';
                     form.oauth_google_client_secret = settings.oauth_google_client_secret || '';
+                    form.mail_host = settings.mail_host || '';
+                    form.mail_port = Number(settings.mail_port || 587);
+                    form.mail_encryption = settings.mail_encryption || 'tls';
+                    form.mail_username = settings.mail_username || '';
+                    form.mail_password = '';
+                    form.mail_password_set = !!settings.mail_password_set;
+                    form.mail_from_address = settings.mail_from_address || '';
+                    form.mail_from_name = settings.mail_from_name || '';
+                    testEmail.value = (state.user && state.user.email) || '';
                     form.announcement = settings.announcement || '';
                     state.quotaPerUsd = data.quota_per_usd;
                     state.oauthProviders = data.oauth_providers || { github: false, google: false };
@@ -2808,12 +2863,15 @@
             async function save() {
                 saving.value = true;
                 try {
+                    const hasMailPassword = !!form.mail_password || !!form.mail_password_set;
                     await api.put('/admin/settings', {
                         ...form,
                         registration_enabled: form.registration_enabled ? 1 : 0,
                         allow_user_create_token: form.allow_user_create_token ? 1 : 0,
                         email_verification_required: form.email_verification_required ? 1 : 0,
                     });
+                    form.mail_password = '';
+                    form.mail_password_set = hasMailPassword;
                     state.siteName = form.site_name;
                     state.registrationEnabled = form.registration_enabled;
                     state.announcement = form.announcement;
@@ -2823,6 +2881,23 @@
                     ElMessage.error(errMsg(e));
                 } finally {
                     saving.value = false;
+                }
+            }
+
+            async function testMail() {
+                const email = (testEmail.value || '').trim();
+                if (!email) {
+                    ElMessage.warning('请先填写测试收件邮箱');
+                    return;
+                }
+                testing.value = true;
+                try {
+                    const { data } = await api.post('/admin/settings/test-mail', { email });
+                    ElMessage.success(data.message || '测试邮件已发送');
+                } catch (e) {
+                    ElMessage.error(errMsg(e, '测试邮件发送失败'));
+                } finally {
+                    testing.value = false;
                 }
             }
 
@@ -2882,7 +2957,7 @@
 
             onMounted(load);
 
-            return { ...common(), loading, saving, exporting, importing, importInput, form, callbackBase, save, exportConfig, pickImport, onImportFile };
+            return { ...common(), loading, saving, exporting, importing, testing, testEmail, importInput, form, callbackBase, save, testMail, exportConfig, pickImport, onImportFile };
         },
     };
 
