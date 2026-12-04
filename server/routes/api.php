@@ -60,8 +60,8 @@ Route::middleware('api.auth')->group(function () {
         Route::get('balances/settings', [BalanceController::class, 'settings']);
         Route::put('balances/settings', [BalanceController::class, 'saveSettings']);
 
-        Route::apiResource('users', UserController::class)->only(['index', 'show', 'store', 'update', 'destroy']);
         Route::get('users/export', [UserController::class, 'export']);
+        Route::apiResource('users', UserController::class)->only(['index', 'show', 'store', 'update', 'destroy']);
         Route::post('users/{user}/quota', [UserController::class, 'adjustQuota']);
 
         Route::get('providers', [ChannelController::class, 'providers']);
