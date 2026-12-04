@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\Channel;
+use App\Models\ModelPrice;
 use App\Models\PaymentOrder;
 use App\Models\RelayLog;
 use App\Models\Setting;
@@ -131,6 +132,13 @@ class DashboardController extends Controller
         $recent = (clone $base)->with(['user', 'channel', 'token'])->orderByDesc('id')->limit(10)->get()->map->toApiArray();
 
         $todayStart = Carbon::today();
+        $activeUsersToday = (clone $base)->where('created_at', '>=', $todayStart)->distinct()->count('user_id');
+        $enabledModelCount = ModelPrice::query()->where('enabled', true)->count();
+        $avgLatencyToday = (clone $base)
+            ->where('created_at', '>=', $todayStart)
+            ->where('status', '<', 400)
+            ->where('latency_ms', '>', 0)
+            ->avg('latency_ms');
         $weekTotal = (clone $base)->where('created_at', '>=', $start)->count();
         $weekSuccess = (clone $base)->where('created_at', '>=', $start)->where('status', '<', 400)->count();
         $successRate = $weekTotal > 0 ? round($weekSuccess * 100 / $weekTotal, 1) : 100;
@@ -194,6 +202,9 @@ class DashboardController extends Controller
             'today_orders' => $todayOrders,
             'pending_orders' => $pendingOrders,
             'new_users_today' => User::query()->where('created_at', '>=', $todayStart)->count(),
+            'active_users_today' => $activeUsersToday,
+            'model_count' => $enabledModelCount,
+            'avg_latency_ms' => (int) round((float) $avgLatencyToday),
             'success_rate' => $successRate,
             'series' => $series,
             'models' => $models,

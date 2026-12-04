@@ -5,7 +5,7 @@
 ## 一、环境
 
 - PHP 8.2+：`pdo_sqlite`、`curl`、`mbstring`、`openssl`、`fileinfo`
-- Node.js 18+
+- Node.js 18+：仅 `start.bat` 本地并发启动和 Realtime WebSocket 转发需要；生产环境普通 HTTP 中转可以不用
 - Nginx 或 Apache（推荐 Nginx）
 - 可写目录：`server/storage`、`server/bootstrap/cache`、`server/database`
 
@@ -46,7 +46,7 @@ MAIL_FROM_NAME=ZZ中转站
 
 SMTP 面板提供服务商预设：QQ、163、126、Gmail、Outlook、腾讯企业邮、阿里企业邮。选 QQ 只需填 QQ 号和授权码，主机、465 端口和 SSL 会自动填好，保存时自动补 `@qq.com`。
 
-同一页下方可开启「API 余额预警」，侧栏「API 余额」页可查看每个上游渠道余额、手动改余额和立即检查。支持余额接口的上游会自动刷新；接口不可用时保留上次余额并记录失败原因，转手动维护。Node 代理每 10 分钟执行一次 `channels:health`，会顺带刷新余额并检查预警邮件；用 Nginx + PHP-FPM 部署时，需要另配 cron 执行 `php artisan schedule:run`，或常驻 `php artisan schedule:work`。
+同一页下方可开启「API 余额预警」，侧栏「API 余额」页可查看每个上游渠道余额、手动改余额和立即检查。支持余额接口的上游会自动刷新；接口不可用时保留上次余额并记录失败原因，转手动维护。业务代码全部由 PHP 执行，Node 不是必需依赖；本地 Node 代理每 10 分钟执行一次 `channels:health`，会顺带刷新余额并检查预警邮件。用 Nginx + PHP-FPM 部署时不需要 Node，只需用 cron 执行 `php artisan schedule:run`，或常驻 `php artisan schedule:work`。
 
 创建数据库并初始化：
 
@@ -143,6 +143,22 @@ User=www-data
 [Install]
 WantedBy=multi-user.target
 ```
+
+### 方式 C：共享虚拟主机（不推荐正式运营）
+
+Laravel 本身可以跑在 Apache + PHP 的共享虚拟主机上，但这类主机通常缺少 SSH、Composer、cron 和自定义缓冲配置，API 中转站会遇到明显限制。至少要同时满足：
+
+- 能把网站根目录指向 `server/public`，不能把 `.env`、`server/storage` 暴露到公网
+- PHP 8.2+，并启用 `pdo_sqlite`、`curl`、`mbstring`、`openssl`、`fileinfo` 等扩展
+- 支持 `mod_rewrite`，`server/public/.htaccess` 已自带 Laravel 伪静态
+- `server/storage`、`server/bootstrap/cache`、`server/database` 可写
+- 有 SSH/Composer，或把本地 `vendor` 一起上传；能执行 `php artisan migrate --force`
+- 有 cron，至少能定时执行 `php artisan schedule:run` 或 `php artisan channels:health`
+- 支持关闭 FastCGI/PHP 输出缓冲；否则 SSE 流式输出会变成一次性返回
+- 普通共享主机通常不支持 WebSocket，`/v1/realtime` 不可用；不接 Realtime 时不影响普通文本/图片中转
+- SQLite 在共享主机上并发和文件锁不稳定，正式使用建议切换 MySQL
+
+如果主机不能设置 `server/public` 为根目录，或者没有 CLI/cron，建议直接换轻量云服务器/VPS，不要用共享虚拟主机硬部署。
 
 ## 四、从旧服务器迁移
 

@@ -612,6 +612,9 @@
                 today_orders: 0,
                 pending_orders: 0,
                 new_users_today: 0,
+                active_users_today: 0,
+                model_count: 0,
+                avg_latency_ms: 0,
                 success_rate: 100,
                 recent_orders: [],
                 channel_health: [],
@@ -666,6 +669,9 @@
                         { label: '待处理订单', value: fmt(data.pending_orders), sub: '待支付充值订单', icon: 'Ticket' },
                         { label: '调用成功率', value: Number(data.success_rate || 0).toFixed(1) + '%', sub: '近 7 天', icon: 'CircleCheck' },
                         { label: '今日新增用户', value: fmt(data.new_users_today), sub: '注册用户', icon: 'UserFilled' },
+                        { label: '今日活跃用户', value: fmt(data.active_users_today), sub: '今日有调用', icon: 'User' },
+                        { label: '可用模型', value: fmt(data.model_count), sub: '已启用模型', icon: 'Grid' },
+                        { label: '平均响应', value: data.avg_latency_ms ? fmt(data.avg_latency_ms) + ' ms' : '—', sub: data.avg_latency_ms ? '今日成功调用均值' : '今日暂无成功调用', icon: 'Timer' },
                     ];
                 }
                 return [

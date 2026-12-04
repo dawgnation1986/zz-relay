@@ -76,7 +76,7 @@ D:\ZhongZhuan
 
 环境要求：PHP 8.2+（需要 `pdo_sqlite`、`curl`、`mbstring`、`openssl`、`fileinfo`），Windows 下可直接用 phpstudy 自带的 PHP 8.2.9。
 
-`start.bat` 默认用 **Node.js 反向代理 + 6 个 PHP 内置 worker** 启动，解决 PHP 内置服务器单线程导致后台一直转圈的问题。没有安装 Node 时会回退到单进程 PHP，并打印提示；建议安装 Node 18+。
+`start.bat` 默认用 **Node.js 反向代理 + 6 个 PHP 内置 worker** 启动，解决 Windows 下 PHP 内置服务器单线程导致后台一直转圈的问题。生产环境用 Nginx/Apache + PHP-FPM 即可，不需要 Node；没有安装 Node 时本地会回退到单进程 PHP。
 
 1. 双击 `start.bat`
 2. 打开 <http://127.0.0.1:8000/_admin/>，用 `admin` / `admin123456` 登录
@@ -138,7 +138,7 @@ export ANTHROPIC_AUTH_TOKEN=sk-你的Key
 
 ## 生产部署
 
-- 云服务器部署步骤见 `docs/DEPLOY.md`：环境、`.env`、migrate、Nginx、Node 代理和支付回调检查都在里面。
+- 云服务器部署步骤见 `docs/DEPLOY.md`：环境、`.env`、migrate、Nginx、Node 可选代理和支付回调检查都在里面。业务全部由 PHP 执行，Nginx/Apache + PHP-FPM 不需要 Node。
 - Web 根目录必须指向 `server/public`，不要指向项目根目录
 - Nginx / Apache 配置参考 `deploy/` 目录，关键是关闭 `fastcgi_buffering` / `gzip`，并把超时调到 600 秒，否则流式输出会被缓冲成一次性返回
 - PHP 建议关闭 `output_buffering`，`max_execution_time=0`
@@ -177,7 +177,7 @@ php artisan config:clear           # 修改 .env 后清缓存
 - **Anthropic 图片生成**：Anthropic 官方 API 本身不提供图片生成，无法凭空适配；`/v1/images/generations` 对 Anthropic 渠道会返回明确错误。Gemini / Imagen 图片生成和 Gemini 图片编辑 / 变体已适配；OpenAI 兼容渠道继续走通用透传。
 - **OAuth / 邮件**：GitHub / Google OAuth 和 SMTP 发信代码已接入，但需要你填入自己的 OAuth App、Client Secret 和 SMTP 账号；未配置时对应按钮会隐藏或返回 503。
 - **易支付**：当前已配置你的商户 PID 和商户密钥，网关为 `https://pay.cyru.cn`；异步回调必须是公网地址，`127.0.0.1` / `localhost` 会自动使用 http，只能本地补单。正式上线前请在支付后台配置公网回调域名，并确认商户通道可用。
-- **渠道健康检查**：Node 代理每 10 分钟自动执行一次 `channels:health`，同时刷新支持的上游余额并记录失败原因，连续失败 3 次会自动停用渠道；也可以在渠道页手动点「健康」或「全部健康检查」。
+- **渠道健康检查**：本地 Node 代理每 10 分钟自动执行一次 `channels:health`，同时刷新支持的上游余额并记录失败原因，连续失败 3 次会自动停用渠道；纯 PHP 部署用 cron 执行 `php artisan schedule:run`。也可以在渠道页手动点「健康」或「全部健康检查」。
 - **用户分组**：当前用于用户标记和管理筛选，分组差异化倍率尚未实现；需要按分组定价时可在 `BillingService` 里接 `user.group` 做倍率。
 - `start.bat` 的自动健康检查依赖 Node 代理；如果回退到单进程 PHP，请手动运行 `php artisan channels:health` 或 `php artisan schedule:work`。
 
