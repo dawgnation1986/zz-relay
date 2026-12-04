@@ -2898,10 +2898,21 @@ a {
     width: 100%;
 }
 
-.invoice-upload-row input[type="file"] {
-    max-width: 290px;
-    font-size: 12px;
-    color: #5b6b80;
+.invoice-file-input {
+    display: none;
+}
+
+.invoice-generate-row {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 10px;
+    margin-top: 10px;
+    width: 100%;
+}
+
+.invoice-upload-row .el-button {
+    margin-left: 0;
 }
 
 .invoice-file-row {

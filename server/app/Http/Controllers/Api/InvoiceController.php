@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\InvoiceProfile;
 use App\Models\InvoiceRequest;
 use App\Models\PaymentOrder;
+use App\Services\InvoiceReceiptService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\File;
@@ -262,6 +263,24 @@ class InvoiceController extends Controller
         return response()->json([
             'data' => $invoice->fresh()->load(['user', 'order'])->toApiArray(),
             'message' => '电子票据已上传',
+        ]);
+    }
+
+    public function adminGenerate(InvoiceRequest $invoice, InvoiceReceiptService $receipts): JsonResponse
+    {
+        if (trim((string) $invoice->invoice_no) === '') {
+            return response()->json(['message' => '请先填写并保存发票号码，再生成电子收据'], 422);
+        }
+
+        try {
+            $invoice = $receipts->generate($invoice);
+        } catch (\RuntimeException $e) {
+            return response()->json(['message' => $e->getMessage()], 422);
+        }
+
+        return response()->json([
+            'data' => $invoice->toApiArray(),
+            'message' => '电子收据已生成',
         ]);
     }
 

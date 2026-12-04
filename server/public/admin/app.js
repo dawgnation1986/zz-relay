@@ -3962,9 +3962,10 @@
                     <el-table-column label="金额" width="110" align="right"><template #default="{ row }">¥{{ Number(row.amount).toFixed(2) }}</template></el-table-column>
                     <el-table-column label="状态" width="100"><template #default="{ row }"><el-tag size="small" :type="statusType(row.status)">{{ statusText(row.status) }}</el-tag></template></el-table-column>
                     <el-table-column prop="invoice_no" label="发票号" min-width="140" show-overflow-tooltip />
-                    <el-table-column label="电子票据" width="130">
+                    <el-table-column label="电子票据" width="150">
                         <template #default="{ row }">
                             <el-button v-if="row.invoice_file_url" link type="primary" @click="preview(row)">预览</el-button>
+                            <el-button v-else-if="row.status === 'issued'" link type="primary" :loading="generating" @click="generateFromRow(row)">生成</el-button>
                             <span v-else class="muted">未上传</span>
                         </template>
                     </el-table-column>
@@ -3997,8 +3998,13 @@
                     <el-form-item label="备注"><el-input v-model="form.remark" placeholder="选填" /></el-form-item>
                     <el-form-item label="电子票据">
                         <div class="invoice-upload-row">
-                            <input type="file" accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/*" @change="onFileChange" />
+                            <el-button size="small" @click="pickFile">选择文件</el-button>
+                            <input ref="fileInput" class="invoice-file-input" type="file" accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/*" @change="onFileChange" />
                             <span class="muted">支持 PDF / JPG / PNG，最大 10MB</span>
+                        </div>
+                        <div class="invoice-generate-row">
+                            <el-button size="small" type="primary" plain :loading="generating" @click="generateReceipt">自动生成电子收据</el-button>
+                            <span class="muted">按订单和开票信息生成 PDF，无需手工上传</span>
                         </div>
                         <div v-if="form.invoice_file_url" class="invoice-file-row">
                             <a :href="form.invoice_file_url" target="_blank" rel="noopener">预览当前票据</a>
@@ -4040,6 +4046,8 @@
             const previewName = ref('');
             const previewType = ref('pdf');
             const selectedFile = ref(null);
+            const fileInput = ref(null);
+            const generating = ref(false);
             const form = reactive({ id: null, order_no: '', title: '', tax_no: '', email: '', type: 'company', invoice_no: '', remark: '', invoice_file_url: '', invoice_file_name: '' });
 
             function statusText(value) {
@@ -4078,7 +4086,12 @@
                     invoice_file_name: row.invoice_file_name || '',
                 });
                 selectedFile.value = null;
+                if (fileInput.value) fileInput.value.value = '';
                 visible.value = true;
+            }
+
+            function pickFile() {
+                if (fileInput.value) fileInput.value.click();
             }
 
             function onFileChange(event) {
@@ -4090,10 +4103,12 @@
                     return;
                 }
                 selectedFile.value = file;
+                event.target.value = '';
             }
 
             function clearSelectedFile() {
                 selectedFile.value = null;
+                if (fileInput.value) fileInput.value.value = '';
             }
 
             function preview(row) {
@@ -4113,26 +4128,35 @@
                 link.click();
             }
 
-            async function issue() {
+            function validateForm() {
                 if (!form.invoice_no.trim()) {
                     ElMessage.warning('请填写发票号码');
-                    return;
+                    return false;
                 }
                 if (!form.title.trim()) {
                     ElMessage.warning('请填写发票抬头');
-                    return;
+                    return false;
                 }
+                return true;
+            }
+
+            async function saveFields() {
+                await api.put('/admin/invoices/' + form.id, {
+                    status: 'issued',
+                    invoice_no: form.invoice_no.trim(),
+                    remark: form.remark || null,
+                    title: form.title.trim(),
+                    tax_no: form.tax_no || null,
+                    email: form.email || null,
+                    type: form.type,
+                });
+            }
+
+            async function issue() {
+                if (!validateForm()) return;
                 saving.value = true;
                 try {
-                    await api.put('/admin/invoices/' + form.id, {
-                        status: 'issued',
-                        invoice_no: form.invoice_no.trim(),
-                        remark: form.remark || null,
-                        title: form.title.trim(),
-                        tax_no: form.tax_no || null,
-                        email: form.email || null,
-                        type: form.type,
-                    });
+                    await saveFields();
 
                     if (selectedFile.value) {
                         const payload = new FormData();
@@ -4147,6 +4171,52 @@
                     ElMessage.error(errMsg(e));
                 } finally {
                     saving.value = false;
+                }
+            }
+
+            async function generateReceipt() {
+                if (!validateForm()) return;
+                if (selectedFile.value) {
+                    ElMessage.warning('已选择上传文件，请先保存或撤销选择后再生成');
+                    return;
+                }
+                if (form.invoice_file_url) {
+                    try {
+                        await ElMessageBox.confirm('当前已有电子票据，重新生成会替换原文件。继续？', '生成电子收据', { confirmButtonText: '继续生成', cancelButtonText: '取消' });
+                    } catch (e) {
+                        return;
+                    }
+                }
+                generating.value = true;
+                try {
+                    await saveFields();
+                    const { data } = await api.post('/admin/invoices/' + form.id + '/generate');
+                    visible.value = false;
+                    await load();
+                    preview(data.data);
+                    ElMessage.success('电子收据已生成');
+                } catch (e) {
+                    ElMessage.error(errMsg(e));
+                } finally {
+                    generating.value = false;
+                }
+            }
+
+            async function generateFromRow(row) {
+                if (!row.invoice_no) {
+                    ElMessage.warning('请先填写发票号码');
+                    return;
+                }
+                generating.value = true;
+                try {
+                    const { data } = await api.post('/admin/invoices/' + row.id + '/generate');
+                    await load();
+                    preview(data.data);
+                    ElMessage.success('电子收据已生成');
+                } catch (e) {
+                    ElMessage.error(errMsg(e));
+                } finally {
+                    generating.value = false;
                 }
             }
 
@@ -4168,7 +4238,7 @@
 
             onMounted(load);
 
-            return { ...common(), loading, saving, items, search, status, page, perPage, total, summary, visible, form, statusText, statusType, load, openIssue, issue, reject, changePage, previewVisible, previewUrl, previewName, previewType, selectedFile, onFileChange, clearSelectedFile, preview, downloadPreview };
+            return { ...common(), loading, saving, generating, items, search, status, page, perPage, total, summary, visible, form, statusText, statusType, load, openIssue, issue, reject, changePage, previewVisible, previewUrl, previewName, previewType, selectedFile, fileInput, pickFile, onFileChange, clearSelectedFile, preview, downloadPreview, generateReceipt, generateFromRow };
         },
     };
 

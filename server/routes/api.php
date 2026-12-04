@@ -107,6 +107,7 @@ Route::middleware('api.auth')->group(function () {
         Route::get('invites', [InviteController::class, 'adminIndex']);
         Route::get('invoices', [InvoiceController::class, 'adminIndex']);
         Route::post('invoices/{invoice}/file', [InvoiceController::class, 'adminUpload']);
+        Route::post('invoices/{invoice}/generate', [InvoiceController::class, 'adminGenerate']);
         Route::put('invoices/{invoice}', [InvoiceController::class, 'adminUpdate']);
 
         Route::get('logs', [LogController::class, 'adminIndex']);
