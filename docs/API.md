@@ -209,7 +209,7 @@ Node 代理在 WebSocket upgrade 时调用内部解析接口，找到支持 Open
 | POST | `/api/auth/email/resend` | 重新发送验证邮件（需登录） |
 | GET | `/api/auth/oauth/{provider}` | GitHub / Google OAuth 跳转 |
 | GET | `/api/auth/oauth/{provider}/callback` | OAuth 回调 |
-| GET | `/api/auth/settings` | 站点公开设置 |
+| GET | `/api/auth/settings` | 站点公开设置（含 `pricing_mode` 计费币种策略） |
 | GET | `/api/public/pricing` | 公开价格表（无需登录，供官网使用） |
 | GET | `/api/public/models` | 公开模型目录（无需登录）：已上线模型、参数、提供商、累计与近 7 天调用量 |
 | GET | `/api/public/announcements` | 公开公告列表（无需登录）：只返回已发布且在生效时间内的公告 |
@@ -261,7 +261,7 @@ Node 代理在 WebSocket upgrade 时调用内部解析接口，找到支持 Open
 | POST | `/api/admin/channels/{id}/test` | 测试已保存渠道连通性 |
 | GET/POST/PUT/DELETE | `/api/admin/prices` | 模型与价格，列表含 `channel_count` |
 | GET/POST/DELETE | `/api/admin/codes` | 兑换码 |
-| GET/PUT | `/api/admin/settings` | 站点设置，含 SMTP 邮件及服务商预设、API 余额预警、账号与登录、OAuth、`quota_per_usd`（多少额度 = 1 美元）和邀请奖励 `invite_reward_*` |
+| GET/PUT | `/api/admin/settings` | 站点设置，含 SMTP 邮件及服务商预设、API 余额预警、账号与登录、OAuth、`quota_per_usd`（多少额度 = 1 美元）、`pricing_mode`（`CNY` / `USD` / `USER`）和邀请奖励 `invite_reward_*` |
 | POST | `/api/admin/settings/test-mail` | 使用当前 SMTP 配置发送测试邮件，body `{"email":"..."}` |
 | GET | `/api/admin/logs` | 全站调用日志 |
 | GET | `/api/admin/logs/export` | 按当前筛选导出调用日志 CSV |

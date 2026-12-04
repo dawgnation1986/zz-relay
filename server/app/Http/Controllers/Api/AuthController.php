@@ -52,6 +52,7 @@ class AuthController extends Controller
             'token' => $token,
             'user' => $user->toPublicArray(),
             'quota_per_usd' => Setting::quotaPerUsd(),
+            'pricing_mode' => (string) Setting::get('pricing_mode', 'USER'),
         ]);
     }
 
@@ -105,6 +106,7 @@ class AuthController extends Controller
             'token' => $token,
             'user' => $user->toPublicArray(),
             'quota_per_usd' => Setting::quotaPerUsd(),
+            'pricing_mode' => (string) Setting::get('pricing_mode', 'USER'),
         ], 201);
     }
 
@@ -116,6 +118,7 @@ class AuthController extends Controller
             'user' => $user->toPublicArray(),
             'quota_per_usd' => Setting::quotaPerUsd(),
             'usd_cny_rate' => (float) Setting::get('payment_usd_rate', 7.2),
+            'pricing_mode' => (string) Setting::get('pricing_mode', 'USER'),
             'site_name' => Setting::get('site_name', config('app.name')),
             'announcement' => Setting::get('announcement', ''),
         ]);

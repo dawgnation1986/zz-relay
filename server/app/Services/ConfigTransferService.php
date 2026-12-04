@@ -35,6 +35,7 @@ class ConfigTransferService
         'announcement' => '',
         'allow_user_create_token' => '1',
         'quota_per_usd' => '500000',
+        'pricing_mode' => 'USER',
         'invite_reward_enabled' => '0',
         'invite_reward_inviter' => '0',
         'invite_reward_invitee' => '0',

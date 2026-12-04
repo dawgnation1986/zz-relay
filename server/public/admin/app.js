@@ -13,6 +13,8 @@
         oauthProviders: { github: false, google: false },
         quotaPerUsd: 500000,
         usdCnyRate: 7.2,
+        pricingMode: 'USER',
+        displayCurrency: localStorage.getItem('zz_display_currency') === 'USD' ? 'USD' : 'CNY',
         route: normalizeRoute(),
     });
 
@@ -54,21 +56,69 @@
         return Number(n || 0).toLocaleString('en-US');
     }
 
-    function usd(quota) {
-        const value = Number(quota || 0) / (state.quotaPerUsd || 500000);
-        const abs = Math.abs(value);
+    function formatAmount(prefix, value) {
+        const number = Number(value || 0);
+        if (number === 0) return prefix + '0';
+        const sign = number < 0 ? '-' : '';
+        const abs = Math.abs(number);
+        let text;
         if (abs >= 1) {
-            return '$' + value.toFixed(2);
+            text = abs.toFixed(2);
+        } else if (abs >= 0.01) {
+            text = abs.toFixed(4).replace(/0+$/, '').replace(/\.$/, '');
+        } else {
+            text = abs.toFixed(6).replace(/0+$/, '').replace(/\.$/, '');
         }
-        if (abs >= 0.01) {
-            return '$' + value.toFixed(4).replace(/0+$/, '').replace(/\.$/, '');
+        return sign + prefix + text;
+    }
+
+    /**
+     * 内部额度以美元为基准；默认按人民币展示，切换到 USD 时展示美元。
+     * 计费、扣款、账单和充值预览都走这里，避免各页面各自换算。
+     */
+    function usd(quota) {
+        const usdValue = Number(quota || 0) / (state.quotaPerUsd || 500000);
+        if (state.displayCurrency === 'USD') {
+            return formatAmount('$', usdValue);
         }
-        return '$' + value.toFixed(6).replace(/0+$/, '').replace(/\.$/, '');
+
+        return formatAmount('¥', usdValue * (state.usdCnyRate || 7.2));
+    }
+
+    /**
+     * 后端模型价格字段是美元 / 1M tokens，按当前展示币种换算。
+     */
+    function moneyFromUsd(value) {
+        const amount = Number(value || 0);
+        if (state.displayCurrency === 'USD') {
+            return formatAmount('$', amount);
+        }
+
+        return formatAmount('¥', amount * (state.usdCnyRate || 7.2));
     }
 
     function cny(quota) {
         const usdValue = Number(quota || 0) / (state.quotaPerUsd || 500000);
-        return '¥' + (usdValue * (state.usdCnyRate || 7.2)).toFixed(2);
+        return formatAmount('¥', usdValue * (state.usdCnyRate || 7.2));
+    }
+
+    /**
+     * 管理员可以把计费币种固定为 CNY / USD，也可以设为 USER 允许用户自选。
+     * 固定模式只覆盖当前展示，不覆盖用户本地偏好；恢复 USER 后仍沿用上次选择。
+     */
+    function applyPricingMode(mode) {
+        const normalized = ['CNY', 'USD'].includes(mode) ? mode : 'USER';
+        state.pricingMode = normalized;
+        if (normalized !== 'USER') {
+            state.displayCurrency = normalized;
+        }
+    }
+
+    function setDisplayCurrency(currency) {
+        if (currency !== 'CNY' && currency !== 'USD') return;
+        if (state.pricingMode !== 'USER') return;
+        state.displayCurrency = currency;
+        localStorage.setItem('zz_display_currency', currency);
     }
 
     function dt(value) {
@@ -99,7 +149,7 @@
         }
     }
 
-    const common = () => ({ state, fmt, usd, cny, dt, copyText, errMsg, go, siteMode });
+    const common = () => ({ state, fmt, usd, cny, moneyFromUsd, setDisplayCurrency, applyPricingMode, dt, copyText, errMsg, go, siteMode });
 
     /* ================= 登录 ================= */
 
@@ -2521,10 +2571,10 @@
                         </template>
                     </el-table-column>
                     <el-table-column label="输入价格" width="102" align="right">
-                        <template #default="{ row }">{{ row.fixed_quota > 0 ? '-' : '$' + row.prompt_price + ' / 1M' }}</template>
+                        <template #default="{ row }">{{ row.fixed_quota > 0 ? '-' : moneyFromUsd(row.prompt_price) + ' / 1M' }}</template>
                     </el-table-column>
                     <el-table-column label="输出价格" width="102" align="right">
-                        <template #default="{ row }">{{ row.fixed_quota > 0 ? '-' : '$' + row.completion_price + ' / 1M' }}</template>
+                        <template #default="{ row }">{{ row.fixed_quota > 0 ? '-' : moneyFromUsd(row.completion_price) + ' / 1M' }}</template>
                     </el-table-column>
                     <el-table-column label="固定额度" width="94" align="right">
                         <template #default="{ row }">{{ row.fixed_quota > 0 ? usd(row.fixed_quota) + ' / 次' : '-' }}</template>
@@ -2640,9 +2690,9 @@
             const typeLabel = (type) => ({ chat: '对话', embedding: '向量', image: '图片' }[type] || type);
 
             const priceHint = computed(() => {
-                const input = (Number(form.prompt_ratio || 0) * 2).toFixed(4);
-                const output = (Number(form.completion_ratio || 0) * 2).toFixed(4);
-                return '倍率 1 = $2 / 100 万 tokens。当前：输入 $' + input + '，输出 $' + output + '（每 100 万 tokens）。';
+                const input = Number(form.prompt_ratio || 0) * 2;
+                const output = Number(form.completion_ratio || 0) * 2;
+                return '倍率 1 = ' + moneyFromUsd(2) + ' / 100 万 tokens。当前：输入 ' + moneyFromUsd(input) + '，输出 ' + moneyFromUsd(output) + '（每 100 万 tokens）。';
             });
 
             async function load() {
@@ -2857,8 +2907,7 @@
             function price(value, fixed, modelType) {
                 const num = Number(modelType === 'image' ? fixed : value) || 0;
                 if (!num) return '免费';
-                const text = num >= 1 ? num.toFixed(2) : num.toFixed(4);
-                return '$' + text.replace(/\.?0+$/, '');
+                return moneyFromUsd(num);
             }
 
             async function load() {
@@ -3192,7 +3241,7 @@
                     <div class="stat-grid">
                         <div class="stat-card"><div class="stat-icon"><el-icon><DataLine /></el-icon></div><div class="stat-main"><div class="label">请求数</div><div class="value">{{ fmt(summary.requests) }}</div><div class="sub">{{ rangeText }}</div></div></div>
                         <div class="stat-card"><div class="stat-icon"><el-icon><TrendCharts /></el-icon></div><div class="stat-main"><div class="label">Token</div><div class="value">{{ fmt(summary.tokens) }}</div><div class="sub">输入与输出合计</div></div></div>
-                        <div class="stat-card"><div class="stat-icon"><el-icon><Coin /></el-icon></div><div class="stat-main"><div class="label">消费额度</div><div class="value">{{ usd(summary.quota) }}</div><div class="sub">约 {{ cny(summary.quota) }}</div></div></div>
+                        <div class="stat-card"><div class="stat-icon"><el-icon><Coin /></el-icon></div><div class="stat-main"><div class="label">消费额度</div><div class="value">{{ usd(summary.quota) }}</div><div class="sub">{{ state.displayCurrency === 'CNY' ? '内部额度 ' + fmt(summary.quota) : '约 ' + cny(summary.quota) }}</div></div></div>
                         <div class="stat-card"><div class="stat-icon"><el-icon><CircleCheck /></el-icon></div><div class="stat-main"><div class="label">成功率</div><div class="value">{{ Number(summary.success_rate || 0).toFixed(1) }}%</div><div class="sub">按请求状态统计</div></div></div>
                     </div>
 
@@ -4708,6 +4757,14 @@
                         <span class="form-tip">额度 = 1 美元</span>
                         <div class="hint">默认 500000。修改后新的调用按新比例计费，页面金额同步换算；历史日志不重算。</div>
                     </el-form-item>
+                    <el-form-item label="计费币种">
+                        <el-radio-group v-model="form.pricing_mode">
+                            <el-radio-button label="CNY">人民币 CNY</el-radio-button>
+                            <el-radio-button label="USD">美元 USD</el-radio-button>
+                            <el-radio-button label="USER">用户自选</el-radio-button>
+                        </el-radio-group>
+                        <div class="hint">固定为人民币或美元后，所有用户都不能切换；选“用户自选”时默认人民币，顶栏可切换美元。</div>
+                    </el-form-item>
                     <el-form-item label="允许创建令牌">
                         <el-switch v-model="form.allow_user_create_token" />
                     </el-form-item>
@@ -4851,6 +4908,7 @@
                 registration_enabled: true,
                 default_quota: 500000,
                 quota_per_usd: 500000,
+                pricing_mode: 'USER',
                 allow_user_create_token: true,
                 email_verification_required: false,
                 oauth_github_client_id: '',
@@ -4920,6 +4978,7 @@
                     form.registration_enabled = String(settings.registration_enabled) === '1';
                     form.default_quota = Number(settings.default_quota || 0);
                     form.quota_per_usd = Number(settings.quota_per_usd || data.quota_per_usd || 500000);
+                    form.pricing_mode = ['CNY', 'USD', 'USER'].includes(settings.pricing_mode) ? settings.pricing_mode : 'USER';
                     form.allow_user_create_token = String(settings.allow_user_create_token) === '1';
                     form.email_verification_required = String(settings.email_verification_required) === '1';
                     form.oauth_github_client_id = settings.oauth_github_client_id || '';
@@ -4987,6 +5046,7 @@
                     state.registrationEnabled = form.registration_enabled;
                     state.announcement = form.announcement;
                     state.quotaPerUsd = Number(form.quota_per_usd || state.quotaPerUsd);
+                    applyPricingMode(form.pricing_mode);
                     ElMessage.success('设置已保存');
                 } catch (e) {
                     ElMessage.error(errMsg(e));
@@ -5439,9 +5499,51 @@ export ANTHROPIC_AUTH_TOKEN=sk-你的令牌</pre>
                         <b>{{ pageTitle }}</b>
                     </div>
                     <div class="top-right">
+                        <div ref="searchBox" :class="['topbar-search', { 'is-open': searchOpen }]">
+                            <el-icon class="topbar-search-icon"><Search /></el-icon>
+                            <input
+                                ref="searchInput"
+                                v-model="searchQuery"
+                                class="topbar-search-input"
+                                type="text"
+                                :placeholder="adminEntry ? '搜索后台功能' : '搜索控制台功能'"
+                                aria-label="搜索页面和功能"
+                                autocomplete="off"
+                                @focus="openSearch"
+                                @input="onSearchInput"
+                                @keydown="onSearchKeydown"
+                            />
+                            <kbd v-if="!searchQuery" class="topbar-search-kbd">Ctrl K</kbd>
+                            <div v-if="searchOpen" class="topbar-search-panel">
+                                <div class="topbar-search-label">
+                                    <span>{{ searchQuery ? '搜索结果' : '页面与功能' }}</span>
+                                    <span>{{ searchResults.length }}</span>
+                                </div>
+                                <button
+                                    v-for="(item, index) in searchResults"
+                                    :key="item.path"
+                                    type="button"
+                                    :class="['topbar-search-item', { active: index === searchIndex }]"
+                                    @mousedown.stop.prevent="goSearch(item)"
+                                    @mouseenter="searchIndex = index"
+                                >
+                                    <span class="topbar-search-ico"><el-icon><component :is="item.icon" /></el-icon></span>
+                                    <span class="topbar-search-main">
+                                        <b>{{ item.title }}</b>
+                                        <small>{{ item.group }} · {{ item.path }}</small>
+                                    </span>
+                                    <el-icon class="topbar-search-arrow"><ArrowRight /></el-icon>
+                                </button>
+                                <div v-if="!searchResults.length" class="topbar-search-empty">没有匹配的功能</div>
+                            </div>
+                        </div>
                         <span class="role-tag" v-if="isAdmin">管理员</span>
                         <a v-if="isAdmin && !adminEntry" class="top-doc top-admin" href="/_admin/#/dashboard">站点后台</a>
                         <a v-if="!adminEntry" class="top-doc" href="/console/#/docs">接入文档</a>
+                        <div class="currency-switch" :class="{ locked: state.pricingMode !== 'USER' }" :title="state.pricingMode === 'USER' ? '切换计费币种（默认人民币）' : '管理员已固定为' + (state.pricingMode === 'CNY' ? '人民币' : '美元') + '计费'">
+                            <button type="button" :class="{ active: state.displayCurrency === 'CNY' }" :disabled="state.pricingMode !== 'USER'" @click="setDisplayCurrency('CNY')">CNY</button>
+                            <button type="button" :class="{ active: state.displayCurrency === 'USD' }" :disabled="state.pricingMode !== 'USER'" @click="setDisplayCurrency('USD')">USD</button>
+                        </div>
                         <div class="quota-chip" v-if="!adminEntry"><span>余额</span><b>{{ balance }}</b></div>
                         <el-dropdown @command="onCommand">
                             <span class="user-btn">
@@ -5521,6 +5623,124 @@ export ANTHROPIC_AUTH_TOKEN=sk-你的令牌</pre>
                 return hit ? hit.title : '仪表盘';
             });
 
+            const searchQuery = ref('');
+            const searchOpen = ref(false);
+            const searchIndex = ref(0);
+            const searchBox = ref(null);
+            const searchInput = ref(null);
+
+            const searchAliases = {
+                '/dashboard': '首页 概览 数据 面板 dashboard home',
+                '/channels': '上游 供应商 渠道 密钥 channel provider',
+                '/balances': '余额 预警 额度 balance',
+                '/prices': '模型 价格 倍率 上下文 price model',
+                '/models': '模型 价格 广场 model catalog',
+                '/users': '用户 会员 账号 额度 封禁 user',
+                '/codes': '兑换码 充值码 code redeem',
+                '/payments': '支付 充值 订单 易支付 payment order',
+                '/admin-invoices': '发票 开票 抬头 invoice',
+                '/invoices': '发票 开票 抬头 invoice',
+                '/settings': '设置 配置 站点 setting config',
+                '/admin-announcements': '公告 通知 维护 更新 announcement notice',
+                '/announcements': '公告 通知 维护 更新 announcement notice',
+                '/admin-invites': '邀请 推广 奖励 invite',
+                '/invite': '邀请 推广 奖励 invite',
+                '/logs': '日志 调用 请求 log',
+                '/audit': '审计 操作 记录 audit',
+                '/tokens': '令牌 密钥 API Key token',
+                '/usage': '用量 统计 token 趋势 usage',
+                '/billing': '账单 消费 导出 billing',
+                '/docs': '文档 接入 API 地址 docs',
+                '/recharge': '充值 在线支付 美元 人民币 recharge',
+                '/redeem': '兑换 充值码 redeem',
+                '/profile': '个人 资料 密码 邮箱 profile',
+            };
+
+            const searchEntries = computed(() => {
+                let group = '';
+                const rows = [];
+                menus.value.forEach((item) => {
+                    if (item.group) {
+                        group = item.group;
+                        return;
+                    }
+                    rows.push({ ...item, group });
+                });
+                return rows;
+            });
+
+            const searchResults = computed(() => {
+                const query = searchQuery.value.trim().toLowerCase();
+                if (!query) {
+                    return searchEntries.value;
+                }
+                return searchEntries.value.filter((item) => {
+                    const text = [item.title, item.path, item.group, searchAliases[item.path] || ''].join(' ').toLowerCase();
+                    return text.includes(query);
+                });
+            });
+
+            function openSearch() {
+                searchOpen.value = true;
+                searchIndex.value = 0;
+                nextTick(() => {
+                    if (searchInput.value) searchInput.value.focus();
+                });
+            }
+
+            function onSearchInput() {
+                searchIndex.value = 0;
+                searchOpen.value = true;
+            }
+
+            function goSearch(item) {
+                if (!item) return;
+                go(item.path);
+                searchQuery.value = '';
+                searchOpen.value = false;
+                if (searchInput.value) searchInput.value.blur();
+            }
+
+            function onSearchKeydown(event) {
+                if (event.key === 'Escape') {
+                    searchOpen.value = false;
+                    if (searchInput.value) searchInput.value.blur();
+                    return;
+                }
+                if (event.key === 'ArrowDown') {
+                    event.preventDefault();
+                    if (searchResults.value.length) {
+                        searchIndex.value = (searchIndex.value + 1) % searchResults.value.length;
+                    }
+                    return;
+                }
+                if (event.key === 'ArrowUp') {
+                    event.preventDefault();
+                    if (searchResults.value.length) {
+                        searchIndex.value = (searchIndex.value - 1 + searchResults.value.length) % searchResults.value.length;
+                    }
+                    return;
+                }
+                if (event.key === 'Enter') {
+                    event.preventDefault();
+                    goSearch(searchResults.value[searchIndex.value]);
+                }
+            }
+
+            function onGlobalShortcut(event) {
+                if (!state.user || !(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== 'k') {
+                    return;
+                }
+                event.preventDefault();
+                openSearch();
+            }
+
+            function onDocumentMouseDown(event) {
+                if (searchBox.value && !searchBox.value.contains(event.target)) {
+                    searchOpen.value = false;
+                }
+            }
+
             const currentView = computed(() => views[state.route] || DashboardPage);
             const balance = computed(() => (state.user ? usd(state.user.quota) : '-'));
             const avatar = computed(() => (state.user ? state.user.username.slice(0, 1).toUpperCase() : 'U'));
@@ -5544,6 +5764,7 @@ export ANTHROPIC_AUTH_TOKEN=sk-你的令牌</pre>
                 state.user = data.user;
                 state.quotaPerUsd = data.quota_per_usd;
                 state.usdCnyRate = Number(data.usd_cny_rate || state.usdCnyRate || 7.2);
+                applyPricingMode(data.pricing_mode || 'USER');
                 state.siteName = data.site_name;
                 state.announcement = data.announcement;
                 guard();
@@ -5556,6 +5777,8 @@ export ANTHROPIC_AUTH_TOKEN=sk-你的令牌</pre>
                     state.registrationEnabled = data.registration_enabled;
                     state.announcement = data.announcement;
                     state.quotaPerUsd = data.quota_per_usd;
+                    state.usdCnyRate = Number(data.usd_cny_rate || state.usdCnyRate || 7.2);
+                    applyPricingMode(data.pricing_mode || 'USER');
                     state.oauthProviders = data.oauth_providers || { github: false, google: false };
                 } catch (e) {
                     /* 后端未就绪时仍展示登录页 */
@@ -5564,6 +5787,8 @@ export ANTHROPIC_AUTH_TOKEN=sk-你的令牌</pre>
 
             function onHashChange() {
                 state.route = normalizeRoute();
+                searchOpen.value = false;
+                searchQuery.value = '';
                 if (!state.token) {
                     return;
                 }
@@ -5601,6 +5826,8 @@ export ANTHROPIC_AUTH_TOKEN=sk-你的令牌</pre>
             }
 
             onMounted(async () => {
+                document.addEventListener('keydown', onGlobalShortcut);
+                document.addEventListener('mousedown', onDocumentMouseDown);
                 window.addEventListener('hashchange', onHashChange);
                 await loadPublicSettings();
                 if (state.token) {
@@ -5626,6 +5853,8 @@ export ANTHROPIC_AUTH_TOKEN=sk-你的令牌</pre>
             });
 
             onUnmounted(() => {
+                document.removeEventListener('keydown', onGlobalShortcut);
+                document.removeEventListener('mousedown', onDocumentMouseDown);
                 window.removeEventListener('hashchange', onHashChange);
             });
 
@@ -5639,6 +5868,16 @@ export ANTHROPIC_AUTH_TOKEN=sk-你的令牌</pre>
                 currentView,
                 balance,
                 avatar,
+                searchQuery,
+                searchOpen,
+                searchIndex,
+                searchBox,
+                searchInput,
+                searchResults,
+                openSearch,
+                onSearchInput,
+                onSearchKeydown,
+                goSearch,
                 loadMe,
                 go,
                 onCommand,
