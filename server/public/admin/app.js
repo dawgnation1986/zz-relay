@@ -1,0 +1,3260 @@
+(function () {
+    const { createApp, ref, reactive, computed, onMounted, onUnmounted, nextTick } = Vue;
+    const { ElMessage, ElMessageBox } = ElementPlus;
+
+    const siteMode = window.ZZ_MODE === 'admin';
+
+    const state = reactive({
+        token: localStorage.getItem('zz_token') || '',
+        user: null,
+        siteName: 'ZZ 中转站',
+        announcement: '',
+        registrationEnabled: true,
+        oauthProviders: { github: false, google: false },
+        quotaPerUsd: 500000,
+        route: normalizeRoute(),
+    });
+
+    const api = axios.create({ baseURL: '/api', timeout: 120000 });
+
+    api.interceptors.request.use((config) => {
+        if (state.token) {
+            config.headers.Authorization = 'Bearer ' + state.token;
+        }
+        return config;
+    });
+
+    api.interceptors.response.use(
+        (response) => response,
+        (error) => {
+            if (error.response && error.response.status === 401) {
+                state.token = '';
+                state.user = null;
+                localStorage.removeItem('zz_token');
+            }
+            return Promise.reject(error);
+        }
+    );
+
+    function normalizeRoute() {
+        const raw = location.hash ? location.hash.slice(1) : '/dashboard';
+        return (raw.split('?')[0] || '/dashboard');
+    }
+
+    function go(path) {
+        if (location.hash === '#' + path) {
+            state.route = path;
+        } else {
+            location.hash = '#' + path;
+        }
+    }
+
+    function fmt(n) {
+        return Number(n || 0).toLocaleString('en-US');
+    }
+
+    function usd(quota) {
+        const value = Number(quota || 0) / (state.quotaPerUsd || 500000);
+        const abs = Math.abs(value);
+        if (abs >= 1) {
+            return '$' + value.toFixed(2);
+        }
+        if (abs >= 0.01) {
+            return '$' + value.toFixed(4).replace(/0+$/, '').replace(/\.$/, '');
+        }
+        return '$' + value.toFixed(6).replace(/0+$/, '').replace(/\.$/, '');
+    }
+
+    function dt(value) {
+        return value || '-';
+    }
+
+    function errMsg(error, fallback) {
+        const data = error && error.response ? error.response.data : null;
+        if (data && data.errors) {
+            const first = Object.values(data.errors)[0];
+            return Array.isArray(first) ? first[0] : String(first);
+        }
+        if (data && data.message) {
+            return data.message;
+        }
+        if (data && data.error && data.error.message) {
+            return data.error.message;
+        }
+        return (error && error.message) || fallback || '操作失败';
+    }
+
+    async function copyText(text) {
+        try {
+            await navigator.clipboard.writeText(text);
+            ElMessage.success('已复制');
+        } catch (e) {
+            ElMessage.error('复制失败，请手动选择复制');
+        }
+    }
+
+    const common = () => ({ state, fmt, usd, dt, copyText, errMsg, go, siteMode });
+
+    /* ================= 登录 ================= */
+
+    const ForgotPasswordPage = {
+        template: `
+        <div class="login-wrap">
+            <div class="login-shell" style="grid-template-columns: 1fr; max-width: 480px">
+                <section class="login-panel">
+                    <div class="login-card">
+                        <div class="login-card-head">
+                            <h2>找回密码</h2>
+                            <p>输入注册邮箱，我们会发送重置链接</p>
+                        </div>
+                        <el-form label-position="top" @submit.prevent>
+                            <el-form-item label="邮箱">
+                                <el-input v-model="email" size="large" placeholder="注册时填写的邮箱" @keyup.enter="submit" />
+                            </el-form-item>
+                            <el-button class="login-submit" type="primary" size="large" :loading="loading" @click="submit">发送重置链接</el-button>
+                        </el-form>
+                        <div class="login-foot">
+                            <a href="/console/#/login">返回登录</a>
+                            <span>链接 30 分钟内有效</span>
+                        </div>
+                    </div>
+                </section>
+            </div>
+        </div>`,
+        setup() {
+            const email = ref('');
+            const loading = ref(false);
+
+            async function submit() {
+                if (!email.value) return ElMessage.warning('请输入邮箱');
+                loading.value = true;
+                try {
+                    const { data } = await api.post('/auth/forgot-password', { email: email.value });
+                    ElMessage.success(data.message || '重置链接已发送');
+                } catch (e) {
+                    ElMessage.error(errMsg(e, '发送失败'));
+                } finally {
+                    loading.value = false;
+                }
+            }
+
+            return { ...common(), email, loading, submit };
+        },
+    };
+
+    const ResetPasswordPage = {
+        template: `
+        <div class="login-wrap">
+            <div class="login-shell" style="grid-template-columns: 1fr; max-width: 480px">
+                <section class="login-panel">
+                    <div class="login-card">
+                        <div class="login-card-head">
+                            <h2>设置新密码</h2>
+                            <p>重置链接仅可使用一次</p>
+                        </div>
+                        <el-form label-position="top" @submit.prevent>
+                            <el-form-item label="邮箱">
+                                <el-input v-model="email" size="large" placeholder="注册邮箱" />
+                            </el-form-item>
+                            <el-form-item label="新密码">
+                                <el-input v-model="password" type="password" show-password size="large" placeholder="至少 6 位" />
+                            </el-form-item>
+                            <el-button class="login-submit" type="primary" size="large" :loading="loading" @click="submit">重置密码</el-button>
+                        </el-form>
+                        <div class="login-foot">
+                            <a href="/console/#/login">返回登录</a>
+                            <span>重置后需要重新登录</span>
+                        </div>
+                    </div>
+                </section>
+            </div>
+        </div>`,
+        setup() {
+            const email = ref('');
+            const token = ref('');
+            const password = ref('');
+            const loading = ref(false);
+
+            onMounted(() => {
+                const query = location.hash.split('?')[1] || '';
+                const params = new URLSearchParams(query);
+                email.value = params.get('email') || '';
+                token.value = params.get('token') || '';
+            });
+
+            async function submit() {
+                if (!email.value || !token.value || !password.value) {
+                    return ElMessage.warning('重置链接不完整');
+                }
+                loading.value = true;
+                try {
+                    const { data } = await api.post('/auth/reset-password', {
+                        email: email.value,
+                        token: token.value,
+                        password: password.value,
+                    });
+                    ElMessage.success(data.message || '密码已重置');
+                    setTimeout(() => go('/login'), 800);
+                } catch (e) {
+                    ElMessage.error(errMsg(e, '重置失败'));
+                } finally {
+                    loading.value = false;
+                }
+            }
+
+            return { ...common(), email, token, password, loading, submit };
+        },
+    };
+
+    const LoginPage = {
+        template: `
+        <div class="login-wrap">
+            <div class="login-shell">
+                <aside class="login-aside">
+                    <a class="login-brand" href="/">
+                        <span class="brand-mark">Z</span>
+                        <span class="login-brand-text"><strong>{{ state.siteName }}</strong><small>AI API Relay</small></span>
+                    </a>
+
+                    <div class="login-hero">
+                        <h1>一个 Key，<br>调用所有主流大模型</h1>
+                        <p>统一接口、按量计费、多渠道自动容灾。兼容 OpenAI、Anthropic 与 Gemini 协议。</p>
+                    </div>
+
+                    <ul class="login-points">
+                        <li><el-icon><CircleCheck /></el-icon>注册即送体验额度</li>
+                        <li><el-icon><CircleCheck /></el-icon>令牌额度与模型白名单</li>
+                        <li><el-icon><CircleCheck /></el-icon>调用日志逐条可查</li>
+                    </ul>
+
+                    <div class="login-mini">
+                        <div class="mini-line"><span class="mini-dot"></span><code>POST /v1/chat/completions</code><span class="mini-status">200</span></div>
+                        <div class="mini-line"><span class="mini-dot"></span><code>POST /v1/messages</code><span class="mini-status">200</span></div>
+                        <div class="mini-note">SSE 流式输出 · 渠道失败自动切换</div>
+                    </div>
+                </aside>
+
+                <section class="login-panel">
+                    <div class="login-card">
+                        <div class="login-card-head">
+                            <h2>{{ tab === 'login' ? (isAdminEntry ? '登录站点后台' : '登录控制台') : '创建账号' }}</h2>
+                            <p>{{ tab === 'login' ? (isAdminEntry ? '使用管理员账号登录，管理渠道、模型与用户' : '管理令牌、额度与调用记录') : '注册后自动获得体验额度' }}</p>
+                        </div>
+
+                        <el-tabs v-model="tab" class="login-tabs" @tab-change="onTabChange">
+                            <el-tab-pane label="登录" name="login">
+                                <el-form label-position="top" @submit.prevent>
+                                    <el-form-item label="用户名">
+                                        <el-input v-model="loginForm.username" size="large" placeholder="请输入用户名" @keyup.enter="submitLogin" />
+                                    </el-form-item>
+                                    <el-form-item label="密码">
+                                        <el-input v-model="loginForm.password" type="password" show-password size="large" placeholder="请输入密码" @keyup.enter="submitLogin" />
+                                    </el-form-item>
+                                    <el-button class="login-submit" type="primary" size="large" :loading="loading" @click="submitLogin">登 录</el-button>
+                                    <div v-if="state.oauthProviders.github || state.oauthProviders.google" class="oauth-row">
+                                        <el-button v-if="state.oauthProviders.github" @click="oauth('github')">GitHub 登录</el-button>
+                                        <el-button v-if="state.oauthProviders.google" @click="oauth('google')">Google 登录</el-button>
+                                    </div>
+                                </el-form>
+                            </el-tab-pane>
+
+                            <el-tab-pane v-if="state.registrationEnabled" label="注册" name="register">
+                                <el-form label-position="top" @submit.prevent>
+                                    <el-form-item label="用户名">
+                                        <el-input v-model="regForm.username" size="large" placeholder="3-24 位字母、数字、下划线" />
+                                    </el-form-item>
+                                    <el-form-item label="密码">
+                                        <el-input v-model="regForm.password" type="password" show-password size="large" placeholder="至少 6 位" />
+                                    </el-form-item>
+                                    <el-form-item label="邮箱（可选）">
+                                        <el-input v-model="regForm.email" size="large" placeholder="用于找回账号" />
+                                    </el-form-item>
+                                    <el-form-item label="邀请码（可选）">
+                                        <el-input v-model="regForm.invite_code" size="large" placeholder="填写邀请人的邀请码" />
+                                    </el-form-item>
+                                    <el-button class="login-submit" type="primary" size="large" :loading="loading" @click="submitRegister">注 册</el-button>
+                                </el-form>
+                            </el-tab-pane>
+                        </el-tabs>
+
+                        <div class="login-foot">
+                            <a href="/">返回官网</a>
+                            <a href="/console/#/forgot-password">忘记密码</a>
+                            <a v-if="isAdminEntry" href="/console/#/login">用户登录入口</a>
+                            <span>API 端点 /v1 · 兼容 OpenAI 与 Anthropic</span>
+                        </div>
+                    </div>
+                </section>
+            </div>
+        </div>`,
+        setup() {
+            const tab = ref(state.route === '/register' ? 'register' : 'login');
+            const loading = ref(false);
+            const isAdminEntry = siteMode;
+            const loginForm = reactive({ username: '', password: '' });
+            const regForm = reactive({ username: '', password: '', email: '', invite_code: '' });
+
+            function onTabChange(name) {
+                if (name !== 'login' && name !== 'register') {
+                    return;
+                }
+                state.route = name === 'register' ? '/register' : '/login';
+                if (location.hash) {
+                    history.replaceState(null, '', '#' + state.route);
+                }
+            }
+
+            function applyAuth(data) {
+                state.token = data.token;
+                state.user = data.user;
+                state.quotaPerUsd = data.quota_per_usd || state.quotaPerUsd;
+                localStorage.setItem('zz_token', data.token);
+            }
+
+            function oauth(provider) {
+                window.location.href = '/api/auth/oauth/' + provider;
+            }
+
+            onMounted(async () => {
+                const query = location.hash.split('?')[1] || '';
+                const token = new URLSearchParams(query).get('token');
+                if (!token) return;
+
+                state.token = token;
+                localStorage.setItem('zz_token', token);
+                try {
+                    const { data } = await api.get('/me');
+                    applyAuth({ token, user: data.user, quota_per_usd: data.quota_per_usd });
+                    ElMessage.success('登录成功');
+                    go('/dashboard');
+                } catch (e) {
+                    state.token = '';
+                    localStorage.removeItem('zz_token');
+                    ElMessage.error(errMsg(e, 'OAuth 登录失败'));
+                }
+            });
+
+            async function submitLogin() {
+                if (!loginForm.username || !loginForm.password) {
+                    return ElMessage.warning('请输入用户名和密码');
+                }
+                loading.value = true;
+                try {
+                    const { data } = await api.post('/auth/login', loginForm);
+                    applyAuth(data);
+                    ElMessage.success('登录成功');
+                    go('/dashboard');
+                } catch (e) {
+                    ElMessage.error(errMsg(e, '登录失败'));
+                } finally {
+                    loading.value = false;
+                }
+            }
+
+            async function submitRegister() {
+                if (!regForm.username || !regForm.password) {
+                    return ElMessage.warning('请填写用户名和密码');
+                }
+                loading.value = true;
+                try {
+                    const { data } = await api.post('/auth/register', regForm);
+                    applyAuth(data);
+                    ElMessage.success('注册成功');
+                    go('/dashboard');
+                } catch (e) {
+                    ElMessage.error(errMsg(e, '注册失败'));
+                } finally {
+                    loading.value = false;
+                }
+            }
+
+            return { ...common(), tab, loading, isAdminEntry, loginForm, regForm, onTabChange, submitLogin, submitRegister, oauth };
+        },
+    };
+
+    /* ================= 仪表盘 ================= */
+
+    const DashboardPage = {
+        template: `
+        <div>
+            <div class="welcome" v-if="adminView">
+                <div class="welcome-copy">
+                    <h2>站点概览</h2>
+                    <p>当前 {{ fmt(data.users) }} 个用户、{{ fmt(data.channel_count) }} 个启用渠道，今日 {{ fmt(data.today.requests) }} 次调用。</p>
+                </div>
+                <div class="welcome-actions">
+                    <el-button type="primary" @click="go('/channels')">配置渠道</el-button>
+                    <el-button plain @click="go('/prices')">模型与价格</el-button>
+                    <el-button plain @click="go('/settings')">额度设置</el-button>
+                </div>
+            </div>
+
+            <div class="welcome" v-else>
+                <div class="welcome-copy">
+                    <h2>你好，{{ state.user.username }}</h2>
+                    <p>账户余额 <b>{{ usd(state.user.quota) }}</b>，创建令牌后即可开始调用。</p>
+                </div>
+                <div class="welcome-actions">
+                    <el-button type="primary" @click="go('/tokens')">创建令牌</el-button>
+                    <el-button plain @click="go('/redeem')">兑换额度</el-button>
+                    <el-button plain @click="go('/docs')">接入文档</el-button>
+                </div>
+            </div>
+
+            <div class="stat-grid">
+                <div class="stat-card" v-for="card in cards" :key="card.label">
+                    <div class="stat-icon"><el-icon><component :is="card.icon" /></el-icon></div>
+                    <div class="stat-main">
+                        <div class="label">{{ card.label }}</div>
+                        <div class="value">{{ card.value }}</div>
+                        <div class="sub">{{ card.sub }}</div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="panel" v-if="adminView">
+                <div class="panel-title"><span>上线步骤</span><span class="muted">按顺序完成，即可对外提供 API</span></div>
+                <div class="quick-steps">
+                    <div class="quick-step" @click="go('/channels')">
+                        <span class="qs-num">1</span>
+                        <div class="qs-text"><b>配置渠道</b><small>Base URL、密钥与模型列表</small></div>
+                        <el-icon><ArrowRight /></el-icon>
+                    </div>
+                    <div class="quick-step" @click="go('/prices')">
+                        <span class="qs-num">2</span>
+                        <div class="qs-text"><b>模型与价格</b><small>启用模型，设置倍率或按次费用</small></div>
+                        <el-icon><ArrowRight /></el-icon>
+                    </div>
+                    <div class="quick-step" @click="go('/users')">
+                        <span class="qs-num">3</span>
+                        <div class="qs-text"><b>用户与额度</b><small>创建账号、调整余额与状态</small></div>
+                        <el-icon><ArrowRight /></el-icon>
+                    </div>
+                    <div class="quick-step" @click="go('/settings')">
+                        <span class="qs-num">4</span>
+                        <div class="qs-text"><b>站点设置</b><small>站点名称、注册开关与积分比例</small></div>
+                        <el-icon><ArrowRight /></el-icon>
+                    </div>
+                </div>
+            </div>
+
+            <div class="panel-grid">
+                <div class="panel">
+                    <div class="panel-title"><span>近 7 天用量</span><span class="muted">请求数 / 额度</span></div>
+                    <div ref="chartEl" class="chart"></div>
+                </div>
+                <div class="panel">
+                    <div class="panel-title"><span>模型分布</span><span class="muted">近 7 天</span></div>
+                    <el-table :data="data.models" size="small" empty-text="暂无数据">
+                        <el-table-column prop="model" label="模型" min-width="140" show-overflow-tooltip />
+                        <el-table-column prop="requests" label="请求" width="80" align="right" />
+                        <el-table-column label="消耗" width="110" align="right">
+                            <template #default="{ row }">{{ usd(row.quota) }}</template>
+                        </el-table-column>
+                    </el-table>
+                </div>
+            </div>
+
+            <div class="panel">
+                <div class="panel-title"><span>最近调用</span><span class="muted">最新 10 条</span></div>
+                <el-table :data="data.recent" size="small" empty-text="暂无调用记录">
+                    <el-table-column prop="created_at" label="时间" width="165" />
+                    <el-table-column v-if="adminView" prop="username" label="用户" width="110" />
+                    <el-table-column prop="model" label="模型" min-width="150" show-overflow-tooltip />
+                    <el-table-column v-if="adminView" prop="channel_name" label="渠道" width="120" show-overflow-tooltip />
+                    <el-table-column label="Token" width="130" align="right">
+                        <template #default="{ row }">{{ fmt(row.prompt_tokens) }} / {{ fmt(row.completion_tokens) }}</template>
+                    </el-table-column>
+                    <el-table-column label="消耗" width="100" align="right">
+                        <template #default="{ row }">{{ usd(row.quota) }}</template>
+                    </el-table-column>
+                    <el-table-column label="耗时" width="90" align="right">
+                        <template #default="{ row }">{{ row.latency_ms }}ms</template>
+                    </el-table-column>
+                    <el-table-column label="状态" width="90" align="center">
+                        <template #default="{ row }">
+                            <el-tag :type="row.status < 400 ? 'success' : 'danger'" size="small">{{ row.status }}</el-tag>
+                        </template>
+                    </el-table-column>
+                </el-table>
+            </div>
+        </div>`,
+        setup() {
+            const loading = ref(true);
+            const chartEl = ref(null);
+            const data = reactive({
+                series: [],
+                models: [],
+                recent: [],
+                users: 0,
+                channel_count: 0,
+                total_requests: 0,
+                total_quota: 0,
+                total_tokens: 0,
+                today: { requests: 0, quota: 0, tokens: 0 },
+            });
+            let chart = null;
+            const isAdmin = computed(() => state.user && state.user.role === 'admin');
+            const adminView = computed(() => siteMode && isAdmin.value);
+
+            const cards = computed(() => {
+                if (adminView.value) {
+                    return [
+                        { label: '用户总数', value: fmt(data.users), sub: '注册账号数', icon: 'User' },
+                        { label: '启用渠道', value: fmt(data.channel_count), sub: '当前可用上游', icon: 'Connection' },
+                        { label: '今日请求', value: fmt(data.today.requests), sub: '今日 Token ' + fmt(data.today.tokens), icon: 'DataLine' },
+                        { label: '今日消耗', value: usd(data.today.quota), sub: '累计 ' + usd(data.total_quota), icon: 'Wallet' },
+                    ];
+                }
+                return [
+                    { label: '账户余额', value: state.user ? usd(state.user.quota) : '-', sub: '可用额度 ' + fmt(state.user ? state.user.quota : 0), icon: 'Wallet' },
+                    { label: '今日请求', value: fmt(data.today.requests), sub: '今日 Token ' + fmt(data.today.tokens), icon: 'DataLine' },
+                    { label: '今日消耗', value: usd(data.today.quota), sub: '累计消耗 ' + usd(data.total_quota), icon: 'Coin' },
+                    { label: '累计 Token', value: fmt(data.total_tokens), sub: '累计请求 ' + fmt(data.total_requests), icon: 'TrendCharts' },
+                ];
+            });
+
+            function renderChart() {
+                if (!chartEl.value) {
+                    return;
+                }
+                if (!chart) {
+                    chart = echarts.init(chartEl.value);
+                }
+                chart.setOption({
+                    tooltip: { trigger: 'axis' },
+                    legend: { data: ['请求数', '消耗额度'], right: 0, top: 0 },
+                    grid: { left: 42, right: 32, top: 42, bottom: 28 },
+                    xAxis: {
+                        type: 'category',
+                        data: data.series.map((item) => item.date.slice(5)),
+                        axisTick: { show: false },
+                        axisLine: { lineStyle: { color: '#e2e8f0' } },
+                    },
+                    yAxis: [
+                        { type: 'value', splitLine: { lineStyle: { color: '#f1f5f9' } } },
+                        { type: 'value', splitLine: { show: false } },
+                    ],
+                    series: [
+                        {
+                            name: '请求数',
+                            type: 'bar',
+                            barWidth: 18,
+                            itemStyle: { color: '#2563eb', borderRadius: [6, 6, 0, 0] },
+                            data: data.series.map((item) => item.requests),
+                        },
+                        {
+                            name: '消耗额度',
+                            type: 'line',
+                            yAxisIndex: 1,
+                            smooth: true,
+                            symbolSize: 6,
+                            itemStyle: { color: '#0ea5e9' },
+                            data: data.series.map((item) => item.quota),
+                        },
+                    ],
+                });
+            }
+
+            function resize() {
+                if (chart) {
+                    chart.resize();
+                }
+            }
+
+            async function load() {
+                loading.value = true;
+                try {
+                    const url = adminView.value ? '/admin/dashboard' : '/dashboard';
+                    const { data: res } = await api.get(url);
+                    Object.assign(data, res);
+                    await nextTick();
+                    renderChart();
+                } catch (e) {
+                    ElMessage.error(errMsg(e));
+                } finally {
+                    loading.value = false;
+                }
+            }
+
+            onMounted(() => {
+                load();
+                window.addEventListener('resize', resize);
+            });
+
+            onUnmounted(() => {
+                window.removeEventListener('resize', resize);
+                if (chart) {
+                    chart.dispose();
+                    chart = null;
+                }
+            });
+
+            return { ...common(), loading, data, cards, isAdmin, adminView, chartEl, load };
+        },
+    };
+
+    /* ================= 渠道管理 ================= */
+
+    const ChannelsPage = {
+        template: `
+        <div>
+            <div class="toolbar">
+                <el-input v-model="search" placeholder="搜索渠道名称" clearable style="width: 220px" @keyup.enter="load" />
+                <el-button @click="load">查询</el-button>
+                <span class="spacer"></span>
+                <el-button :loading="healthAllLoading" @click="healthAll">全部健康检查</el-button>
+                <el-button type="primary" @click="openCreate">新建渠道</el-button>
+            </div>
+
+            <div class="notice">
+                <el-icon><InfoFilled /></el-icon>
+                <div class="notice-body">
+                    <b>先选厂商，再拉模型</b>
+                    <span>选厂商会自动填 Base URL 和协议。填 Key 后点「测试并获取模型」，勾选要接入的模型保存即可；模型还需要在「模型与价格」中启用。</span>
+                </div>
+                <el-button link type="primary" @click="go('/prices')">模型与价格</el-button>
+            </div>
+
+            <div class="panel">
+                <el-table :data="rows" v-loading="loading" empty-text="还没有渠道，先添加一个上游吧">
+                    <el-table-column prop="id" label="ID" width="60" />
+                    <el-table-column prop="name" label="名称" min-width="120" show-overflow-tooltip />
+                    <el-table-column label="厂商" width="105" show-overflow-tooltip>
+                        <template #default="{ row }">{{ providerLabel(row.provider) }}</template>
+                    </el-table-column>
+                    <el-table-column label="类型" width="120">
+                        <template #default="{ row }">
+                            <el-tag :type="typeColor(row.type)" size="small">{{ typeLabel(row.type) }}</el-tag>
+                        </template>
+                    </el-table-column>
+                    <el-table-column label="模型" min-width="160">
+                        <template #default="{ row }">
+                            <el-tooltip :content="row.models || '-'" placement="top">
+                                <span>{{ shortModels(row.models) }}</span>
+                            </el-tooltip>
+                        </template>
+                    </el-table-column>
+                    <el-table-column label="权重/优先级" width="105" align="center">
+                        <template #default="{ row }">{{ row.weight }} / {{ row.priority }}</template>
+                    </el-table-column>
+                    <el-table-column label="状态" width="80" align="center">
+                        <template #default="{ row }">
+                            <el-switch :model-value="row.status" @change="(val) => toggleStatus(row, val)" />
+                        </template>
+                    </el-table-column>
+                    <el-table-column label="最近测试" min-width="150" show-overflow-tooltip>
+                        <template #default="{ row }">
+                            <span class="muted">{{ row.test_result || '未测试' }}</span>
+                            <span v-if="row.fail_count" class="form-tip">失败 {{ row.fail_count }} 次</span>
+                        </template>
+                    </el-table-column>
+                    <el-table-column label="操作" width="215" fixed="right">
+                        <template #default="{ row }">
+                            <el-button link type="primary" :loading="testingId === row.id" @click="testChannel(row)">测试</el-button>
+                            <el-button link type="primary" :loading="healthId === row.id" @click="healthChannel(row)">健康</el-button>
+                            <el-button link type="primary" @click="openEdit(row)">编辑</el-button>
+                            <el-button link type="danger" @click="remove(row)">删除</el-button>
+                        </template>
+                    </el-table-column>
+                </el-table>
+            </div>
+
+            <el-dialog v-model="dialog" :title="editing ? '编辑渠道' : '新建渠道'" width="640px" destroy-on-close>
+                <el-form label-width="96px">
+                    <el-form-item label="厂商" required>
+                        <el-select v-model="form.provider" filterable style="width: 100%" @change="applyProvider">
+                            <el-option v-for="item in providers" :key="item.id" :label="item.name" :value="item.id" />
+                        </el-select>
+                        <div class="hint" v-if="currentProvider">{{ currentProvider.note }}</div>
+                    </el-form-item>
+                    <div class="form-grid">
+                        <el-form-item label="名称" required>
+                            <el-input v-model="form.name" placeholder="例如：硅基流动" />
+                        </el-form-item>
+                        <el-form-item label="类型" required>
+                            <el-select v-model="form.type" style="width: 100%">
+                                <el-option label="OpenAI" value="openai" />
+                                <el-option label="Azure OpenAI" value="azure" />
+                                <el-option label="Anthropic" value="anthropic" />
+                                <el-option label="Google Gemini" value="gemini" />
+                                <el-option label="OpenAI 兼容" value="openai_compatible" />
+                            </el-select>
+                        </el-form-item>
+                    </div>
+                    <el-form-item label="Base URL" required>
+                        <el-input v-model="form.base_url" placeholder="选择厂商后自动填充，也可以手动修改" />
+                        <div class="hint">填到域名或 /v1 均可，系统会自动拼接接口路径；Azure 填资源地址即可。</div>
+                    </el-form-item>
+                    <el-form-item label="API Key" :required="!editing">
+                        <el-input v-model="form.api_key" type="password" show-password :placeholder="editing ? '留空表示不修改；重新拉取模型时必须填写' : '上游密钥'" />
+                        <div class="hint" v-if="currentProvider && currentProvider.key_url">
+                            申请地址：<a :href="currentProvider.key_url" target="_blank" rel="noopener">{{ currentProvider.key_url }}</a>
+                        </div>
+                    </el-form-item>
+
+                    <div class="probe-box">
+                        <div class="probe-head">
+                            <div>
+                                <b>获取可用模型</b>
+                                <span>测试 Key 与地址，拉取该上游的模型列表</span>
+                            </div>
+                            <el-button type="primary" plain :loading="probing" @click="probeModels">测试并获取模型</el-button>
+                        </div>
+
+                        <div class="probe-status" v-if="probeMessage">{{ probeMessage }}</div>
+
+                        <div class="model-picker" v-if="availableModels.length">
+                            <el-select v-model="selectedModels" multiple filterable collapse-tags collapse-tags-tooltip placeholder="勾选要接入的模型" style="width: 100%" @change="syncModels">
+                                <el-option v-for="item in availableModels" :key="item.id" :label="item.id" :value="item.id">
+                                    <span class="model-option">{{ item.id }}</span>
+                                    <span class="model-option-meta">{{ modelMeta(item) }}</span>
+                                </el-option>
+                            </el-select>
+                            <div class="model-actions">
+                                <span>已选 {{ selectedModels.length }} / {{ availableModels.length }}</span>
+                                <el-button link type="primary" @click="selectSuggested">选择推荐</el-button>
+                                <el-button link type="primary" @click="selectAllModels">全选</el-button>
+                                <el-button link @click="clearModels">清空</el-button>
+                            </div>
+                            <div class="probe-test">
+                                <el-select v-model="testModel" filterable placeholder="选择要测试的模型" style="flex: 1">
+                                    <el-option v-for="item in availableModels" :key="item.id" :label="item.id" :value="item.id" />
+                                </el-select>
+                                <el-button :loading="testing" @click="testSelectedModel">测试所选模型</el-button>
+                            </div>
+                            <div class="probe-result" v-if="testResult">
+                                <el-tag :type="testResult.ok ? 'success' : 'danger'" size="small">{{ testResult.ok ? '连通' : '失败' }}</el-tag>
+                                <span>HTTP {{ testResult.status }} · {{ testResult.latency }}ms</span>
+                                <span v-if="testResult.sample">回复：{{ testResult.sample }}</span>
+                                <span v-else-if="!testResult.ok">{{ testResult.message }}</span>
+                            </div>
+                        </div>
+                    </div>
+
+                    <el-form-item label="模型列表" required>
+                        <el-input v-model="form.models" type="textarea" :rows="4" placeholder="从上方勾选后自动填入；也可以手动输入，每行一个或用逗号分隔，* 表示全部模型" />
+                    </el-form-item>
+                    <el-form-item label="同步价格">
+                        <el-switch v-model="form.sync_prices" />
+                        <span class="form-tip">保存时把还没有配置的模型加入「模型与价格」</span>
+                    </el-form-item>
+                    <el-form-item label="模型映射">
+                        <el-input v-model="form.model_mapping" type="textarea" :rows="2" placeholder='{"gpt-4o":"gpt-4o-2024-11-20"}' />
+                        <div class="hint">可选。把对外模型名映射成上游真实模型名，JSON 对象格式。</div>
+                    </el-form-item>
+                    <div class="form-grid">
+                        <el-form-item label="权重">
+                            <el-input-number v-model="form.weight" :min="1" :max="100" style="width: 100%" />
+                        </el-form-item>
+                        <el-form-item label="优先级">
+                            <el-input-number v-model="form.priority" :min="0" :max="9999" style="width: 100%" />
+                        </el-form-item>
+                    </div>
+                    <el-form-item label="启用">
+                        <el-switch v-model="form.status" />
+                    </el-form-item>
+                </el-form>
+                <template #footer>
+                    <el-button @click="dialog = false">取消</el-button>
+                    <el-button type="primary" :loading="saving" @click="save">保存</el-button>
+                </template>
+            </el-dialog>
+        </div>`,
+        setup() {
+            const rows = ref([]);
+            const loading = ref(false);
+            const saving = ref(false);
+            const search = ref('');
+            const dialog = ref(false);
+            const editing = ref(null);
+            const testingId = ref(null);
+            const healthId = ref(null);
+            const healthAllLoading = ref(false);
+            const providers = ref([]);
+            const availableModels = ref([]);
+            const selectedModels = ref([]);
+            const probing = ref(false);
+            const testing = ref(false);
+            const probeMessage = ref('');
+            const testResult = ref(null);
+            const testModel = ref('');
+            const form = reactive({
+                provider: 'siliconflow',
+                name: '',
+                type: 'openai_compatible',
+                base_url: '',
+                api_key: '',
+                models: '',
+                model_mapping: '',
+                weight: 1,
+                priority: 0,
+                status: true,
+                sync_prices: true,
+            });
+
+            const currentProvider = computed(() => providers.value.find((item) => item.id === form.provider) || null);
+
+            const typeLabels = {
+                openai: 'OpenAI',
+                azure: 'Azure',
+                anthropic: 'Anthropic',
+                gemini: 'Gemini',
+                openai_compatible: 'OpenAI 兼容',
+            };
+            const typeColors = {
+                openai: 'success',
+                azure: 'primary',
+                anthropic: 'warning',
+                gemini: 'info',
+                openai_compatible: 'success',
+            };
+
+            const typeLabel = (type) => typeLabels[type] || type;
+            const typeColor = (type) => typeColors[type] || 'info';
+            const shortModels = (models) => {
+                const list = String(models || '').split(/[,，\n]/).filter(Boolean);
+                if (list.length <= 2) {
+                    return list.join(', ') || '-';
+                }
+                return list.slice(0, 2).join(', ') + ' 等 ' + list.length + ' 个';
+            };
+            const providerLabel = (id) => {
+                const hit = providers.value.find((item) => item.id === id);
+                return hit ? hit.name : (id || '-');
+            };
+            const modelMeta = (item) => {
+                if (item.context_window) {
+                    return Math.round(item.context_window / 1024) + 'K 上下文';
+                }
+                return '上下文以模型说明为准';
+            };
+
+            async function loadProviders() {
+                try {
+                    const { data } = await api.get('/admin/providers');
+                    providers.value = data.data || [];
+                } catch (e) {
+                    providers.value = [];
+                }
+            }
+
+            function resetProbe() {
+                availableModels.value = [];
+                selectedModels.value = [];
+                probeMessage.value = '';
+                testResult.value = null;
+                testModel.value = '';
+            }
+
+            function applyProvider() {
+                const provider = currentProvider.value;
+                if (!provider || provider.id === 'custom') {
+                    return;
+                }
+
+                form.type = provider.type;
+                form.base_url = provider.base_url;
+                if (!editing.value || !form.name) {
+                    form.name = provider.name;
+                }
+                resetProbe();
+            }
+
+            function syncModels() {
+                form.models = selectedModels.value.join('\n');
+                if (!selectedModels.value.includes(testModel.value)) {
+                    testModel.value = selectedModels.value[0] || '';
+                }
+            }
+
+            function selectSuggested() {
+                const suggested = (currentProvider.value && currentProvider.value.suggested_models) || [];
+                const allowed = new Set(availableModels.value.map((item) => item.id));
+                selectedModels.value = suggested.filter((id) => allowed.has(id));
+                syncModels();
+            }
+
+            function selectAllModels() {
+                selectedModels.value = availableModels.value.map((item) => item.id);
+                syncModels();
+            }
+
+            function clearModels() {
+                selectedModels.value = [];
+                syncModels();
+            }
+
+            async function probeModels() {
+                if (!form.api_key) {
+                    return ElMessage.warning(editing.value ? '请重新输入 API Key 后再拉取模型' : '请先填写 API Key');
+                }
+                if (!form.base_url) {
+                    return ElMessage.warning('请先选择厂商或填写 Base URL');
+                }
+
+                probing.value = true;
+                probeMessage.value = '';
+                testResult.value = null;
+                try {
+                    const { data } = await api.post('/admin/channels/probe', {
+                        type: form.type,
+                        base_url: form.base_url,
+                        api_key: form.api_key,
+                    });
+                    availableModels.value = data.models || [];
+                    probeMessage.value = '已获取 ' + availableModels.value.length + ' 个模型，勾选后保存即可。';
+                    const suggested = (currentProvider.value && currentProvider.value.suggested_models) || [];
+                    const allowed = new Set(availableModels.value.map((item) => item.id));
+                    selectedModels.value = suggested.filter((id) => allowed.has(id));
+                    if (selectedModels.value.length === 0) {
+                        selectedModels.value = availableModels.value.slice(0, 1).map((item) => item.id);
+                    }
+                    syncModels();
+                    testModel.value = selectedModels.value[0] || '';
+                } catch (e) {
+                    availableModels.value = [];
+                    selectedModels.value = [];
+                    probeMessage.value = errMsg(e, '获取模型失败');
+                    ElMessage.error(probeMessage.value);
+                } finally {
+                    probing.value = false;
+                }
+            }
+
+            async function testSelectedModel() {
+                if (!testModel.value) {
+                    return ElMessage.warning('请先选择一个模型');
+                }
+                if (!form.api_key) {
+                    return ElMessage.warning('请重新输入 API Key 后再测试');
+                }
+
+                testing.value = true;
+                testResult.value = null;
+                try {
+                    const { data } = await api.post('/admin/channels/probe/test', {
+                        type: form.type,
+                        base_url: form.base_url,
+                        api_key: form.api_key,
+                        model: testModel.value,
+                    });
+                    testResult.value = data.test;
+                } catch (e) {
+                    testResult.value = { ok: false, status: 0, latency: 0, message: errMsg(e), sample: '' };
+                } finally {
+                    testing.value = false;
+                }
+            }
+
+            async function load() {
+                loading.value = true;
+                try {
+                    const { data } = await api.get('/admin/channels', { params: { search: search.value || undefined } });
+                    rows.value = data.data;
+                } catch (e) {
+                    ElMessage.error(errMsg(e));
+                } finally {
+                    loading.value = false;
+                }
+            }
+
+            function openCreate() {
+                editing.value = null;
+                resetProbe();
+                const provider = providers.value.find((item) => item.id === 'siliconflow') || providers.value[0] || null;
+                Object.assign(form, {
+                    provider: provider ? provider.id : 'custom',
+                    name: provider ? provider.name : '',
+                    type: provider ? provider.type : 'openai_compatible',
+                    base_url: provider ? provider.base_url : '',
+                    api_key: '',
+                    models: '',
+                    model_mapping: '',
+                    weight: 1,
+                    priority: 0,
+                    status: true,
+                    sync_prices: true,
+                });
+                dialog.value = true;
+            }
+
+            function openEdit(row) {
+                editing.value = row.id;
+                resetProbe();
+                const matched = providers.value.find((item) => item.id === row.provider)
+                    || providers.value.find((item) => item.base_url && item.base_url.replace(/\/$/, '') === String(row.base_url || '').replace(/\/$/, ''));
+                const models = String(row.models || '').split(/[,，\n]/).map((item) => item.trim()).filter(Boolean);
+                Object.assign(form, {
+                    provider: matched ? matched.id : 'custom',
+                    name: row.name,
+                    type: row.type,
+                    base_url: row.base_url,
+                    api_key: '',
+                    models: row.models || '',
+                    model_mapping: row.model_mapping || '',
+                    weight: row.weight,
+                    priority: row.priority,
+                    status: row.status,
+                    sync_prices: false,
+                });
+                selectedModels.value = models.filter((item) => item !== '*');
+                testModel.value = selectedModels.value[0] || '';
+                dialog.value = true;
+            }
+
+            async function save() {
+                if (!form.name || !form.base_url || !form.models) {
+                    return ElMessage.warning('请填写名称、Base URL 和模型列表');
+                }
+                if (!editing.value && !form.api_key) {
+                    return ElMessage.warning('请填写 API Key');
+                }
+                saving.value = true;
+                try {
+                    const payload = { ...form };
+                    if (editing.value && !payload.api_key) {
+                        delete payload.api_key;
+                    }
+                    if (editing.value) {
+                        await api.put('/admin/channels/' + editing.value, payload);
+                    } else {
+                        await api.post('/admin/channels', payload);
+                    }
+                    const synced = (payload.sync_prices && form.models) ? '，模型价格已同步' : '';
+                    ElMessage.success('保存成功' + synced);
+                    dialog.value = false;
+                    await load();
+                } catch (e) {
+                    ElMessage.error(errMsg(e));
+                } finally {
+                    saving.value = false;
+                }
+            }
+
+            async function toggleStatus(row, value) {
+                try {
+                    await api.put('/admin/channels/' + row.id, { status: value });
+                    row.status = value;
+                    ElMessage.success(value ? '已启用' : '已禁用');
+                } catch (e) {
+                    ElMessage.error(errMsg(e));
+                }
+            }
+
+            async function testChannel(row) {
+                testingId.value = row.id;
+                try {
+                    const first = String(row.models || '').split(/[,，\n]/).map((item) => item.trim()).filter((item) => item && item !== '*')[0];
+                    const { data } = await api.post('/admin/channels/' + row.id + '/test', { model: first || '' });
+                    if (data.ok) {
+                        ElMessage.success('连接成功，耗时 ' + data.latency + 'ms');
+                    } else {
+                        ElMessage.error('测试失败：' + data.message);
+                    }
+                    await load();
+                } catch (e) {
+                    ElMessage.error(errMsg(e));
+                } finally {
+                    testingId.value = null;
+                }
+            }
+
+            async function healthChannel(row) {
+                healthId.value = row.id;
+                try {
+                    const { data } = await api.post('/admin/channels/' + row.id + '/health');
+                    ElMessage.success(data.message || '健康检查通过');
+                    await load();
+                } catch (e) {
+                    ElMessage.error(errMsg(e, '健康检查失败'));
+                    await load();
+                } finally {
+                    healthId.value = null;
+                }
+            }
+
+            async function healthAll() {
+                healthAllLoading.value = true;
+                try {
+                    const { data } = await api.post('/admin/channels/health/all');
+                    const failed = (data.data || []).filter((item) => !item.ok).length;
+                    if (failed) ElMessage.warning('检查完成，' + failed + ' 个渠道异常');
+                    else ElMessage.success('全部渠道健康检查通过');
+                    await load();
+                } catch (e) {
+                    ElMessage.error(errMsg(e));
+                } finally {
+                    healthAllLoading.value = false;
+                }
+            }
+
+            async function remove(row) {
+                try {
+                    await ElMessageBox.confirm('确定删除渠道「' + row.name + '」吗？', '删除确认', { type: 'warning' });
+                    await api.delete('/admin/channels/' + row.id);
+                    ElMessage.success('已删除');
+                    await load();
+                } catch (e) {
+                    if (e !== 'cancel') {
+                        ElMessage.error(errMsg(e));
+                    }
+                }
+            }
+
+            onMounted(() => {
+                load();
+                loadProviders();
+            });
+
+            return {
+                ...common(),
+                rows,
+                loading,
+                saving,
+                search,
+                dialog,
+                editing,
+                form,
+                testingId,
+                healthId,
+                healthAllLoading,
+                providers,
+                availableModels,
+                selectedModels,
+                probing,
+                testing,
+                probeMessage,
+                testResult,
+                testModel,
+                currentProvider,
+                typeLabel,
+                typeColor,
+                providerLabel,
+                modelMeta,
+                shortModels,
+                load,
+                openCreate,
+                openEdit,
+                applyProvider,
+                syncModels,
+                selectSuggested,
+                selectAllModels,
+                clearModels,
+                probeModels,
+                testSelectedModel,
+                save,
+                toggleStatus,
+                testChannel,
+                healthChannel,
+                healthAll,
+                remove,
+            };
+        },
+    };
+
+    /* ================= 令牌管理 ================= */
+
+    const TokensPage = {
+        template: `
+        <div>
+            <div class="toolbar">
+                <el-input v-model="search" placeholder="搜索令牌名称或 Key" clearable style="width: 240px" @keyup.enter="load" />
+                <el-button @click="load">查询</el-button>
+                <span class="spacer"></span>
+                <el-button type="primary" @click="openCreate">新建令牌</el-button>
+            </div>
+
+            <div class="panel">
+                <el-table :data="rows" v-loading="loading" empty-text="还没有令牌">
+                    <el-table-column prop="name" label="名称" min-width="120" show-overflow-tooltip />
+                    <el-table-column label="API Key" min-width="280">
+                        <template #default="{ row }">
+                            <div class="key-cell">
+                                <span class="key-text">{{ row.key }}</span>
+                                <el-button link type="primary" @click="copyText(row.key)">复制</el-button>
+                            </div>
+                        </template>
+                    </el-table-column>
+                    <el-table-column label="已用 / 上限" width="150" align="right">
+                        <template #default="{ row }">
+                            <span v-if="row.unlimited">{{ fmt(row.used_quota) }} / 不限</span>
+                            <span v-else>{{ fmt(row.used_quota) }} / {{ fmt(row.quota_limit) }}</span>
+                        </template>
+                    </el-table-column>
+                    <el-table-column label="状态" width="80" align="center">
+                        <template #default="{ row }">
+                            <el-switch :model-value="row.status" @change="(val) => toggleStatus(row, val)" />
+                        </template>
+                    </el-table-column>
+                    <el-table-column prop="expires_at" label="过期时间" width="165">
+                        <template #default="{ row }">{{ row.expires_at || '永久' }}</template>
+                    </el-table-column>
+                    <el-table-column prop="last_used_at" label="最后使用" width="165">
+                        <template #default="{ row }">{{ dt(row.last_used_at) }}</template>
+                    </el-table-column>
+                    <el-table-column label="操作" width="150" fixed="right">
+                        <template #default="{ row }">
+                            <el-button link type="primary" @click="openEdit(row)">编辑</el-button>
+                            <el-button link type="danger" @click="remove(row)">删除</el-button>
+                        </template>
+                    </el-table-column>
+                </el-table>
+            </div>
+
+            <el-dialog v-model="dialog" :title="editing ? '编辑令牌' : '新建令牌'" width="560px" destroy-on-close>
+                <el-form label-width="96px">
+                    <el-form-item label="名称" required>
+                        <el-input v-model="form.name" placeholder="例如：生产环境" />
+                    </el-form-item>
+                    <el-form-item label="无限额度">
+                        <el-switch v-model="form.unlimited" />
+                    </el-form-item>
+                    <el-form-item v-if="!form.unlimited" label="额度上限">
+                        <el-input-number v-model="form.quota_limit" :min="0" :step="10000" style="width: 100%" />
+                        <div class="hint">约 {{ usd(form.quota_limit) }}，按消耗扣减</div>
+                    </el-form-item>
+                    <el-form-item label="限流（0 不限）">
+                        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+                            <el-input-number v-model="form.rpm_limit" :min="0" :step="10" style="width: 130px" />
+                            <span class="form-tip">RPM</span>
+                            <el-input-number v-model="form.tpm_limit" :min="0" :step="1000" style="width: 150px" />
+                            <span class="form-tip">TPM</span>
+                            <el-input-number v-model="form.concurrency_limit" :min="0" :step="1" style="width: 130px" />
+                            <span class="form-tip">并发</span>
+                        </div>
+                        <div class="hint">每分钟请求数、每分钟 token 数、同时进行中的请求数；留 0 表示不限制。</div>
+                    </el-form-item>
+                    <el-form-item label="允许模型">
+                        <el-input v-model="form.allowed_models" placeholder="留空表示允许全部模型，多个用逗号分隔" />
+                    </el-form-item>
+                    <el-form-item label="允许 IP">
+                        <el-input v-model="form.allowed_ips" placeholder="留空表示不限制，多个用逗号分隔" />
+                    </el-form-item>
+                    <el-form-item label="过期时间">
+                        <el-date-picker v-model="form.expires_at" type="datetime" value-format="YYYY-MM-DD HH:mm:ss" placeholder="留空表示永久" style="width: 100%" />
+                    </el-form-item>
+                    <el-form-item v-if="editing" label="重新生成">
+                        <el-switch v-model="form.regenerate" />
+                        <div class="hint">开启后保存会生成新的 Key，旧 Key 立即失效。</div>
+                    </el-form-item>
+                </el-form>
+                <template #footer>
+                    <el-button @click="dialog = false">取消</el-button>
+                    <el-button type="primary" :loading="saving" @click="save">保存</el-button>
+                </template>
+            </el-dialog>
+        </div>`,
+        setup() {
+            const rows = ref([]);
+            const loading = ref(false);
+            const saving = ref(false);
+            const search = ref('');
+            const dialog = ref(false);
+            const editing = ref(null);
+            const form = reactive({
+                name: '',
+                unlimited: true,
+                quota_limit: 1000000,
+                allowed_models: '',
+                allowed_ips: '',
+                rpm_limit: 0,
+                tpm_limit: 0,
+                concurrency_limit: 0,
+                expires_at: null,
+                regenerate: false,
+            });
+
+            async function load() {
+                loading.value = true;
+                try {
+                    const { data } = await api.get('/tokens', { params: { search: search.value || undefined } });
+                    rows.value = data.data;
+                } catch (e) {
+                    ElMessage.error(errMsg(e));
+                } finally {
+                    loading.value = false;
+                }
+            }
+
+            function openCreate() {
+                editing.value = null;
+                Object.assign(form, {
+                    name: '',
+                    unlimited: true,
+                    quota_limit: 1000000,
+                    allowed_models: '',
+                    allowed_ips: '',
+                    rpm_limit: 0,
+                    tpm_limit: 0,
+                    concurrency_limit: 0,
+                    expires_at: null,
+                    regenerate: false,
+                });
+                dialog.value = true;
+            }
+
+            function openEdit(row) {
+                editing.value = row.id;
+                Object.assign(form, {
+                    name: row.name,
+                    unlimited: row.unlimited,
+                    quota_limit: row.quota_limit || 1000000,
+                    allowed_models: row.allowed_models || '',
+                    allowed_ips: row.allowed_ips || '',
+                    rpm_limit: row.rpm_limit || 0,
+                    tpm_limit: row.tpm_limit || 0,
+                    concurrency_limit: row.concurrency_limit || 0,
+                    expires_at: row.expires_at,
+                    regenerate: false,
+                });
+                dialog.value = true;
+            }
+
+            async function save() {
+                if (!form.name) {
+                    return ElMessage.warning('请填写令牌名称');
+                }
+                saving.value = true;
+                try {
+                    if (editing.value) {
+                        await api.put('/tokens/' + editing.value, { ...form });
+                        ElMessage.success('已更新');
+                        dialog.value = false;
+                    } else {
+                        const { data } = await api.post('/tokens', { ...form });
+                        dialog.value = false;
+                        ElMessageBox.alert(data.data.key, '令牌已创建', { confirmButtonText: '我已保存' });
+                    }
+                    await load();
+                } catch (e) {
+                    ElMessage.error(errMsg(e));
+                } finally {
+                    saving.value = false;
+                }
+            }
+
+            async function toggleStatus(row, value) {
+                try {
+                    await api.put('/tokens/' + row.id, { status: value });
+                    row.status = value;
+                    ElMessage.success(value ? '已启用' : '已禁用');
+                } catch (e) {
+                    ElMessage.error(errMsg(e));
+                }
+            }
+
+            async function remove(row) {
+                try {
+                    await ElMessageBox.confirm('删除后该 Key 将立即失效，确定删除「' + row.name + '」？', '删除确认', { type: 'warning' });
+                    await api.delete('/tokens/' + row.id);
+                    ElMessage.success('已删除');
+                    await load();
+                } catch (e) {
+                    if (e !== 'cancel') {
+                        ElMessage.error(errMsg(e));
+                    }
+                }
+            }
+
+            onMounted(load);
+
+            return { ...common(), rows, loading, saving, search, dialog, editing, form, load, openCreate, openEdit, save, toggleStatus, remove };
+        },
+    };
+
+    /* ================= 用户管理 ================= */
+
+    const UsersPage = {
+        template: `
+        <div>
+            <div class="toolbar">
+                <el-input v-model="search" placeholder="搜索用户名或邮箱" clearable style="width: 240px" @keyup.enter="load" />
+                <el-button @click="load">查询</el-button>
+                <span class="spacer"></span>
+                <el-button type="primary" @click="openCreate">新建用户</el-button>
+            </div>
+
+            <div class="panel">
+                <el-table :data="rows" v-loading="loading" empty-text="暂无用户">
+                    <el-table-column prop="id" label="ID" width="60" />
+                    <el-table-column prop="username" label="用户名" min-width="120" />
+                    <el-table-column label="角色" width="90">
+                        <template #default="{ row }">
+                            <el-tag :type="row.role === 'admin' ? 'danger' : 'info'" size="small">{{ row.role === 'admin' ? '管理员' : '普通用户' }}</el-tag>
+                        </template>
+                    </el-table-column>
+                    <el-table-column label="分组" width="100">
+                        <template #default="{ row }">{{ row.group || 'default' }}</template>
+                    </el-table-column>
+                    <el-table-column label="余额" width="120" align="right">
+                        <template #default="{ row }">{{ usd(row.quota) }}</template>
+                    </el-table-column>
+                    <el-table-column label="已用" width="120" align="right">
+                        <template #default="{ row }">{{ usd(row.used_quota) }}</template>
+                    </el-table-column>
+                    <el-table-column prop="tokens_count" label="令牌" width="70" align="center" />
+                    <el-table-column label="状态" width="80" align="center">
+                        <template #default="{ row }">
+                            <el-switch :model-value="row.status" @change="(val) => toggleStatus(row, val)" />
+                        </template>
+                    </el-table-column>
+                    <el-table-column prop="created_at" label="注册时间" width="165" />
+                    <el-table-column label="操作" width="215" fixed="right">
+                        <template #default="{ row }">
+                            <el-button link type="primary" @click="openQuota(row)">调额度</el-button>
+                            <el-button link type="primary" @click="openEdit(row)">编辑</el-button>
+                            <el-button link type="danger" @click="remove(row)">删除</el-button>
+                        </template>
+                    </el-table-column>
+                </el-table>
+                <div class="pager">
+                    <el-pagination layout="total, prev, pager, next" :total="total" :page-size="perPage" :current-page="page" @current-change="onPage" />
+                </div>
+            </div>
+
+            <el-dialog v-model="dialog" :title="editing ? '编辑用户' : '新建用户'" width="560px" destroy-on-close>
+                <el-form label-width="88px">
+                    <el-form-item label="用户名" required>
+                        <el-input v-model="form.username" :disabled="!!editing" placeholder="字母、数字、下划线" />
+                    </el-form-item>
+                    <el-form-item label="邮箱">
+                        <el-input v-model="form.email" placeholder="可选" />
+                    </el-form-item>
+                    <el-form-item label="密码" :required="!editing">
+                        <el-input v-model="form.password" type="password" show-password :placeholder="editing ? '留空表示不修改' : '至少 6 位'" />
+                    </el-form-item>
+                    <el-form-item label="角色">
+                        <el-select v-model="form.role" style="width: 100%">
+                            <el-option label="普通用户" value="user" />
+                            <el-option label="管理员" value="admin" />
+                        </el-select>
+                    </el-form-item>
+                    <el-form-item label="用户分组">
+                        <el-input v-model="form.group" placeholder="default，可自定义如 vip / team" />
+                    </el-form-item>
+                    <el-form-item label="余额额度">
+                        <el-input-number v-model="form.quota" :min="0" :step="500000" style="width: 100%" />
+                        <div class="hint">约 {{ usd(form.quota) }}</div>
+                    </el-form-item>
+                    <el-form-item label="状态">
+                        <el-switch v-model="form.status" />
+                    </el-form-item>
+                </el-form>
+                <template #footer>
+                    <el-button @click="dialog = false">取消</el-button>
+                    <el-button type="primary" :loading="saving" @click="save">保存</el-button>
+                </template>
+            </el-dialog>
+
+            <el-dialog v-model="quotaDialog" title="调整额度" width="440px">
+                <el-form label-width="88px">
+                    <el-form-item label="用户">
+                        <span>{{ quotaUser.username }}（当前 {{ usd(quotaUser.quota) }}）</span>
+                    </el-form-item>
+                    <el-form-item label="变动额度">
+                        <el-input-number v-model="quotaDelta" :step="500000" style="width: 100%" />
+                        <div class="hint">正数为增加，负数为扣减，约 {{ usd(quotaDelta) }}</div>
+                    </el-form-item>
+                </el-form>
+                <template #footer>
+                    <el-button @click="quotaDialog = false">取消</el-button>
+                    <el-button type="primary" :loading="saving" @click="saveQuota">确认调整</el-button>
+                </template>
+            </el-dialog>
+        </div>`,
+        setup() {
+            const rows = ref([]);
+            const loading = ref(false);
+            const saving = ref(false);
+            const search = ref('');
+            const page = ref(1);
+            const perPage = 20;
+            const total = ref(0);
+            const dialog = ref(false);
+            const editing = ref(null);
+            const quotaDialog = ref(false);
+            const quotaUser = reactive({ id: null, username: '', quota: 0 });
+            const quotaDelta = ref(500000);
+            const form = reactive({ username: '', email: '', password: '', role: 'user', group: 'default', quota: 0, status: true });
+
+            async function load() {
+                loading.value = true;
+                try {
+                    const { data } = await api.get('/admin/users', { params: { search: search.value || undefined, page: page.value, per_page: perPage } });
+                    rows.value = data.data;
+                    total.value = data.total;
+                } catch (e) {
+                    ElMessage.error(errMsg(e));
+                } finally {
+                    loading.value = false;
+                }
+            }
+
+            function onPage(value) {
+                page.value = value;
+                load();
+            }
+
+            function openCreate() {
+                editing.value = null;
+                Object.assign(form, { username: '', email: '', password: '', role: 'user', group: 'default', quota: 0, status: true });
+                dialog.value = true;
+            }
+
+            function openEdit(row) {
+                editing.value = row.id;
+                Object.assign(form, {
+                    username: row.username,
+                    email: row.email || '',
+                    password: '',
+                    role: row.role,
+                    group: row.group || 'default',
+                    quota: row.quota,
+                    status: row.status,
+                });
+                dialog.value = true;
+            }
+
+            function openQuota(row) {
+                quotaUser.id = row.id;
+                quotaUser.username = row.username;
+                quotaUser.quota = row.quota;
+                quotaDelta.value = 500000;
+                quotaDialog.value = true;
+            }
+
+            async function save() {
+                if (!form.username) {
+                    return ElMessage.warning('请填写用户名');
+                }
+                if (!editing.value && !form.password) {
+                    return ElMessage.warning('请填写密码');
+                }
+                saving.value = true;
+                try {
+                    const payload = { ...form };
+                    if (editing.value && !payload.password) {
+                        delete payload.password;
+                    }
+                    if (editing.value) {
+                        await api.put('/admin/users/' + editing.value, payload);
+                    } else {
+                        await api.post('/admin/users', payload);
+                    }
+                    ElMessage.success('保存成功');
+                    dialog.value = false;
+                    await load();
+                } catch (e) {
+                    ElMessage.error(errMsg(e));
+                } finally {
+                    saving.value = false;
+                }
+            }
+
+            async function saveQuota() {
+                saving.value = true;
+                try {
+                    await api.post('/admin/users/' + quotaUser.id + '/quota', { delta: quotaDelta.value });
+                    ElMessage.success('额度已调整');
+                    quotaDialog.value = false;
+                    await load();
+                } catch (e) {
+                    ElMessage.error(errMsg(e));
+                } finally {
+                    saving.value = false;
+                }
+            }
+
+            async function toggleStatus(row, value) {
+                try {
+                    await api.put('/admin/users/' + row.id, { status: value });
+                    row.status = value;
+                    ElMessage.success(value ? '已启用' : '已禁用');
+                } catch (e) {
+                    ElMessage.error(errMsg(e));
+                }
+            }
+
+            async function remove(row) {
+                try {
+                    await ElMessageBox.confirm('确定删除用户「' + row.username + '」及其令牌吗？', '删除确认', { type: 'warning' });
+                    await api.delete('/admin/users/' + row.id);
+                    ElMessage.success('已删除');
+                    await load();
+                } catch (e) {
+                    if (e !== 'cancel') {
+                        ElMessage.error(errMsg(e));
+                    }
+                }
+            }
+
+            onMounted(load);
+
+            return {
+                ...common(),
+                rows,
+                loading,
+                saving,
+                search,
+                page,
+                perPage,
+                total,
+                dialog,
+                editing,
+                quotaDialog,
+                quotaUser,
+                quotaDelta,
+                form,
+                load,
+                onPage,
+                openCreate,
+                openEdit,
+                openQuota,
+                save,
+                saveQuota,
+                toggleStatus,
+                remove,
+            };
+        },
+    };
+
+    /* ================= 模型与价格 ================= */
+
+    const PricesPage = {
+        template: `
+        <div>
+            <div class="toolbar">
+                <el-input v-model="search" placeholder="搜索模型" clearable style="width: 240px" @keyup.enter="load" />
+                <el-button @click="load">查询</el-button>
+                <span class="spacer"></span>
+                <el-button type="primary" @click="openCreate">添加模型</el-button>
+            </div>
+
+            <div class="notice">
+                <el-icon><InfoFilled /></el-icon>
+                <div class="notice-body">
+                    <b>模型上架规则</b>
+                    <span>渠道的「模型列表」包含该模型，并且此处已启用，模型才会出现在 /v1/models 并允许调用。</span>
+                </div>
+                <el-button link type="primary" @click="go('/channels')">配置渠道</el-button>
+            </div>
+
+            <div class="panel">
+                <el-table :data="rows" v-loading="loading" empty-text="还没有配置模型与价格">
+                    <el-table-column prop="model" label="模型" min-width="210" show-overflow-tooltip />
+                    <el-table-column label="类型" width="86">
+                        <template #default="{ row }">
+                            <el-tag size="small" :type="row.type === 'chat' ? 'primary' : (row.type === 'image' ? 'warning' : 'info')">{{ typeLabel(row.type) }}</el-tag>
+                        </template>
+                    </el-table-column>
+                    <el-table-column label="上架状态" width="104" align="center">
+                        <template #default="{ row }">
+                            <el-tooltip :content="row.channel_count ? row.channel_count + ' 个启用渠道包含该模型' : '没有渠道的模型列表包含该模型'" placement="top">
+                                <el-tag size="small" :type="row.channel_count ? 'success' : 'info'">{{ row.channel_count ? '已接入 ' + row.channel_count : '无渠道' }}</el-tag>
+                            </el-tooltip>
+                        </template>
+                    </el-table-column>
+                    <el-table-column label="输入价格" width="102" align="right">
+                        <template #default="{ row }">{{ row.fixed_quota > 0 ? '-' : '$' + row.prompt_price + ' / 1M' }}</template>
+                    </el-table-column>
+                    <el-table-column label="输出价格" width="102" align="right">
+                        <template #default="{ row }">{{ row.fixed_quota > 0 ? '-' : '$' + row.completion_price + ' / 1M' }}</template>
+                    </el-table-column>
+                    <el-table-column label="固定额度" width="94" align="right">
+                        <template #default="{ row }">{{ row.fixed_quota > 0 ? usd(row.fixed_quota) + ' / 次' : '-' }}</template>
+                    </el-table-column>
+                    <el-table-column label="上下文" width="72" align="right">
+                        <template #default="{ row }">{{ row.context_window ? Math.round(row.context_window / 1024) + 'K' : '-' }}</template>
+                    </el-table-column>
+                    <el-table-column label="能力" width="120">
+                        <template #default="{ row }">
+                            <el-tag v-if="row.supports_tools" size="small" effect="plain" style="margin-right:4px">工具</el-tag>
+                            <el-tag v-if="row.supports_vision" size="small" effect="plain" type="warning" style="margin-right:4px">视觉</el-tag>
+                            <el-tag v-if="row.supports_reasoning" size="small" effect="plain" type="info">思考</el-tag>
+                            <span v-if="!row.supports_tools && !row.supports_vision && !row.supports_reasoning" class="muted">-</span>
+                        </template>
+                    </el-table-column>
+                    <el-table-column prop="remark" label="备注" min-width="96" show-overflow-tooltip />
+                    <el-table-column label="启用" width="80" align="center">
+                        <template #default="{ row }">
+                            <el-switch :model-value="row.enabled" @change="(val) => toggleEnabled(row, val)" />
+                        </template>
+                    </el-table-column>
+                    <el-table-column label="操作" width="130" fixed="right">
+                        <template #default="{ row }">
+                            <el-button link type="primary" @click="openEdit(row)">编辑</el-button>
+                            <el-button link type="danger" @click="remove(row)">删除</el-button>
+                        </template>
+                    </el-table-column>
+                </el-table>
+            </div>
+
+            <el-dialog v-model="dialog" :title="editing ? '编辑模型与价格' : '添加模型与价格'" width="580px" destroy-on-close>
+                <el-form label-width="96px">
+                    <el-form-item label="模型名称" required>
+                        <el-input v-model="form.model" placeholder="必须与渠道里配置的模型名一致" />
+                    </el-form-item>
+                    <el-form-item label="类型">
+                        <el-select v-model="form.type" style="width: 100%">
+                            <el-option label="对话 / Chat" value="chat" />
+                            <el-option label="向量 / Embedding" value="embedding" />
+                            <el-option label="图片 / Image" value="image" />
+                        </el-select>
+                    </el-form-item>
+                    <div class="form-grid">
+                        <el-form-item label="输入倍率">
+                            <el-input-number v-model="form.prompt_ratio" :min="0" :step="0.1" :precision="4" style="width: 100%" />
+                        </el-form-item>
+                        <el-form-item label="输出倍率">
+                            <el-input-number v-model="form.completion_ratio" :min="0" :step="0.1" :precision="4" style="width: 100%" />
+                        </el-form-item>
+                    </div>
+                    <div class="hint" style="margin: -6px 0 14px">{{ priceHint }}</div>
+                    <el-form-item label="固定额度">
+                        <el-input-number v-model="form.fixed_quota" :min="0" :step="10000" style="width: 100%" />
+                        <div class="hint">大于 0 时按次固定扣费，适合图片模型；约 {{ usd(form.fixed_quota) }} / 次。</div>
+                    </el-form-item>
+                    <div class="form-grid">
+                        <el-form-item label="上下文窗口">
+                            <el-input-number v-model="form.context_window" :min="1024" :max="2000000" :step="1024" style="width: 100%" />
+                            <div class="hint">输入上下文上限，用于压缩判断与模型信息展示。</div>
+                        </el-form-item>
+                        <el-form-item label="最大输出">
+                            <el-input-number v-model="form.max_output" :min="1" :max="200000" :step="512" style="width: 100%" />
+                            <div class="hint">上游未指定 max_tokens 时的参考值。</div>
+                        </el-form-item>
+                    </div>
+                    <div class="form-grid">
+                        <el-form-item label="工具调用">
+                            <el-switch v-model="form.supports_tools" />
+                        </el-form-item>
+                        <el-form-item label="图片输入">
+                            <el-switch v-model="form.supports_vision" />
+                        </el-form-item>
+                    </div>
+                    <el-form-item label="思考模式">
+                        <el-switch v-model="form.supports_reasoning" />
+                        <span class="form-tip">支持 reasoning_effort / thinking 参数透传</span>
+                    </el-form-item>
+                    <el-form-item label="备注">
+                        <el-input v-model="form.remark" placeholder="可选" />
+                    </el-form-item>
+                    <el-form-item label="启用">
+                        <el-switch v-model="form.enabled" />
+                    </el-form-item>
+                </el-form>
+                <template #footer>
+                    <el-button @click="dialog = false">取消</el-button>
+                    <el-button type="primary" :loading="saving" @click="save">保存</el-button>
+                </template>
+            </el-dialog>
+        </div>`,
+        setup() {
+            const rows = ref([]);
+            const loading = ref(false);
+            const saving = ref(false);
+            const search = ref('');
+            const dialog = ref(false);
+            const editing = ref(null);
+            const form = reactive({
+                model: '',
+                type: 'chat',
+                prompt_ratio: 1,
+                completion_ratio: 1,
+                fixed_quota: 0,
+                enabled: true,
+                remark: '',
+                context_window: 32768,
+                max_output: 4096,
+                supports_tools: true,
+                supports_vision: false,
+                supports_reasoning: false,
+            });
+
+            const typeLabel = (type) => ({ chat: '对话', embedding: '向量', image: '图片' }[type] || type);
+
+            const priceHint = computed(() => {
+                const input = (Number(form.prompt_ratio || 0) * 2).toFixed(4);
+                const output = (Number(form.completion_ratio || 0) * 2).toFixed(4);
+                return '倍率 1 = $2 / 100 万 tokens。当前：输入 $' + input + '，输出 $' + output + '（每 100 万 tokens）。';
+            });
+
+            async function load() {
+                loading.value = true;
+                try {
+                    const { data } = await api.get('/admin/prices', { params: { search: search.value || undefined } });
+                    rows.value = data.data;
+                } catch (e) {
+                    ElMessage.error(errMsg(e));
+                } finally {
+                    loading.value = false;
+                }
+            }
+
+            function openCreate() {
+                editing.value = null;
+                Object.assign(form, { model: '', type: 'chat', prompt_ratio: 1, completion_ratio: 1, fixed_quota: 0, enabled: true, remark: '', context_window: 32768, max_output: 4096, supports_tools: true, supports_vision: false, supports_reasoning: false });
+                dialog.value = true;
+            }
+
+            function openEdit(row) {
+                editing.value = row.id;
+                Object.assign(form, {
+                    model: row.model,
+                    type: row.type,
+                    prompt_ratio: row.prompt_ratio,
+                    completion_ratio: row.completion_ratio,
+                    fixed_quota: row.fixed_quota,
+                    enabled: row.enabled,
+                    remark: row.remark || '',
+                    context_window: row.context_window || 32768,
+                    max_output: row.max_output || 4096,
+                    supports_tools: !!row.supports_tools,
+                    supports_vision: !!row.supports_vision,
+                    supports_reasoning: !!row.supports_reasoning,
+                });
+                dialog.value = true;
+            }
+
+            async function save() {
+                if (!form.model) {
+                    return ElMessage.warning('请填写模型名称');
+                }
+                saving.value = true;
+                try {
+                    if (editing.value) {
+                        await api.put('/admin/prices/' + editing.value, { ...form });
+                    } else {
+                        await api.post('/admin/prices', { ...form });
+                    }
+                    ElMessage.success('保存成功');
+                    dialog.value = false;
+                    await load();
+                } catch (e) {
+                    ElMessage.error(errMsg(e));
+                } finally {
+                    saving.value = false;
+                }
+            }
+
+            async function toggleEnabled(row, value) {
+                try {
+                    await api.put('/admin/prices/' + row.id, { enabled: value });
+                    row.enabled = value;
+                    ElMessage.success(value ? '已启用' : '已禁用');
+                } catch (e) {
+                    ElMessage.error(errMsg(e));
+                }
+            }
+
+            async function remove(row) {
+                try {
+                    await ElMessageBox.confirm('确定删除模型「' + row.model + '」的价格配置吗？', '删除确认', { type: 'warning' });
+                    await api.delete('/admin/prices/' + row.id);
+                    ElMessage.success('已删除');
+                    await load();
+                } catch (e) {
+                    if (e !== 'cancel') {
+                        ElMessage.error(errMsg(e));
+                    }
+                }
+            }
+
+            onMounted(load);
+
+            return { ...common(), rows, loading, saving, search, dialog, editing, form, typeLabel, priceHint, load, openCreate, openEdit, save, toggleEnabled, remove };
+        },
+    };
+
+    /* ================= 调用日志 ================= */
+
+    const LogsPage = {
+        template: `
+        <div>
+            <div class="toolbar">
+                <el-input v-model="filters.model" placeholder="模型" clearable style="width: 170px" @keyup.enter="search" />
+                <el-select v-model="filters.status" placeholder="状态" clearable style="width: 130px">
+                    <el-option label="成功" value="success" />
+                    <el-option label="失败" value="failed" />
+                </el-select>
+                <el-input v-if="siteMode" v-model="filters.username" placeholder="用户名" clearable style="width: 150px" @keyup.enter="search" />
+                <el-date-picker v-model="dateRange" type="daterange" value-format="YYYY-MM-DD" start-placeholder="开始日期" end-placeholder="结束日期" style="width: 260px" />
+                <el-button type="primary" @click="search">查询</el-button>
+                <el-button @click="reset">重置</el-button>
+            </div>
+
+            <div class="panel">
+                <el-table :data="rows" v-loading="loading" empty-text="暂无调用日志">
+                    <el-table-column prop="created_at" label="时间" width="165" />
+                    <el-table-column v-if="siteMode" prop="username" label="用户" width="110" />
+                    <el-table-column prop="model" label="模型" min-width="160" show-overflow-tooltip />
+                    <el-table-column v-if="siteMode" prop="channel_name" label="渠道" width="120" show-overflow-tooltip />
+                    <el-table-column prop="token_name" label="令牌" width="110" show-overflow-tooltip />
+                    <el-table-column label="输入 / 输出" width="140" align="right">
+                        <template #default="{ row }">{{ fmt(row.prompt_tokens) }} / {{ fmt(row.completion_tokens) }}</template>
+                    </el-table-column>
+                    <el-table-column label="消耗" width="100" align="right">
+                        <template #default="{ row }">{{ usd(row.quota) }}</template>
+                    </el-table-column>
+                    <el-table-column label="耗时" width="90" align="right">
+                        <template #default="{ row }">{{ row.latency_ms }}ms</template>
+                    </el-table-column>
+                    <el-table-column label="流式" width="70" align="center">
+                        <template #default="{ row }">
+                            <el-tag v-if="row.is_stream" size="small" type="info">SSE</el-tag>
+                            <span v-else class="muted">-</span>
+                        </template>
+                    </el-table-column>
+                    <el-table-column label="状态" width="90" align="center">
+                        <template #default="{ row }">
+                            <el-tooltip v-if="row.error" :content="row.error" placement="top">
+                                <el-tag size="small" type="danger">{{ row.status }}</el-tag>
+                            </el-tooltip>
+                            <el-tag v-else size="small" :type="row.status < 400 ? 'success' : 'danger'">{{ row.status }}</el-tag>
+                        </template>
+                    </el-table-column>
+                </el-table>
+                <div class="pager">
+                    <el-pagination layout="total, prev, pager, next" :total="total" :page-size="perPage" :current-page="page" @current-change="onPage" />
+                </div>
+            </div>
+        </div>`,
+        setup() {
+            const rows = ref([]);
+            const loading = ref(false);
+            const page = ref(1);
+            const perPage = 20;
+            const total = ref(0);
+            const dateRange = ref(null);
+            const filters = reactive({ model: '', status: '', username: '' });
+
+            async function load() {
+                loading.value = true;
+                try {
+                    const params = {
+                        page: page.value,
+                        per_page: perPage,
+                        model: filters.model || undefined,
+                        status: filters.status || undefined,
+                        username: siteMode ? (filters.username || undefined) : undefined,
+                        start: dateRange.value ? dateRange.value[0] : undefined,
+                        end: dateRange.value ? dateRange.value[1] : undefined,
+                    };
+                    const url = siteMode ? '/admin/logs' : '/logs';
+                    const { data } = await api.get(url, { params });
+                    rows.value = data.data;
+                    total.value = data.total;
+                } catch (e) {
+                    ElMessage.error(errMsg(e));
+                } finally {
+                    loading.value = false;
+                }
+            }
+
+            function search() {
+                page.value = 1;
+                load();
+            }
+
+            function reset() {
+                filters.model = '';
+                filters.status = '';
+                filters.username = '';
+                dateRange.value = null;
+                search();
+            }
+
+            function onPage(value) {
+                page.value = value;
+                load();
+            }
+
+            onMounted(load);
+
+            return { ...common(), rows, loading, page, perPage, total, filters, dateRange, load, search, reset, onPage };
+        },
+    };
+
+    /* ================= 兑换码（管理员） ================= */
+
+    const CodesPage = {
+        template: `
+        <div>
+            <div class="toolbar">
+                <el-input v-model="search" placeholder="搜索兑换码" clearable style="width: 240px" @keyup.enter="load" />
+                <el-select v-model="status" placeholder="状态" clearable style="width: 130px">
+                    <el-option label="未使用" value="unused" />
+                    <el-option label="已使用" value="used" />
+                </el-select>
+                <el-button @click="load">查询</el-button>
+                <span class="spacer"></span>
+                <el-button type="primary" @click="dialog = true">生成兑换码</el-button>
+            </div>
+
+            <div class="panel">
+                <el-table :data="rows" v-loading="loading" empty-text="暂无兑换码">
+                    <el-table-column prop="code" label="兑换码" min-width="240">
+                        <template #default="{ row }">
+                            <div class="key-cell"><span class="key-text">{{ row.code }}</span><el-button link type="primary" @click="copyText(row.code)">复制</el-button></div>
+                        </template>
+                    </el-table-column>
+                    <el-table-column label="额度" width="120" align="right">
+                        <template #default="{ row }">{{ usd(row.quota) }}</template>
+                    </el-table-column>
+                    <el-table-column label="状态" width="100" align="center">
+                        <template #default="{ row }">
+                            <el-tag size="small" :type="row.status ? 'info' : 'success'">{{ row.status ? '已使用' : '未使用' }}</el-tag>
+                        </template>
+                    </el-table-column>
+                    <el-table-column prop="username" label="使用者" width="120" />
+                    <el-table-column prop="used_at" label="使用时间" width="165" />
+                    <el-table-column prop="created_at" label="创建时间" width="165" />
+                    <el-table-column label="操作" width="90" fixed="right">
+                        <template #default="{ row }">
+                            <el-button v-if="!row.status" link type="danger" @click="remove(row)">删除</el-button>
+                        </template>
+                    </el-table-column>
+                </el-table>
+                <div class="pager">
+                    <el-pagination layout="total, prev, pager, next" :total="total" :page-size="perPage" :current-page="page" @current-change="onPage" />
+                </div>
+            </div>
+
+            <el-dialog v-model="dialog" title="生成兑换码" width="480px">
+                <el-form label-width="96px">
+                    <el-form-item label="单个额度">
+                        <el-input-number v-model="genForm.quota" :min="1" :step="500000" style="width: 100%" />
+                        <div class="hint">约 {{ usd(genForm.quota) }} / 个</div>
+                    </el-form-item>
+                    <el-form-item label="生成数量">
+                        <el-input-number v-model="genForm.count" :min="1" :max="100" style="width: 100%" />
+                    </el-form-item>
+                </el-form>
+                <template #footer>
+                    <el-button @click="dialog = false">取消</el-button>
+                    <el-button type="primary" :loading="saving" @click="generate">生成</el-button>
+                </template>
+            </el-dialog>
+
+            <el-dialog v-model="resultDialog" title="兑换码已生成" width="520px">
+                <div class="code-box">{{ resultCodes.join('\\n') }}</div>
+                <template #footer>
+                    <el-button type="primary" @click="copyText(resultCodes.join('\\n'))">复制全部</el-button>
+                </template>
+            </el-dialog>
+        </div>`,
+        setup() {
+            const rows = ref([]);
+            const loading = ref(false);
+            const saving = ref(false);
+            const search = ref('');
+            const status = ref('');
+            const page = ref(1);
+            const perPage = 30;
+            const total = ref(0);
+            const dialog = ref(false);
+            const resultDialog = ref(false);
+            const resultCodes = ref([]);
+            const genForm = reactive({ quota: 1000000, count: 1 });
+
+            async function load() {
+                loading.value = true;
+                try {
+                    const { data } = await api.get('/admin/codes', {
+                        params: { search: search.value || undefined, status: status.value || undefined, page: page.value, per_page: perPage },
+                    });
+                    rows.value = data.data;
+                    total.value = data.total;
+                } catch (e) {
+                    ElMessage.error(errMsg(e));
+                } finally {
+                    loading.value = false;
+                }
+            }
+
+            async function generate() {
+                saving.value = true;
+                try {
+                    const { data } = await api.post('/admin/codes', { ...genForm });
+                    dialog.value = false;
+                    resultCodes.value = data.codes;
+                    resultDialog.value = true;
+                    page.value = 1;
+                    await load();
+                } catch (e) {
+                    ElMessage.error(errMsg(e));
+                } finally {
+                    saving.value = false;
+                }
+            }
+
+            async function remove(row) {
+                try {
+                    await ElMessageBox.confirm('确定删除兑换码「' + row.code + '」吗？', '删除确认', { type: 'warning' });
+                    await api.delete('/admin/codes/' + row.id);
+                    ElMessage.success('已删除');
+                    await load();
+                } catch (e) {
+                    if (e !== 'cancel') {
+                        ElMessage.error(errMsg(e));
+                    }
+                }
+            }
+
+            function onPage(value) {
+                page.value = value;
+                load();
+            }
+
+            onMounted(load);
+
+            return { ...common(), rows, loading, saving, search, status, page, perPage, total, dialog, resultDialog, resultCodes, genForm, load, generate, remove, onPage };
+        },
+    };
+
+    /* ================= 兑换中心 ================= */
+
+    const RedeemPage = {
+        template: `
+        <div>
+            <div class="panel" style="max-width: 640px">
+                <div class="panel-title">兑换额度</div>
+                <div class="muted" style="margin-bottom: 14px">输入管理员提供的兑换码，额度会立即充入当前账户。</div>
+                <div class="toolbar">
+                    <el-input v-model="code" placeholder="ZZ-XXXX-XXXX-XXXX-XXXX" size="large" style="flex: 1" @keyup.enter="redeem" />
+                    <el-button type="primary" size="large" :loading="loading" @click="redeem">兑换</el-button>
+                </div>
+                <el-alert v-if="message" :title="message" :type="success ? 'success' : 'error'" :closable="false" show-icon />
+                <el-descriptions :column="2" border style="margin-top: 18px">
+                    <el-descriptions-item label="当前余额">{{ state.user ? usd(state.user.quota) : '-' }}</el-descriptions-item>
+                    <el-descriptions-item label="累计使用">{{ state.user ? usd(state.user.used_quota) : '-' }}</el-descriptions-item>
+                    <el-descriptions-item label="额度单位">{{ fmt(state.quotaPerUsd) }} = 1 美元</el-descriptions-item>
+                    <el-descriptions-item label="账号">{{ state.user ? state.user.username : '-' }}</el-descriptions-item>
+                </el-descriptions>
+            </div>
+        </div>`,
+        setup() {
+            const code = ref('');
+            const loading = ref(false);
+            const message = ref('');
+            const success = ref(false);
+
+            async function redeem() {
+                if (!code.value.trim()) {
+                    return ElMessage.warning('请输入兑换码');
+                }
+                loading.value = true;
+                message.value = '';
+                try {
+                    const { data } = await api.post('/redeem', { code: code.value.trim() });
+                    state.user.quota = data.quota;
+                    success.value = true;
+                    message.value = data.message;
+                    code.value = '';
+                    ElMessage.success('兑换成功');
+                } catch (e) {
+                    success.value = false;
+                    message.value = errMsg(e, '兑换失败');
+                } finally {
+                    loading.value = false;
+                }
+            }
+
+            return { ...common(), code, loading, message, success, redeem };
+        },
+    };
+
+    /* ================= 在线充值 ================= */
+
+    const RechargePage = {
+        template: `
+        <div class="recharge-page">
+            <div class="panel" style="max-width: 720px">
+                <div class="panel-title">在线充值</div>
+                <el-alert v-if="!options.enabled" title="管理员还没有开启在线充值，请先使用兑换码" type="warning" :closable="false" show-icon />
+                <template v-else>
+                    <div class="muted" style="margin-bottom: 14px">
+                        1 元 = {{ fmt(options.quota_per_cny) }} 额度，支付成功后自动到账。当前余额 {{ state.user ? usd(state.user.quota) : '-' }}。
+                    </div>
+                    <div class="amount-presets">
+                        <button v-for="item in options.presets" :key="item" type="button" :class="['amount-preset', { active: Number(amount) === Number(item) }]" @click="amount = item">¥{{ item }}</button>
+                    </div>
+                    <el-form label-width="96px" style="margin-top: 18px">
+                        <el-form-item label="充值金额">
+                            <el-input-number v-model="amount" :min="Number(options.min || 0.01)" :max="Number(options.max || 10000)" :precision="2" :step="10" style="width: 220px" />
+                            <span class="form-tip">元</span>
+                        </el-form-item>
+                        <el-form-item label="支付方式">
+                            <el-select v-if="methods.length > 1" v-model="payType" style="width: 220px">
+                                <el-option v-for="item in methods" :key="item" :label="methodLabel(item)" :value="item" />
+                            </el-select>
+                            <el-tag v-else type="info">{{ methodLabel(payType) }}</el-tag>
+                        </el-form-item>
+                        <el-form-item>
+                            <div class="recharge-preview">预计到账 <b>{{ fmt(previewQuota) }}</b> 额度，约 {{ usd(previewQuota) }}</div>
+                        </el-form-item>
+                        <el-form-item>
+                            <el-button type="primary" size="large" :loading="creating" @click="create">去支付</el-button>
+                        </el-form-item>
+                    </el-form>
+                </template>
+            </div>
+
+            <div class="panel">
+                <div class="panel-title">最近订单</div>
+                <el-table :data="orders" v-loading="loading" empty-text="还没有充值订单">
+                    <el-table-column prop="order_no" label="订单号" min-width="190" show-overflow-tooltip />
+                    <el-table-column label="金额" width="100" align="right">
+                        <template #default="{ row }">¥{{ Number(row.amount).toFixed(2) }}</template>
+                    </el-table-column>
+                    <el-table-column label="到账额度" width="130" align="right">
+                        <template #default="{ row }">{{ fmt(row.quota) }}</template>
+                    </el-table-column>
+                    <el-table-column label="状态" width="100">
+                        <template #default="{ row }"><el-tag :type="statusType(row.status)" size="small">{{ statusText(row.status) }}</el-tag></template>
+                    </el-table-column>
+                    <el-table-column prop="created_at" label="创建时间" width="170" />
+                    <el-table-column label="操作" width="110" align="center">
+                        <template #default="{ row }">
+                            <el-button v-if="row.status === 'pending' && row.pay_url" type="primary" link @click="goPay(row)">去付款</el-button>
+                            <span v-else class="muted">-</span>
+                        </template>
+                    </el-table-column>
+                </el-table>
+            </div>
+        </div>`,
+        setup() {
+            const options = reactive({ enabled: false, presets: [10, 30, 50, 100], min: 0.01, max: 10000, quota_per_cny: 70000 });
+            const amount = ref(10);
+            const payType = ref('alipay');
+            const orders = ref([]);
+            const loading = ref(false);
+            const creating = ref(false);
+
+            const previewQuota = computed(() => Math.round(Number(amount.value || 0) * Number(options.quota_per_cny || 0)));
+            const methods = computed(() => (Array.isArray(options.methods) && options.methods.length ? options.methods : ['alipay']));
+
+            function methodLabel(value) {
+                return { alipay: '支付宝', wxpay: '微信支付', qqpay: 'QQ 钱包', bank: '网银' }[value] || value;
+            }
+
+            function statusText(status) {
+                return { pending: '待支付', paid: '已支付', delivered: '已到账', closed: '已关闭' }[status] || status;
+            }
+            function statusType(status) {
+                return { pending: 'warning', paid: 'primary', delivered: 'success', closed: 'info' }[status] || 'info';
+            }
+
+            async function load() {
+                loading.value = true;
+                try {
+                    const [opt, list] = await Promise.all([api.get('/recharge/options'), api.get('/recharge/orders')]);
+                    Object.assign(options, opt.data.data || {});
+                    orders.value = list.data.data || [];
+                    if (options.enabled) payType.value = methods.value.includes(options.type) ? options.type : methods.value[0];
+                    const me = await api.get('/me');
+                    state.user = me.data.user;
+                } catch (e) {
+                    ElMessage.error(errMsg(e));
+                } finally {
+                    loading.value = false;
+                }
+            }
+
+            async function create() {
+                if (!options.enabled) return;
+                creating.value = true;
+                try {
+                    const { data } = await api.post('/recharge/orders', { amount: amount.value, pay_type: payType.value });
+                    if (data.data && data.data.pay_url) {
+                        location.href = data.data.pay_url;
+                    }
+                } catch (e) {
+                    ElMessage.error(errMsg(e));
+                } finally {
+                    creating.value = false;
+                }
+            }
+
+            function goPay(order) {
+                if (order.pay_url) {
+                    location.href = order.pay_url;
+                }
+            }
+
+            onMounted(load);
+
+            return { ...common(), options, amount, payType, methods, methodLabel, orders, loading, creating, previewQuota, statusText, statusType, load, create, goPay };
+        },
+    };
+
+    /* ================= 支付管理 ================= */
+
+    const PaymentPage = {
+        template: `
+        <div class="settings-page">
+            <div class="panel">
+                <div class="panel-title">易支付配置</div>
+                <el-form label-width="130px" v-loading="loading">
+                    <el-form-item label="开启在线充值">
+                        <el-switch v-model="form.enabled" />
+                    </el-form-item>
+                    <el-form-item label="网关地址">
+                        <el-input v-model="form.gateway" placeholder="https://pay.cyru.cn，不要带 /submit.php" />
+                    </el-form-item>
+                    <el-form-item label="商户 PID">
+                        <el-input v-model="form.pid" placeholder="易支付商户号" />
+                    </el-form-item>
+                    <el-form-item label="商户密钥">
+                        <el-input v-model="form.key" type="password" show-password :placeholder="form.key_masked ? '留空表示不修改，当前 ' + form.key_masked : '易支付商户密钥'" />
+                    </el-form-item>
+                    <el-form-item label="已开通支付方式">
+                        <el-checkbox-group v-model="form.methods">
+                            <el-checkbox label="alipay">支付宝</el-checkbox>
+                            <el-checkbox label="wxpay">微信支付</el-checkbox>
+                            <el-checkbox label="qqpay">QQ 钱包</el-checkbox>
+                            <el-checkbox label="bank">网银</el-checkbox>
+                        </el-checkbox-group>
+                        <div class="hint">只勾选网关实际开通的通道；未勾选的不会出现在用户充值页。</div>
+                    </el-form-item>
+                    <el-form-item label="默认支付方式">
+                        <el-select v-model="form.type" style="width: 220px">
+                            <el-option v-for="item in form.methods" :key="item" :label="methodLabel(item)" :value="item" />
+                        </el-select>
+                    </el-form-item>
+                    <el-form-item label="1 元到账额度">
+                        <el-input-number v-model="form.quota_per_cny" :min="1" :step="10000" style="width: 220px" />
+                        <span class="form-tip">额度</span>
+                    </el-form-item>
+                    <el-form-item label="单笔限额">
+                        <el-input-number v-model="form.min" :min="0.01" :precision="2" style="width: 140px" />
+                        <span class="form-tip" style="margin: 0 8px">至</span>
+                        <el-input-number v-model="form.max" :min="0.01" :precision="2" style="width: 140px" />
+                        <span class="form-tip">元</span>
+                    </el-form-item>
+                    <el-form-item label="商品名">
+                        <el-input v-model="form.shop_name" placeholder="ZZ 中转站充值" />
+                    </el-form-item>
+                    <el-form-item label="异步回调地址">
+                        <el-input v-model="form.notify_url" placeholder="留空使用 /api/pay/notify" />
+                        <el-button link type="primary" @click="copyText(form.notify_url)">复制</el-button>
+                    </el-form-item>
+                    <el-form-item label="同步返回地址">
+                        <el-input v-model="form.return_url" placeholder="留空使用 /pay/return" />
+                        <el-button link type="primary" @click="copyText(form.return_url)">复制</el-button>
+                    </el-form-item>
+                    <el-form-item>
+                        <el-button type="primary" :loading="saving" @click="save">保存支付配置</el-button>
+                    </el-form-item>
+                </el-form>
+                <el-alert title="易支付网关必须能从公网访问异步回调地址；localhost / 127.0.0.1 会自动使用 http，且只能用于本地补单。" type="info" :closable="false" show-icon />
+            </div>
+
+            <div class="panel">
+                <div class="panel-title">充值订单</div>
+                <div class="toolbar">
+                    <el-input v-model="search" placeholder="订单号 / 流水号 / 用户名" clearable style="width: 260px" @keyup.enter="loadOrders" />
+                    <el-select v-model="status" placeholder="全部状态" clearable style="width: 140px" @change="loadOrders">
+                        <el-option label="待支付" value="pending" />
+                        <el-option label="已支付" value="paid" />
+                        <el-option label="已到账" value="delivered" />
+                        <el-option label="已关闭" value="closed" />
+                    </el-select>
+                    <el-button @click="loadOrders">查询</el-button>
+                    <span class="spacer"></span>
+                </div>
+                <el-table :data="orders" v-loading="loadingOrders" empty-text="还没有充值订单">
+                    <el-table-column prop="order_no" label="订单号" min-width="190" show-overflow-tooltip />
+                    <el-table-column prop="username" label="用户" width="100" />
+                    <el-table-column label="金额" width="100" align="right">
+                        <template #default="{ row }">¥{{ Number(row.amount).toFixed(2) }}</template>
+                    </el-table-column>
+                    <el-table-column label="额度" width="120" align="right">
+                        <template #default="{ row }">{{ fmt(row.quota) }}</template>
+                    </el-table-column>
+                    <el-table-column label="状态" width="100">
+                        <template #default="{ row }"><el-tag :type="statusType(row.status)" size="small">{{ statusText(row.status) }}</el-tag></template>
+                    </el-table-column>
+                    <el-table-column prop="trade_no" label="网关流水号" min-width="150" show-overflow-tooltip />
+                    <el-table-column prop="created_at" label="创建时间" width="170" />
+                    <el-table-column label="操作" width="150" fixed="right">
+                        <template #default="{ row }">
+                            <el-button v-if="row.status !== 'delivered'" link type="primary" @click="simulate(row)">补单到账</el-button>
+                            <span v-else class="muted">-</span>
+                        </template>
+                    </el-table-column>
+                </el-table>
+            </div>
+        </div>`,
+        setup() {
+            const loading = ref(false);
+            const loadingOrders = ref(false);
+            const saving = ref(false);
+            const orders = ref([]);
+            const search = ref('');
+            const status = ref('');
+            const form = reactive({
+                enabled: false,
+                gateway: 'https://pay.cyru.cn',
+                pid: '',
+                key: '',
+                key_masked: '',
+                type: 'alipay',
+                methods: ['alipay'],
+                quota_per_cny: 70000,
+                min: 0.01,
+                max: 10000,
+                shop_name: 'ZZ 中转站充值',
+                notify_url: '',
+                return_url: '',
+            });
+
+            function statusText(value) {
+                return { pending: '待支付', paid: '已支付', delivered: '已到账', closed: '已关闭' }[value] || value;
+            }
+            function statusType(value) {
+                return { pending: 'warning', paid: 'primary', delivered: 'success', closed: 'info' }[value] || 'info';
+            }
+            function methodLabel(value) {
+                return { alipay: '支付宝', wxpay: '微信支付', qqpay: 'QQ 钱包', bank: '网银' }[value] || value;
+            }
+
+            async function loadSettings() {
+                loading.value = true;
+                try {
+                    const { data } = await api.get('/admin/payment/settings');
+                    Object.assign(form, data.data);
+                    form.key = '';
+                } catch (e) {
+                    ElMessage.error(errMsg(e));
+                } finally {
+                    loading.value = false;
+                }
+            }
+
+            async function loadOrders() {
+                loadingOrders.value = true;
+                try {
+                    const { data } = await api.get('/admin/payment/orders', {
+                        params: { search: search.value || undefined, status: status.value || undefined },
+                    });
+                    orders.value = data.data || [];
+                } catch (e) {
+                    ElMessage.error(errMsg(e));
+                } finally {
+                    loadingOrders.value = false;
+                }
+            }
+
+            async function save() {
+                if (!form.methods.length) {
+                    ElMessage.warning('至少保留一种支付方式');
+                    return;
+                }
+                if (!form.methods.includes(form.type)) form.type = form.methods[0];
+                saving.value = true;
+                try {
+                    const payload = { ...form };
+                    if (!payload.key) delete payload.key;
+                    const { data } = await api.put('/admin/payment/settings', payload);
+                    Object.assign(form, data.data);
+                    form.key = '';
+                    ElMessage.success('支付配置已保存');
+                } catch (e) {
+                    ElMessage.error(errMsg(e));
+                } finally {
+                    saving.value = false;
+                }
+            }
+
+            async function simulate(row) {
+                try {
+                    await ElMessageBox.confirm('这会绕过网关直接把这笔订单标记为已到账，并给用户增加额度。仅用于用户已付款但回调丢失，或本地补单；确定继续？', '补单到账', { type: 'warning' });
+                    await api.post('/admin/payment/orders/' + row.id + '/simulate');
+                    ElMessage.success('已补单到账');
+                    await loadOrders();
+                } catch (e) {
+                    if (e !== 'cancel') ElMessage.error(errMsg(e));
+                }
+            }
+
+            onMounted(async () => {
+                await loadSettings();
+                await loadOrders();
+            });
+
+            return { ...common(), loading, loadingOrders, saving, orders, search, status, form, methods: form.methods, methodLabel, statusText, statusType, loadOrders, save, simulate };
+        },
+    };
+
+    /* ================= 系统设置 ================= */
+
+    const SettingsPage = {
+        template: `
+        <div class="settings-page">
+            <div class="panel">
+                <div class="panel-title">站点信息</div>
+                <el-form label-width="130px" v-loading="loading">
+                    <el-form-item label="站点名称">
+                        <el-input v-model="form.site_name" placeholder="显示在官网、控制台和登录页" />
+                    </el-form-item>
+                    <el-form-item label="开放注册">
+                        <el-switch v-model="form.registration_enabled" />
+                        <span class="form-tip">关闭后只能由管理员创建用户</span>
+                    </el-form-item>
+                    <el-form-item label="公告">
+                        <el-input v-model="form.announcement" type="textarea" :rows="4" placeholder="显示在登录页的公告文字" />
+                    </el-form-item>
+                </el-form>
+            </div>
+
+            <div class="panel">
+                <div class="panel-title">额度与计费</div>
+                <el-form label-width="130px">
+                    <el-form-item label="新用户赠送额度">
+                        <el-input-number v-model="form.default_quota" :min="0" :step="500000" style="width: 240px" />
+                        <div class="hint">约 {{ usd(form.default_quota) }}，注册后自动到账。</div>
+                    </el-form-item>
+                    <el-form-item label="积分比例">
+                        <el-input-number v-model="form.quota_per_usd" :min="1000" :max="100000000" :step="100000" style="width: 240px" />
+                        <span class="form-tip">额度 = 1 美元</span>
+                        <div class="hint">默认 500000。修改后新的调用按新比例计费，页面金额同步换算；历史日志不重算。</div>
+                    </el-form-item>
+                    <el-form-item label="允许创建令牌">
+                        <el-switch v-model="form.allow_user_create_token" />
+                    </el-form-item>
+                </el-form>
+            </div>
+
+            <div class="panel">
+                <div class="panel-title">账号与登录</div>
+                <el-form label-width="130px">
+                    <el-form-item label="强制邮箱验证">
+                        <el-switch v-model="form.email_verification_required" />
+                        <span class="form-tip">开启前请先配置 SMTP，否则新用户无法登录</span>
+                    </el-form-item>
+                    <el-form-item label="GitHub Client ID">
+                        <el-input v-model="form.oauth_github_client_id" placeholder="留空则隐藏 GitHub 登录" />
+                    </el-form-item>
+                    <el-form-item label="GitHub Secret">
+                        <el-input v-model="form.oauth_github_client_secret" type="password" show-password placeholder="OAuth App Client Secret" />
+                    </el-form-item>
+                    <el-form-item label="Google Client ID">
+                        <el-input v-model="form.oauth_google_client_id" placeholder="留空则隐藏 Google 登录" />
+                    </el-form-item>
+                    <el-form-item label="Google Secret">
+                        <el-input v-model="form.oauth_google_client_secret" type="password" show-password placeholder="OAuth 2.0 Client Secret" />
+                    </el-form-item>
+                    <el-form-item>
+                        <el-button type="primary" :loading="saving" @click="save">保存设置</el-button>
+                        <span class="form-tip">GitHub 回调地址：{{ callbackBase }}/api/auth/oauth/github/callback；Google 同理</span>
+                    </el-form-item>
+                </el-form>
+            </div>
+
+            <div class="panel">
+                <div class="panel-title">配置导入导出</div>
+                <div class="muted" style="margin-bottom: 12px">
+                    导出渠道、模型价格、支付配置和站点设置，换服务器时可直接导入。导出文件包含上游 Key 和支付密钥，请只保存在安全位置。
+                </div>
+                <div class="toolbar" style="margin-bottom: 0">
+                    <el-button type="primary" :loading="exporting" @click="exportConfig">导出全部配置</el-button>
+                    <el-button :loading="importing" @click="pickImport">导入配置文件</el-button>
+                    <input ref="importInput" type="file" accept=".json,application/json" style="display:none" @change="onImportFile" />
+                </div>
+            </div>
+        </div>`,
+        setup() {
+            const loading = ref(false);
+            const saving = ref(false);
+            const exporting = ref(false);
+            const importing = ref(false);
+            const importInput = ref(null);
+            const form = reactive({
+                site_name: '',
+                registration_enabled: true,
+                default_quota: 500000,
+                quota_per_usd: 500000,
+                allow_user_create_token: true,
+                email_verification_required: false,
+                oauth_github_client_id: '',
+                oauth_github_client_secret: '',
+                oauth_google_client_id: '',
+                oauth_google_client_secret: '',
+                announcement: '',
+            });
+
+            const callbackBase = window.location.origin;
+
+            async function load() {
+                loading.value = true;
+                try {
+                    const { data } = await api.get('/admin/settings');
+                    const settings = data.settings;
+                    form.site_name = settings.site_name || '';
+                    form.registration_enabled = String(settings.registration_enabled) === '1';
+                    form.default_quota = Number(settings.default_quota || 0);
+                    form.quota_per_usd = Number(settings.quota_per_usd || data.quota_per_usd || 500000);
+                    form.allow_user_create_token = String(settings.allow_user_create_token) === '1';
+                    form.email_verification_required = String(settings.email_verification_required) === '1';
+                    form.oauth_github_client_id = settings.oauth_github_client_id || '';
+                    form.oauth_github_client_secret = settings.oauth_github_client_secret || '';
+                    form.oauth_google_client_id = settings.oauth_google_client_id || '';
+                    form.oauth_google_client_secret = settings.oauth_google_client_secret || '';
+                    form.announcement = settings.announcement || '';
+                    state.quotaPerUsd = data.quota_per_usd;
+                    state.oauthProviders = data.oauth_providers || { github: false, google: false };
+                } catch (e) {
+                    ElMessage.error(errMsg(e));
+                } finally {
+                    loading.value = false;
+                }
+            }
+
+            async function save() {
+                saving.value = true;
+                try {
+                    await api.put('/admin/settings', {
+                        ...form,
+                        registration_enabled: form.registration_enabled ? 1 : 0,
+                        allow_user_create_token: form.allow_user_create_token ? 1 : 0,
+                        email_verification_required: form.email_verification_required ? 1 : 0,
+                    });
+                    state.siteName = form.site_name;
+                    state.registrationEnabled = form.registration_enabled;
+                    state.announcement = form.announcement;
+                    state.quotaPerUsd = Number(form.quota_per_usd || state.quotaPerUsd);
+                    ElMessage.success('设置已保存');
+                } catch (e) {
+                    ElMessage.error(errMsg(e));
+                } finally {
+                    saving.value = false;
+                }
+            }
+
+            async function exportConfig() {
+                exporting.value = true;
+                try {
+                    const response = await api.get('/admin/config/export', { responseType: 'blob' });
+                    const url = URL.createObjectURL(response.data);
+                    const link = document.createElement('a');
+                    link.href = url;
+                    link.download = 'zz-relay-config-' + new Date().toISOString().slice(0, 19).replace(/[-:T]/g, '') + '.json';
+                    document.body.appendChild(link);
+                    link.click();
+                    link.remove();
+                    setTimeout(() => URL.revokeObjectURL(url), 1000);
+                    ElMessage.success('配置已导出');
+                } catch (e) {
+                    ElMessage.error(errMsg(e, '导出失败'));
+                } finally {
+                    exporting.value = false;
+                }
+            }
+
+            function pickImport() {
+                if (importInput.value) importInput.value.click();
+            }
+
+            async function onImportFile(event) {
+                const file = event.target.files && event.target.files[0];
+                event.target.value = '';
+                if (!file) return;
+
+                try {
+                    await ElMessageBox.confirm(
+                        '导入会覆盖同名的渠道、模型价格和站点设置，并写入支付密钥。建议先导出当前配置备份，确定继续？',
+                        '导入配置',
+                        { type: 'warning' }
+                    );
+                } catch (e) {
+                    return;
+                }
+
+                importing.value = true;
+                try {
+                    const text = await file.text();
+                    const data = JSON.parse(text);
+                    const result = await api.post('/admin/config/import', data);
+                    const counts = result.data.counts || {};
+                    ElMessage.success(`导入完成：渠道 ${counts.channels || 0} 个，模型 ${counts.prices || 0} 个，设置 ${counts.settings || 0} 项`);
+                    await load();
+                } catch (e) {
+                    ElMessage.error(errMsg(e, '导入失败，请检查 JSON 文件'));
+                } finally {
+                    importing.value = false;
+                }
+            }
+
+            onMounted(load);
+
+            return { ...common(), loading, saving, exporting, importing, importInput, form, callbackBase, save, exportConfig, pickImport, onImportFile };
+        },
+    };
+
+    /* ================= 审计日志 ================= */
+    const AuditPage = {
+        template: `
+        <div>
+            <div class="toolbar">
+                <el-input v-model="search" placeholder="搜索操作或内容" clearable style="width: 260px" @keyup.enter="load" />
+                <el-button @click="load">查询</el-button>
+            </div>
+            <div class="panel">
+                <el-table :data="rows" v-loading="loading" empty-text="暂无审计记录">
+                    <el-table-column prop="id" label="ID" width="70" />
+                    <el-table-column prop="action" label="操作" min-width="220" show-overflow-tooltip />
+                    <el-table-column prop="user_id" label="操作者 ID" width="100" />
+                    <el-table-column label="内容" min-width="300" show-overflow-tooltip>
+                        <template #default="{ row }">{{ detailText(row.detail) }}</template>
+                    </el-table-column>
+                    <el-table-column prop="ip" label="IP" width="130" />
+                    <el-table-column prop="created_at" label="时间" width="170" />
+                </el-table>
+                <div class="pager">
+                    <el-pagination layout="total, prev, pager, next" :total="total" :page-size="perPage" :current-page="page" @current-change="onPage" />
+                </div>
+            </div>
+        </div>`,
+        setup() {
+            const rows = ref([]);
+            const loading = ref(false);
+            const search = ref('');
+            const page = ref(1);
+            const perPage = 30;
+            const total = ref(0);
+
+            function detailText(detail) {
+                if (!detail) return '-';
+                try {
+                    return JSON.stringify(detail);
+                } catch (e) {
+                    return String(detail);
+                }
+            }
+
+            async function load() {
+                loading.value = true;
+                try {
+                    const { data } = await api.get('/admin/audit-logs', { params: { search: search.value || undefined, page: page.value, per_page: perPage } });
+                    rows.value = data.data;
+                    total.value = data.total;
+                } catch (e) {
+                    ElMessage.error(errMsg(e));
+                } finally {
+                    loading.value = false;
+                }
+            }
+
+            function onPage(value) {
+                page.value = value;
+                load();
+            }
+
+            onMounted(load);
+
+            return { ...common(), rows, loading, search, page, perPage, total, load, onPage, detailText };
+        },
+    };
+
+    /* ================= 个人中心 ================= */
+
+    const ProfilePage = {
+        template: `
+        <div>
+            <div class="panel" style="max-width: 760px">
+                <div class="panel-title">账号信息</div>
+                <el-descriptions :column="2" border>
+                    <el-descriptions-item label="用户名">{{ state.user ? state.user.username : '-' }}</el-descriptions-item>
+                    <el-descriptions-item label="角色">{{ state.user && state.user.role === 'admin' ? '管理员' : '普通用户' }}</el-descriptions-item>
+                    <el-descriptions-item label="账户余额">{{ state.user ? usd(state.user.quota) : '-' }}</el-descriptions-item>
+                    <el-descriptions-item label="累计使用">{{ state.user ? usd(state.user.used_quota) : '-' }}</el-descriptions-item>
+                    <el-descriptions-item label="邀请码">
+                        <span v-if="inviteCode" class="key-cell"><span class="mono">{{ inviteCode }}</span><el-button link type="primary" @click="copyText(inviteCode)">复制</el-button></span>
+                        <span v-else class="muted">-</span>
+                    </el-descriptions-item>
+                    <el-descriptions-item label="注册时间">{{ state.user ? dt(state.user.created_at) : '-' }}</el-descriptions-item>
+                </el-descriptions>
+            </div>
+
+            <div class="panel" style="max-width: 760px">
+                <div class="panel-title">修改密码</div>
+                <el-form label-width="96px" style="max-width: 420px">
+                    <el-form-item label="原密码">
+                        <el-input v-model="pwd.old_password" type="password" show-password />
+                    </el-form-item>
+                    <el-form-item label="新密码">
+                        <el-input v-model="pwd.new_password" type="password" show-password placeholder="至少 6 位" />
+                    </el-form-item>
+                    <el-form-item>
+                        <el-button type="primary" :loading="saving" @click="changePassword">保存</el-button>
+                    </el-form-item>
+                </el-form>
+            </div>
+        </div>`,
+        setup() {
+            const saving = ref(false);
+            const pwd = reactive({ old_password: '', new_password: '' });
+            const inviteCode = computed(() => {
+                return state.user && state.user.invite_code ? state.user.invite_code : '';
+            });
+
+            async function changePassword() {
+                if (!pwd.old_password || !pwd.new_password) {
+                    return ElMessage.warning('请填写原密码和新密码');
+                }
+                saving.value = true;
+                try {
+                    await api.post('/password', { ...pwd });
+                    ElMessage.success('密码已修改');
+                    pwd.old_password = '';
+                    pwd.new_password = '';
+                } catch (e) {
+                    ElMessage.error(errMsg(e));
+                } finally {
+                    saving.value = false;
+                }
+            }
+
+            return { ...common(), saving, pwd, inviteCode, changePassword };
+        },
+    };
+
+    /* ================= 接入文档 ================= */
+
+    const DocsPage = {
+        template: `
+        <div class="docs-page">
+            <div class="docs-hero">
+                <div class="docs-hero-copy">
+                    <span class="docs-eyebrow">接入文档</span>
+                    <h2>把 base_url 换掉，就能接入</h2>
+                    <p>兼容 OpenAI SDK 与 Anthropic 客户端，支持流式输出。下面的地址就是当前站点。</p>
+                </div>
+                <div class="base-url-card">
+                    <span>Base URL</span>
+                    <div class="base-url-row">
+                        <code>{{ baseUrl }}</code>
+                        <el-button size="small" @click="copyText(baseUrl)">复制</el-button>
+                    </div>
+                    <small>OpenAI 客户端填这个地址；Anthropic 客户端填 {{ origin }}</small>
+                </div>
+            </div>
+
+            <div class="docs-columns">
+                <div class="panel">
+                    <div class="panel-title">鉴权</div>
+                    <p class="docs-text">在请求头携带令牌，二选一：</p>
+                    <pre class="docs-pre">Authorization: Bearer sk-你的令牌
+x-api-key: sk-你的令牌</pre>
+                    <p class="docs-text">令牌在「令牌管理」创建，可限制额度、模型、IP 和有效期。</p>
+                </div>
+
+                <div class="panel">
+                    <div class="panel-title">API 端点</div>
+                    <ul class="api-list">
+                        <li><span class="api-method post">POST</span><code>/v1/chat/completions</code><span>对话</span></li>
+                        <li><span class="api-method post">POST</span><code>/v1/messages</code><span>Anthropic</span></li>
+                        <li><span class="api-method post">POST</span><code>/v1/messages/count_tokens</code><span>估算</span></li>
+                        <li><span class="api-method post">POST</span><code>/v1/embeddings</code><span>向量</span></li>
+                        <li><span class="api-method post">POST</span><code>/v1/images/generations</code><span>图片</span></li>
+                        <li><span class="api-method get">GET</span><code>/v1/models</code><span>模型</span></li>
+                    </ul>
+                </div>
+            </div>
+
+            <div class="panel">
+                <div class="docs-head">
+                    <div class="panel-title">调用示例</div>
+                    <el-radio-group v-model="lang" size="small">
+                        <el-radio-button label="curl">cURL</el-radio-button>
+                        <el-radio-button label="python">Python</el-radio-button>
+                        <el-radio-button label="node">Node.js</el-radio-button>
+                    </el-radio-group>
+                </div>
+                <pre class="docs-pre docs-code">{{ example }}</pre>
+                <div class="docs-actions">
+                    <el-button @click="copyText(example)">复制示例</el-button>
+                    <span>模型名必须已在「模型与价格」启用，并且渠道模型列表包含它。</span>
+                </div>
+            </div>
+
+            <div class="docs-columns">
+                <div class="panel">
+                    <div class="panel-title">Claude Code / Anthropic</div>
+                    <p class="docs-text">Claude Code 使用 Anthropic 协议，把地址指向本站即可：</p>                    <pre class="docs-pre">export ANTHROPIC_BASE_URL={{ origin }}
+export ANTHROPIC_AUTH_TOKEN=sk-你的令牌</pre>
+                    <p class="docs-text">原生 /v1/messages 只会路由到 Anthropic 类型渠道；Claude 模型想走 OpenAI 渠道，请改用 /v1/chat/completions。</p>
+                </div>
+
+                <div class="panel">
+                    <div class="panel-title">常见错误码</div>
+                    <ul class="error-list">
+                        <li><b>401</b><span>令牌无效或已禁用</span></li>
+                        <li><b>402</b><span>账户额度不足</span></li>
+                        <li><b>403</b><span>模型不在令牌白名单</span></li>
+                        <li><b>404</b><span>模型未配置价格</span></li>
+                        <li><b>503</b><span>没有可用渠道</span></li>
+                    </ul>
+                </div>
+            </div>
+        </div>`,
+        setup() {
+            const origin = location.origin;
+            const baseUrl = origin + '/v1';
+            const lang = ref('curl');
+
+            const examples = {
+                curl: 'curl ' + baseUrl + '/chat/completions \\\n'
+                    + '  -H "Authorization: Bearer sk-你的令牌" \\\n'
+                    + '  -H "Content-Type: application/json" \\\n'
+                    + '  -d \'{\n'
+                    + '    "model": "Qwen/Qwen3-8B",\n'
+                    + '    "messages": [{"role": "user", "content": "你好"}],\n'
+                    + '    "stream": true\n'
+                    + '  }\'',
+                python: 'from openai import OpenAI\n\n'
+                    + 'client = OpenAI(\n'
+                    + '    base_url="' + baseUrl + '",\n'
+                    + '    api_key="sk-你的令牌",\n'
+                    + ')\n\n'
+                    + 'resp = client.chat.completions.create(\n'
+                    + '    model="Qwen/Qwen3-8B",\n'
+                    + '    messages=[{"role": "user", "content": "你好"}],\n'
+                    + '    stream=True,\n'
+                    + ')\n\n'
+                    + 'for chunk in resp:\n'
+                    + '    print(chunk.choices[0].delta.content or "", end="")',
+                node: 'import OpenAI from "openai";\n\n'
+                    + 'const client = new OpenAI({\n'
+                    + '  baseURL: "' + baseUrl + '",\n'
+                    + '  apiKey: "sk-你的令牌",\n'
+                    + '});\n\n'
+                    + 'const stream = await client.chat.completions.create({\n'
+                    + '  model: "Qwen/Qwen3-8B",\n'
+                    + '  messages: [{ role: "user", content: "你好" }],\n'
+                    + '  stream: true,\n'
+                    + '});\n\n'
+                    + 'for await (const chunk of stream) {\n'
+                    + '  process.stdout.write(chunk.choices[0]?.delta?.content || "");\n'
+                    + '}',
+            };
+
+            const example = computed(() => examples[lang.value] || examples.curl);
+
+            return { ...common(), origin, baseUrl, lang, example };
+        },
+    };
+
+    /* ================= 路由与布局 ================= */
+
+    const views = {
+        '/dashboard': DashboardPage,
+        '/forgot-password': ForgotPasswordPage,
+        '/reset-password': ResetPasswordPage,
+        '/channels': ChannelsPage,
+        '/tokens': TokensPage,
+        '/users': UsersPage,
+        '/prices': PricesPage,
+        '/logs': LogsPage,
+        '/codes': CodesPage,
+        '/payments': PaymentPage,
+        '/audit': AuditPage,
+        '/recharge': RechargePage,
+        '/redeem': RedeemPage,
+        '/settings': SettingsPage,
+        '/profile': ProfilePage,
+        '/docs': DocsPage,
+    };
+
+    const AdminDenied = {
+        template: `
+        <div class="denied-wrap">
+            <div class="denied-card">
+                <div class="denied-mark"><el-icon><Lock /></el-icon></div>
+                <h1>这里是站点后台</h1>
+                <p>当前账号 <b>{{ state.user ? state.user.username : '' }}</b> 是普通用户，只能进入用户控制台。</p>
+                <p class="denied-hint">请退出后使用管理员账号登录。管理员可以在这里配置渠道、模型与价格、用户额度和站点设置。</p>
+                <div class="denied-actions">
+                    <el-button type="primary" @click="toConsole">进入用户控制台</el-button>
+                    <el-button @click="logout">退出并更换账号</el-button>
+                </div>
+                <a class="denied-link" href="/">返回官网</a>
+            </div>
+        </div>`,
+        setup() {
+            function toConsole() {
+                location.href = '/console/#/dashboard';
+            }
+
+            async function logout() {
+                try {
+                    await api.post('/logout');
+                } catch (e) {
+                    /* 忽略 */
+                }
+                state.token = '';
+                state.user = null;
+                localStorage.removeItem('zz_token');
+                location.href = '/_admin/#/login';
+            }
+
+            return { state, toConsole, logout };
+        },
+    };
+
+    const App = {
+        template: `
+        <div v-if="booting" class="boot"><span class="boot-dot"></span>正在加载</div>
+        <login-page v-else-if="!state.token || !state.user" />
+        <admin-denied v-else-if="adminEntry && !isAdmin" />
+        <div v-else class="layout">
+            <aside class="sidebar">
+                <a class="side-brand" href="/">
+                    <span class="brand-mark">Z</span>
+                    <span class="side-brand-text">
+                        <strong>{{ state.siteName }}</strong>
+                        <small>{{ adminEntry ? '站点后台' : 'API 中转平台' }}</small>
+                    </span>
+                </a>
+
+                <el-menu class="side-menu" :default-active="state.route" background-color="#ffffff" text-color="#5b6b80" active-text-color="#2563eb" @select="go">
+                    <template v-for="item in menus" :key="item.group || item.path">
+                        <div v-if="item.group" class="menu-group">{{ item.group }}</div>
+                        <el-menu-item v-else :index="item.path">
+                            <el-icon><component :is="item.icon" /></el-icon>
+                            <span>{{ item.title }}</span>
+                        </el-menu-item>
+                    </template>
+                </el-menu>
+
+                <div class="side-bottom">
+                    <a v-if="isAdmin" class="side-link" :href="adminEntry ? '/console/#/dashboard' : '/_admin/#/dashboard'">
+                        <el-icon><Monitor /></el-icon>
+                        <span>{{ adminEntry ? '用户控制台' : '站点后台' }}</span>
+                    </a>
+                    <a class="side-link" href="/" target="_blank" rel="noopener">
+                        <el-icon><HomeFilled /></el-icon>
+                        <span>返回官网</span>
+                    </a>
+                    <div class="side-version">ZZ Relay v1.0</div>
+                </div>
+            </aside>
+
+            <div class="main">
+                <header class="topbar">
+                    <div class="crumb">
+                        <span>{{ adminEntry ? '站点后台' : '控制台' }}</span>
+                        <span class="crumb-sep">/</span>
+                        <b>{{ pageTitle }}</b>
+                    </div>
+                    <div class="top-right">
+                        <span class="role-tag" v-if="isAdmin">管理员</span>
+                        <a v-if="isAdmin && !adminEntry" class="top-doc top-admin" href="/_admin/#/dashboard">站点后台</a>
+                        <a v-if="!adminEntry" class="top-doc" href="/console/#/docs">接入文档</a>
+                        <div class="quota-chip" v-if="!adminEntry"><span>余额</span><b>{{ balance }}</b></div>
+                        <el-dropdown @command="onCommand">
+                            <span class="user-btn">
+                                <span class="avatar">{{ avatar }}</span>
+                                <span class="user-name">{{ state.user.username }}</span>
+                                <el-icon class="caret"><ArrowDown /></el-icon>
+                            </span>
+                            <template #dropdown>
+                                <el-dropdown-menu>
+                                    <el-dropdown-item v-if="!adminEntry" command="profile">个人中心</el-dropdown-item>
+                                    <el-dropdown-item v-if="!adminEntry" command="docs">接入文档</el-dropdown-item>
+                                    <el-dropdown-item v-if="isAdmin" command="admin">{{ adminEntry ? '用户控制台' : '站点后台' }}</el-dropdown-item>
+                                    <el-dropdown-item command="home">返回官网</el-dropdown-item>
+                                    <el-dropdown-item command="logout" divided>退出登录</el-dropdown-item>
+                                </el-dropdown-menu>
+                            </template>
+                        </el-dropdown>
+                    </div>
+                </header>
+
+                <section class="content">
+                    <component :is="currentView" :key="state.route" @refresh="loadMe" />
+                </section>
+            </div>
+        </div>`,
+        setup() {
+            const booting = ref(true);
+            const isAdmin = computed(() => state.user && state.user.role === 'admin');
+            const adminEntry = siteMode;
+            const adminRoutes = ['/channels', '/users', '/prices', '/codes', '/payments', '/audit', '/settings'];
+            const adminEntryRoutes = ['/dashboard', '/channels', '/prices', '/users', '/codes', '/payments', '/audit', '/settings', '/logs', '/forgot-password', '/reset-password'];
+
+            const menus = computed(() => {
+                if (adminEntry) {
+                    return [
+                        { group: '站点后台' },
+                        { path: '/dashboard', title: '仪表盘', icon: 'Odometer' },
+                        { path: '/channels', title: '渠道管理', icon: 'Connection' },
+                        { path: '/prices', title: '模型与价格', icon: 'PriceTag' },
+                        { path: '/users', title: '用户管理', icon: 'User' },
+                        { path: '/codes', title: '兑换码', icon: 'Ticket' },
+                        { path: '/payments', title: '支付管理', icon: 'Wallet' },
+                        { path: '/settings', title: '系统设置', icon: 'Setting' },
+                        { group: '监控' },
+                        { path: '/logs', title: '调用日志', icon: 'Document' },
+                        { path: '/audit', title: '审计日志', icon: 'Tickets' },
+                    ];
+                }
+
+                return [
+                    { group: '工作台' },
+                    { path: '/dashboard', title: '仪表盘', icon: 'Odometer' },
+                    { path: '/tokens', title: '令牌管理', icon: 'Key' },
+                    { group: '使用记录' },
+                    { path: '/logs', title: '调用日志', icon: 'Document' },
+                    { path: '/docs', title: '接入文档', icon: 'Reading' },
+                    { group: '账户' },
+                    { path: '/recharge', title: '在线充值', icon: 'Wallet' },
+                    { path: '/redeem', title: '兑换中心', icon: 'Ticket' },
+                    { path: '/profile', title: '个人中心', icon: 'UserFilled' },
+                ];
+            });
+
+            const pageTitle = computed(() => {
+                const hit = menus.value.find((item) => item.path === state.route);
+                return hit ? hit.title : '仪表盘';
+            });
+
+            const currentView = computed(() => views[state.route] || DashboardPage);
+            const balance = computed(() => (state.user ? usd(state.user.quota) : '-'));
+            const avatar = computed(() => (state.user ? state.user.username.slice(0, 1).toUpperCase() : 'U'));
+
+            function guard() {
+                if (adminEntry) {
+                    if (adminEntryRoutes.indexOf(state.route) === -1) {
+                        go('/dashboard');
+                    }
+
+                    return;
+                }
+
+                if (adminRoutes.indexOf(state.route) !== -1) {
+                    go('/dashboard');
+                }
+            }
+
+            async function loadMe() {
+                const { data } = await api.get('/me');
+                state.user = data.user;
+                state.quotaPerUsd = data.quota_per_usd;
+                state.siteName = data.site_name;
+                state.announcement = data.announcement;
+                guard();
+            }
+
+            async function loadPublicSettings() {
+                try {
+                    const { data } = await api.get('/auth/settings');
+                    state.siteName = data.site_name;
+                    state.registrationEnabled = data.registration_enabled;
+                    state.announcement = data.announcement;
+                    state.quotaPerUsd = data.quota_per_usd;
+                    state.oauthProviders = data.oauth_providers || { github: false, google: false };
+                } catch (e) {
+                    /* 后端未就绪时仍展示登录页 */
+                }
+            }
+
+            function onHashChange() {
+                state.route = normalizeRoute();
+                if (!state.token) {
+                    return;
+                }
+                if (!views[state.route] && state.route !== '/login' && state.route !== '/register') {
+                    go('/dashboard');
+                    return;
+                }
+                guard();
+            }
+
+            function onCommand(command) {
+                if (command === 'profile') {
+                    go('/profile');
+                    return;
+                }
+                if (command === 'docs') {
+                    go('/docs');
+                    return;
+                }
+                if (command === 'admin') {
+                    location.href = adminEntry ? '/console/#/dashboard' : '/_admin/#/dashboard';
+                    return;
+                }
+                if (command === 'home') {
+                    window.open('/', '_blank');
+                    return;
+                }
+                if (command === 'logout') {
+                    api.post('/logout').catch(() => {});
+                    state.token = '';
+                    state.user = null;
+                    localStorage.removeItem('zz_token');
+                    go('/login');
+                }
+            }
+
+            onMounted(async () => {
+                window.addEventListener('hashchange', onHashChange);
+                await loadPublicSettings();
+                if (state.token) {
+                    try {
+                        await loadMe();
+                    } catch (e) {
+                        state.token = '';
+                        state.user = null;
+                        localStorage.removeItem('zz_token');
+                    }
+                }
+                booting.value = false;
+
+                if (state.token) {
+                    if (!location.hash || state.route === '/login' || state.route === '/register') {
+                        go('/dashboard');
+                    } else {
+                        guard();
+                    }
+                } else if (location.hash && location.hash !== '#/login' && location.hash !== '#/register') {
+                    location.hash = '';
+                }
+            });
+
+            onUnmounted(() => {
+                window.removeEventListener('hashchange', onHashChange);
+            });
+
+            return {
+                ...common(),
+                booting,
+                isAdmin,
+                adminEntry,
+                menus,
+                pageTitle,
+                currentView,
+                balance,
+                avatar,
+                loadMe,
+                go,
+                onCommand,
+            };
+        },
+    };
+
+    const app = createApp(App);
+    app.use(ElementPlus, { locale: ElementPlusLocaleZhCn });
+    app.component('login-page', LoginPage);
+    app.component('admin-denied', AdminDenied);
+
+    if (window.ElementPlusIconsVue) {
+        Object.entries(ElementPlusIconsVue).forEach(([name, component]) => {
+            app.component(name, component);
+        });
+    }
+
+    app.mount('#app');
+})();

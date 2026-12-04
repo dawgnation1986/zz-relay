@@ -1,0 +1,178 @@
+# ZZ 中转站
+
+基于 **PHP 8.2 + Laravel 12 + Vue 3 + Element Plus** 的 AI 模型 API 中转站，交互与计费口径参考 New API / One API。
+
+前端全部本地化（Vue、Element Plus、ECharts、Axios 都在 `server/public/vendor`），不依赖 CDN，断网也能打开。
+
+## 三个入口
+
+| 入口 | 地址 | 说明 |
+| --- | --- | --- |
+| 官网 | <http://127.0.0.1:8000/> | 产品介绍、模型价格、接入文档、注册登录 |
+| 用户控制台 | <http://127.0.0.1:8000/console/> | 所有用户（包括管理员）：仪表盘、令牌、日志、兑换、个人中心 |
+| 站点后台 | <http://127.0.0.1:8000/_admin/> | 仅管理员：渠道、模型与价格、用户、兑换码、系统设置、全站日志 |
+
+默认管理员：`admin` / `admin123456`，登录站点后台后请立刻修改密码。
+
+> `/console/` 永远是用户后台，管理员登录也只多一个「管理员」身份标识和「站点后台」入口，不会出现渠道、用户管理等站点菜单。`/_admin/` 是独立站点后台，不再包含「令牌管理」「接入文档」「个人中心」这类用户功能。旧地址 `/admin/` 会自动跳转到 `/_admin/`。
+
+## 功能
+
+- 厂商预设：硅基流动、DeepSeek 官方、OpenAI、Anthropic、Gemini、智谱 BigModel、阿里云百炼/通义千问、Kimi、OpenRouter、自定义
+- 渠道配置：选厂商自动填 Base URL 和协议，填 Key 后一次拉取该上游全部模型，多选后批量接入
+- 模型与价格：启用 / 停用模型、按倍率计费、按次固定扣费；可配置上下文窗口、最大输出、工具调用、图片输入、思考模式
+- 协议互通：OpenAI 与 Anthropic 双向转换，Gemini 原生协议转换；Anthropic / Gemini 也支持图片输入与工具调用
+- 流式转发（SSE），逐字返回，不缓存整段响应
+- 上下文压缩：请求超过模型上下文窗口时，保留 system 和最近消息，自动丢弃较早内容
+- 思考强度：`reasoning_effort`、`thinking`、`thinking_budget` 等参数按协议透传或转换
+- 令牌（API Key）管理：额度上限、模型白名单、IP 白名单、过期时间、RPM / TPM / 并发限制、一键换 Key
+- 用户与额度：注册、邮箱验证、找回密码、GitHub / Google OAuth、用户分组、余额、邀请码、管理员调额度、兑换码充值
+- 在线充值：彩虹易支付（支付宝），后台可配置网关、PID、密钥、到账比例、单笔限额、已开通支付方式；支持异步回调验签、幂等发货、后台补单到账
+- 配置迁移：后台一键导出/导入渠道、模型价格、支付配置和站点设置，方便迁移到云服务器
+- 协议扩展：`/v1/responses`、音频（Speech / Transcriptions / Translations）、Rerank、Moderations、Files、Batches、图片编辑 / 变体
+- 图片生成：OpenAI 兼容渠道通用转发；Gemini / Imagen 原生图片生成适配
+- 账号安全：注册邮箱验证、找回密码、OAuth 登录、管理员操作审计
+- 渠道运维：RPM / TPM / 并发限流、渠道健康检查、连续失败自动熔断、上游余额查询
+- 调用日志：token 用量、扣费、耗时、渠道、错误信息，支持筛选与分页
+- 站点设置：站点名称、开放注册、赠送额度、公告、积分比例（多少额度 = 1 美元）、SMTP / OAuth 配置
+
+## 站点后台里有什么
+
+- **渠道管理**：先选厂商，自动带出 Base URL、协议和申请地址；填 Key 后点「测试并获取模型」，会真实请求上游 `/models`，返回的模型可以多选、全选或按推荐选择，保存时一次性接入并可选同步价格。也支持测试单个模型，显示 HTTP 状态、耗时和回复样例。
+- **模型与价格**：模型是否对外可用，由两件事共同决定：渠道的模型列表包含它，并且这里已启用。除了输入/输出倍率、按次固定额度，还可以设置上下文窗口、最大输出，以及工具调用、图片输入、思考模式三个能力标记。
+- **用户管理**：创建用户、设置分组、调整额度（正负均可）、禁用、删除。
+- **支付管理**：易支付网关、商户 PID、密钥、到账比例、单笔限额、已开通支付方式、异步回调地址、充值订单列表和补单到账。
+- **系统设置**：站点名称、开放注册、强制邮箱验证、新用户赠送额度、允许创建令牌、公告、积分比例、GitHub / Google OAuth，以及整站配置导入导出。
+- **兑换码 / 调用日志 / 审计日志**：生成兑换码、查看全站请求记录和管理员写操作记录。
+
+## 目录结构
+
+```
+D:\ZhongZhuan
+├─ server\                     Laravel 应用（Web 根目录是 server\public）
+│  ├─ app\Services\Relay\      中转核心：渠道路由、协议适配、SSE、计费、上下文压缩
+│  ├─ app\Services\ProviderProbe.php  厂商模型探测与连通性测试
+│  ├─ config\providers.php     厂商预设（Base URL、协议、推荐模型）
+│  ├─ database\relay.sqlite    SQLite 数据库
+│  └─ public\
+│     ├─ index.html            官网首页
+│     ├─ site\                 官网样式与脚本
+│     ├─ console\              用户控制台入口
+│     ├─ _admin\               站点后台入口
+│     ├─ admin\                控制台 SPA 与旧入口跳转
+│     └─ vendor\               本地化的 Vue / Element Plus / ECharts
+├─ deploy\                     Nginx / Apache 配置示例
+├─ docs\API.md                 接口文档
+└─ start.bat                   启动中转站（默认 8000 端口）
+```
+
+## 快速启动
+
+环境要求：PHP 8.2+（需要 `pdo_sqlite`、`curl`、`mbstring`、`openssl`、`fileinfo`），Windows 下可直接用 phpstudy 自带的 PHP 8.2.9。
+
+`start.bat` 默认用 **Node.js 反向代理 + 6 个 PHP 内置 worker** 启动，解决 PHP 内置服务器单线程导致后台一直转圈的问题。没有安装 Node 时会回退到单进程 PHP，并打印提示；建议安装 Node 18+。
+
+1. 双击 `start.bat`
+2. 打开 <http://127.0.0.1:8000/_admin/>，用 `admin` / `admin123456` 登录
+3. 「渠道管理」→ 新建渠道 → 选厂商（例如硅基流动）→ 填 API Key → 点「测试并获取模型」→ 勾选模型 → 保存
+4. 「模型与价格」→ 确认模型已启用、倍率/上下文/能力正确；如果显示「无渠道」，回到渠道把模型名加进去
+5. 打开 <http://127.0.0.1:8000/console/> 登录用户账号，在「令牌管理」新建令牌，复制 `sk-` 开头的 Key
+6. 用下面的命令测试
+
+```bash
+curl http://127.0.0.1:8000/v1/chat/completions \
+  -H "Authorization: Bearer sk-你的Key" \
+  -H "Content-Type: application/json" \
+  -d '{"model":"Qwen/Qwen3-8B","messages":[{"role":"user","content":"你好"}],"stream":true}'
+```
+
+## 计费规则
+
+- 内部额度单位默认 `500000 额度 = 1 美元`，可在「系统设置 → 额度与计费 → 积分比例」直接改，不用改 `.env`
+- `.env` 的 `RELAY_QUOTA_PER_USD` 只是初始默认值
+- 模型倍率 1 = `$2 / 100 万 tokens`，与 New API 口径一致
+- 单次扣费：`输入 tokens × 输入倍率 + 输出 tokens × 输出倍率`
+- 图片等按次计费模型：在「模型与价格」里设置「固定额度」，例如 40000 额度 ≈ $0.08 / 张
+- 上游没有返回 usage 时，会按字符数估算并标记为「估算」
+
+## 客户端接入
+
+OpenAI SDK / 任意兼容客户端，把 `base_url` 指向 `http://你的域名/v1`，Key 填令牌即可。控制台「接入文档」页有 cURL、Python、Node.js 三份可直接复制的示例。
+
+如果第三方客户端本身是本地 HTML、直接双击用 `file://` 打开，浏览器会以 `Origin: null` 发起跨域请求。服务端已经对所有 `/v1/*` 的 `OPTIONS` 预检返回 CORS 头，地址可以填：
+
+```text
+http://127.0.0.1:8000/v1
+```
+
+不要填成 `http://127.0.0.1:8000/v1/chat/completions`；Base URL 只到 `/v1` 这一层。API Key 必须填控制台「令牌管理」里生成的 `sk-` 开头令牌，不能留空。若客户端仍然报跨域，优先确认它请求的是 `http://127.0.0.1:8000` 而不是 `https://`，并强制刷新页面。
+
+Claude Code 使用 Anthropic 协议：
+
+```bash
+export ANTHROPIC_BASE_URL=http://127.0.0.1:8000
+export ANTHROPIC_AUTH_TOKEN=sk-你的Key
+```
+
+注意：`/v1/messages` 现在会优先直连 Anthropic 类型渠道；如果没有 Anthropic 渠道，会自动把 Anthropic 请求转换为 OpenAI Chat 请求，再把响应转换回 Anthropic 格式（流式响应会合成为 Anthropic SSE 事件）。`/v1beta/models/{model}:generateContent` 是 Gemini 原生入口，内部同样会转换为 Chat 请求。
+
+## 模型能力与请求参数
+
+在「站点后台 → 模型与价格」里，每个模型可以单独设置：
+
+| 字段 | 作用 |
+| --- | --- |
+| `context_window` | 上下文窗口，默认 32768；请求超出时自动压缩较早消息 |
+| `max_output` | 最大输出；请求未传 `max_tokens` 时作为默认值 |
+| `supports_tools` | 工具调用，OpenAI 兼容渠道原样透传 `tools` / `tool_choice` |
+| `supports_vision` | 图片输入，支持 `image_url` 的 base64 data URL 或公网图片地址 |
+| `supports_reasoning` | 思考模式，支持 `reasoning_effort`、`thinking`、`thinking_budget` 等参数 |
+
+上下文压缩由 `RELAY_CONTEXT_COMPRESS=true` 控制，默认开启；保留最近 `RELAY_CONTEXT_KEEP_RECENT=8` 条消息，system 消息始终保留。压缩只影响发给上游的请求，不会改动数据库里的对话。
+
+## 生产部署
+
+- 云服务器部署步骤见 `docs/DEPLOY.md`：环境、`.env`、migrate、Nginx、Node 代理和支付回调检查都在里面。
+- Web 根目录必须指向 `server/public`，不要指向项目根目录
+- Nginx / Apache 配置参考 `deploy/` 目录，关键是关闭 `fastcgi_buffering` / `gzip`，并把超时调到 600 秒，否则流式输出会被缓冲成一次性返回
+- PHP 建议关闭 `output_buffering`，`max_execution_time=0`
+- 正式环境请把 `.env` 里的 `APP_DEBUG` 改为 `false`，并修改默认账号密码
+- 数据库默认 SQLite，适合单机小流量；并发较高时建议切换 MySQL：
+
+```dotenv
+DB_CONNECTION=mysql
+DB_HOST=127.0.0.1
+DB_PORT=3306
+DB_DATABASE=zz_relay
+DB_USERNAME=root
+DB_PASSWORD=你的密码
+```
+
+切换后执行 `php artisan migrate --seed`（在 `server` 目录，用 PHP 8.2 执行）。
+
+> 当前 `.env` 里 `DB_JOURNAL_MODE=MEMORY` 是为了绕开本机文件保护对 SQLite journal 的拦截。正常服务器建议改成 `WAL` 或切 MySQL。
+
+> 项目自带 `server/storage/cacert.pem`，`config/relay.php` 的 `cacert` 会自动传给所有 PHP cURL 请求。若部署到其他机器，保留这个文件即可；也可以用系统的 `curl.cainfo` 替代。
+
+## 常用命令
+
+在 `server` 目录下执行（把 `php` 换成你的 PHP 8.2 路径）：
+
+```bash
+php artisan migrate:fresh --seed   # 重置数据库并写入默认账号、价格、设置
+php artisan route:list             # 查看全部路由
+php artisan config:clear           # 修改 .env 后清缓存
+```
+
+## 已知限制
+
+- **Realtime** 需要上游提供 OpenAI WebSocket 接口。Node 代理已经支持 WebSocket 透传，但当前只识别 `api.openai.com` 类型的 OpenAI 渠道；其他厂商的 Realtime 需要单独适配地址和鉴权头。
+- **Files / Batches** 采用上游透传 + 本地资源映射，渠道是否支持取决于上游；硅基流动等只提供 Chat 的渠道会返回上游 404/400，这是上游能力限制，不是中转站报错。
+- **Anthropic 图片生成**：Anthropic 官方 API 本身不提供图片生成，无法凭空适配；`/v1/images/generations` 对 Anthropic 渠道会返回明确错误。Gemini / Imagen 图片生成和 Gemini 图片编辑 / 变体已适配；OpenAI 兼容渠道继续走通用透传。
+- **OAuth / 邮件**：GitHub / Google OAuth 和 SMTP 发信代码已接入，但需要你填入自己的 OAuth App、Client Secret 和 SMTP 账号；未配置时对应按钮会隐藏或返回 503。
+- **易支付**：当前已配置你的商户 PID 和商户密钥，网关为 `https://pay.cyru.cn`；异步回调必须是公网地址，`127.0.0.1` / `localhost` 会自动使用 http，只能本地补单。正式上线前请在支付后台配置公网回调域名，并确认商户通道可用。
+- **渠道健康检查**：Node 代理每 10 分钟自动执行一次 `channels:health`，连续失败 3 次会自动停用渠道；也可以在渠道页手动点「健康」或「全部健康检查」。
+- **用户分组**：当前用于用户标记和管理筛选，分组差异化倍率尚未实现；需要按分组定价时可在 `BillingService` 里接 `user.group` 做倍率。
+- `start.bat` 的自动健康检查依赖 Node 代理；如果回退到单进程 PHP，请手动运行 `php artisan channels:health` 或 `php artisan schedule:work`。
+
+这些都可以在现有结构上继续扩展：协议适配在 `server/app/Services/Relay`，管理接口在 `server/app/Http/Controllers/Api`。

@@ -1,0 +1,74 @@
+<?php
+
+namespace App\Http\Controllers\Api;
+
+use App\Http\Controllers\Controller;
+use App\Models\RelayLog;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
+use Illuminate\Support\Carbon;
+
+class LogController extends Controller
+{
+    public function index(Request $request): JsonResponse
+    {
+        $user = $request->attributes->get('auth_user');
+
+        return $this->respond($request, RelayLog::query()->where('user_id', $user->id));
+    }
+
+    public function adminIndex(Request $request): JsonResponse
+    {
+        $query = RelayLog::query();
+
+        if ($request->filled('user_id')) {
+            $query->where('user_id', (int) $request->query('user_id'));
+        }
+
+        if ($username = $request->query('username')) {
+            $query->whereHas('user', fn ($q) => $q->where('username', 'like', '%'.$username.'%'));
+        }
+
+        return $this->respond($request, $query);
+    }
+
+    private function respond(Request $request, $query): JsonResponse
+    {
+        if ($model = $request->query('model')) {
+            $query->where('model', 'like', '%'.$model.'%');
+        }
+
+        if ($request->filled('status')) {
+            $status = $request->query('status');
+
+            if ($status === 'success') {
+                $query->where('status', '<', 400);
+            } elseif ($status === 'failed') {
+                $query->where('status', '>=', 400);
+            }
+        }
+
+        if ($request->filled('channel_id')) {
+            $query->where('channel_id', (int) $request->query('channel_id'));
+        }
+
+        if ($request->filled('start')) {
+            $query->where('created_at', '>=', Carbon::parse($request->query('start'))->startOfDay());
+        }
+
+        if ($request->filled('end')) {
+            $query->where('created_at', '<=', Carbon::parse($request->query('end'))->endOfDay());
+        }
+
+        $paginator = $query->with(['user', 'channel', 'token'])
+            ->orderByDesc('id')
+            ->paginate((int) $request->query('per_page', 20));
+
+        return response()->json([
+            'data' => collect($paginator->items())->map->toApiArray(),
+            'total' => $paginator->total(),
+            'page' => $paginator->currentPage(),
+            'last_page' => $paginator->lastPage(),
+        ]);
+    }
+}

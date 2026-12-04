@@ -1,0 +1,308 @@
+# API 说明
+
+Base URL：`http://127.0.0.1:8000`
+
+所有 `/v1/*` 接口都支持浏览器跨域：`OPTIONS` 预检返回 `204` 和 CORS 头，`Origin: null` 的本地 `file://` 页面也可以直接请求。第三方客户端填 `http://127.0.0.1:8000/v1`，不要带 `/chat/completions`，API Key 填 `sk-` 开头的令牌。
+
+## 一、中转接口
+
+所有接口使用令牌鉴权，支持以下任意一种：
+
+```
+Authorization: Bearer sk-xxxxxxxx
+x-api-key: sk-xxxxxxxx
+x-goog-api-key: sk-xxxxxxxx
+```
+
+Gemini 原生接口还可以用查询参数 `?key=sk-xxxxxxxx`。
+
+### 1. 对话（OpenAI 格式）
+
+`POST /v1/chat/completions`
+
+```json
+{
+  "model": "Qwen/Qwen3-8B",
+  "messages": [
+    {"role": "system", "content": "你是一个助手"},
+    {"role": "user", "content": "你好"}
+  ],
+  "stream": true,
+  "temperature": 0.7,
+  "reasoning_effort": "medium"
+}
+```
+
+- 支持 `stream: true`，返回标准 SSE：`data: {...}` / `data: [DONE]`
+- 上游是 Anthropic 或 Gemini 渠道时，系统会自动做请求与响应转换
+- 上游未返回 usage 时，会在最后一个 chunk 补上估算的 usage
+- `max_tokens` 未传时按「模型与价格 → 最大输出」补默认值；超过上下文窗口会自动压缩较早消息
+- OpenAI 兼容渠道的 `tools` / `tool_choice` / `image_url` / `reasoning_effort` / `thinking` 会原样透传
+
+工具调用示例：
+
+```json
+{
+  "model": "Qwen/Qwen3-8B",
+  "messages": [{"role": "user", "content": "北京天气如何？"}],
+  "tools": [{
+    "type": "function",
+    "function": {
+      "name": "get_weather",
+      "description": "查询城市天气",
+      "parameters": {"type": "object", "properties": {"city": {"type": "string"}}, "required": ["city"]}
+    }
+  }]
+}
+```
+
+图片输入示例（`image_url` 支持公网 URL 或 `data:image/png;base64,...`）：
+
+```json
+{
+  "model": "Qwen/Qwen3-VL-8B-Instruct",
+  "messages": [{
+    "role": "user",
+    "content": [
+      {"type": "text", "text": "描述这张图"},
+      {"type": "image_url", "image_url": {"url": "data:image/png;base64,..."}}
+    ]
+  }]
+}
+```
+
+### 2. 对话（Anthropic 格式）
+
+`POST /v1/messages`
+
+```json
+{
+  "model": "claude-sonnet-4-20250514",
+  "max_tokens": 1024,
+  "system": "你是一个助手",
+  "messages": [{"role": "user", "content": "你好"}],
+  "stream": false
+}
+```
+
+只路由到类型为 Anthropic 的渠道时原样透传；没有 Anthropic 渠道时，会自动转换为 OpenAI Chat 请求，再把响应转换回 Anthropic 格式。`stream: true` 时会合成 Anthropic SSE 事件。
+
+`POST /v1/messages/count_tokens` 返回估算的 `input_tokens`。
+
+### 3. Responses（OpenAI 新协议）
+
+`POST /v1/responses`
+
+```json
+{
+  "model": "Qwen/Qwen3-8B",
+  "input": "用一句话解释什么是 API 中转站",
+  "max_output_tokens": 200,
+  "stream": false
+}
+```
+
+返回 `object: response`、`output[].content[].type=output_text`、`output_text` 和 `usage.input_tokens/output_tokens`。内部会转换为 Chat Completions；`stream: true` 时返回 `response.created` / `response.output_text.delta` / `response.completed` 事件。
+
+### 4. 向量
+
+`POST /v1/embeddings`
+
+```json
+{"model": "text-embedding-3-small", "input": "hello world"}
+```
+
+### 5. 图片
+
+`POST /v1/images/generations`
+
+```json
+{"model": "dall-e-3", "prompt": "a cat", "n": 1, "size": "1024x1024"}
+```
+
+OpenAI 兼容渠道原样转发；Gemini / Imagen 渠道会自动转换为 `generateContent` 或 `predict` 并返回 `b64_json`。按「模型与价格」里的固定额度扣费。Anthropic 官方 API 不支持图片生成，会返回明确错误。
+
+`POST /v1/images/edits`（multipart，字段 `image`、`prompt`、`model`、`n`、`size`）和 `POST /v1/images/variations`（`image`、`n`、`size`）优先走 Gemini 图像模型的原生编辑；没有 Gemini 渠道时走 OpenAI 兼容渠道透传。
+
+### 6. 音频
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| POST | `/v1/audio/speech` | 文本转语音，返回音频二进制 |
+| POST | `/v1/audio/transcriptions` | 语音转文字，multipart |
+| POST | `/v1/audio/translations` | 语音翻译，multipart |
+
+请求体按 OpenAI 音频接口原样转发，`model` 会映射为渠道的上游模型名。
+
+### 7. Rerank / Moderations
+
+`POST /v1/rerank` 与 `POST /v1/moderations`，JSON 透传到 OpenAI 兼容渠道的 `/v1/rerank`、`/v1/moderations`。上游是否支持取决于渠道能力。
+
+### 8. Files / Batches
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| GET/POST | `/v1/files` | 列表 / 上传（multipart） |
+| GET/DELETE | `/v1/files/{id}` | 查询 / 删除 |
+| GET | `/v1/files/{id}/content` | 下载文件内容 |
+| GET/POST | `/v1/batches` | 列表 / 创建批处理 |
+| GET | `/v1/batches/{id}` | 查询批处理 |
+| POST | `/v1/batches/{id}/cancel` | 取消批处理 |
+
+资源 ID 会记录在 `relay_resources` 表，后续查询会优先回到创建它的渠道；上游不支持时返回上游原始错误。
+
+### 9. Gemini 原生接口
+
+`POST /v1beta/models/{model}:generateContent`
+
+```json
+{"contents": [{"role": "user", "parts": [{"text": "你好"}]}]}
+```
+
+`POST /v1beta/models/{model}:streamGenerateContent` 返回 Gemini SSE。鉴权支持 `Authorization: Bearer sk-xxx`、`x-goog-api-key: sk-xxx` 或 `?key=sk-xxx`。
+
+### 10. Realtime（WebSocket）
+
+`ws://127.0.0.1:8000/v1/realtime?model=gpt-4o-realtime-preview`
+
+Node 代理在 WebSocket upgrade 时调用内部解析接口，找到支持 OpenAI Realtime 的渠道并透传。当前只识别 `api.openai.com` 的 OpenAI 渠道；没有可用渠道时握手返回 `503`。
+
+### 11. 模型列表
+
+`GET /v1/models` 返回当前已启用、已配置价格且至少有一个启用渠道包含的模型。
+
+一个模型要真正可用，需要同时满足：`模型与价格` 里已启用、至少一个启用渠道的模型列表包含它。管理端模型列表里的「已接入 N / 无渠道」就是这条规则的直观提示。
+
+### 错误格式
+
+```json
+{
+  "error": {
+    "message": "账户额度不足，请先充值或兑换兑换码",
+    "type": "insufficient_quota",
+    "code": "insufficient_quota"
+  }
+}
+```
+
+常见状态码：`401` Key 无效、`402` 额度不足、`403` Key 被禁用或模型不允许、`404` 模型未配置价格、`429` 触发 RPM/TPM/并发限制、`503` 无可用渠道、`502` 上游异常。`429` 会带 `Retry-After`。
+
+### 限流与健康检查
+
+- 令牌支持 `rpm_limit`、`tpm_limit`、`concurrency_limit`，`0` 表示不限制；计数在 `rate_limit_counters` 表里原子累加，跨 PHP worker 生效。
+- `POST /api/admin/channels/{id}/health` 手动检查单个渠道并刷新余额；`POST /api/admin/channels/health/all` 检查全部。
+- `php artisan channels:health` 可在命令行执行；Node 代理每 10 分钟自动执行一次，连续失败 3 次自动停用渠道。
+- 渠道表新增 `fail_count`、`last_error`、`auto_disabled`、`balance` 字段，后台渠道页会显示失败次数和余额。
+
+## 二、控制台接口
+
+除登录、注册、公开设置外，都需要 `Authorization: Bearer at_xxx`（登录返回的会话令牌，不是 sk- 开头的 API Key）。
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| POST | `/api/auth/login` | 登录，返回 token 与用户信息 |
+| POST | `/api/auth/register` | 注册（需站点开启注册） |
+| POST | `/api/auth/forgot-password` | 发送重置密码邮件 |
+| POST | `/api/auth/reset-password` | 用邮件 token 重置密码 |
+| GET | `/api/auth/verify-email` | 邮箱验证链接 |
+| POST | `/api/auth/email/resend` | 重新发送验证邮件（需登录） |
+| GET | `/api/auth/oauth/{provider}` | GitHub / Google OAuth 跳转 |
+| GET | `/api/auth/oauth/{provider}/callback` | OAuth 回调 |
+| GET | `/api/auth/settings` | 站点公开设置 |
+| GET | `/api/public/pricing` | 公开价格表（无需登录，供官网使用） |
+| GET | `/api/me` | 当前用户 |
+| POST | `/api/logout` | 退出登录 |
+| POST | `/api/password` | 修改密码 |
+| GET | `/api/dashboard` | 用户仪表盘数据 |
+| GET | `/api/models` | 可用模型与价格 |
+| GET/POST/PUT/DELETE | `/api/tokens` | 令牌管理 |
+| GET | `/api/logs` | 自己的调用日志 |
+| POST | `/api/redeem` | 兑换码充值 |
+| GET | `/api/recharge/options` | 在线充值金额选项与支付方式 |
+| GET/POST | `/api/recharge/orders` | 我的充值订单 / 创建支付订单 |
+| GET/PUT | `/api/admin/payment/settings` | 易支付配置 |
+| GET | `/api/admin/payment/orders` | 充值订单列表 |
+| POST | `/api/admin/payment/orders/{order}/simulate` | 补单到账（未支付/已关闭订单也可用） |
+| GET | `/api/admin/config/export` | 导出全部配置 JSON |
+| POST | `/api/admin/config/import` | 导入配置 JSON |
+| GET | `/api/admin/dashboard` | 管理员仪表盘 |
+| GET/POST/PUT/DELETE | `/api/admin/users` | 用户管理 |
+| POST | `/api/admin/users/{id}/quota` | 调整额度（`delta` 正负均可） |
+| GET/POST/PUT/DELETE | `/api/admin/channels` | 渠道管理 |
+| GET | `/api/admin/providers` | 厂商预设（Base URL、协议、推荐模型） |
+| POST | `/api/admin/channels/probe` | 用 `type/base_url/api_key` 拉取上游模型，可带 `model` 顺带测试 |
+| POST | `/api/admin/channels/probe/test` | 用 `type/base_url/api_key/model` 测试单个模型 |
+| POST | `/api/admin/channels/{id}/test` | 测试已保存渠道连通性 |
+| GET/POST/PUT/DELETE | `/api/admin/prices` | 模型与价格，列表含 `channel_count` |
+| GET/POST/DELETE | `/api/admin/codes` | 兑换码 |
+| GET/PUT | `/api/admin/settings` | 站点设置，含 `quota_per_usd`（多少额度 = 1 美元） |
+| GET | `/api/admin/logs` | 全站调用日志 |
+| GET | `/api/admin/audit-logs` | 管理员操作审计日志 |
+| POST | `/api/admin/channels/{id}/health` | 渠道健康检查 |
+| POST | `/api/admin/channels/health/all` | 全部渠道健康检查 |
+
+### 易支付说明
+
+- 后台「支付管理」可配置 `payment_enabled`、网关、商户 PID、密钥、已开通支付方式 `methods`、默认支付方式、1 元到账额度、单笔限额和商品名。
+- 用户充值页只显示 `methods` 中已开通的支付方式；例如只开通支付宝时不会出现微信、QQ、网银。
+- 创建订单：`POST /api/recharge/orders`，body `{"amount": 10, "pay_type": "alipay"}`，返回 `order_no` 和 `pay_url`。
+- 收银台：`GET /pay/checkout/{orderNo}?token=...` 自动提交到易支付网关。
+- 异步回调：`POST /api/pay/notify`，按 ksort + MD5 验签，校验金额和订单状态，幂等发货。
+- 同步返回：`GET /pay/return` 在 `trade_status=TRADE_SUCCESS` 且签名有效时也会补一次入账；本地收不到异步回调时不会一直停在“等待确认”。
+- 本地地址会自动规范成 `http://127.0.0.1`；正式环境请使用公网 HTTPS 域名。
+- 用户已付款但回调丢失时，后台订单列表可以「补单到账」；该操作绕过网关但仍然是幂等的，并写入审计日志。
+
+### 配置导入导出
+
+- `GET /api/admin/config/export` 返回带 `Content-Disposition` 的 JSON 文件，包含 `settings`、`secrets`、`channels`、`prices`。
+- `POST /api/admin/config/import` 接收同一份 JSON，覆盖同名渠道/模型/设置，并重新加密支付密钥和 OAuth Secret。
+- `settings` 不包含密钥；密钥单独放在 `secrets` 中，导入时用新服务器的 `APP_KEY` 重新加密，所以换服务器也能用。
+- 导出文件包含上游 API Key 和支付密钥，只能保存在安全位置。
+
+### 渠道预设与探测
+
+`GET /api/admin/providers` 返回内置厂商，每项包含 `id/name/type/base_url/key_url/note/suggested_models`。
+
+```json
+{
+  "type": "openai_compatible",
+  "base_url": "https://api.siliconflow.cn/v1",
+  "api_key": "sk-xxx"
+}
+```
+
+`POST /api/admin/channels/probe` 返回：
+
+```json
+{
+  "ok": true,
+  "models": [{"id": "Qwen/Qwen3-8B", "owned_by": "", "context_window": null, "max_output": null}],
+  "total": 92,
+  "test": null
+}
+```
+
+创建渠道时可带 `provider` 和 `sync_prices=true`，系统会为渠道里尚未配置的模型自动创建价格记录。
+
+### 模型价格字段
+
+`POST/PUT /api/admin/prices` 支持：
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| `model` | string | 模型名，必须与渠道模型列表一致 |
+| `type` | string | `chat` / `embedding` / `image` |
+| `prompt_ratio` / `completion_ratio` | number | 输入/输出倍率，1 = $2 / 100 万 tokens |
+| `fixed_quota` | integer | 按次固定额度，适合图片 |
+| `context_window` | integer | 上下文窗口，默认 32768 |
+| `max_output` | integer | 最大输出，默认 4096 |
+| `supports_tools` | boolean | 工具调用 |
+| `supports_vision` | boolean | 图片输入 |
+| `supports_reasoning` | boolean | 思考模式 |
+| `enabled` | boolean | 是否对外可用 |
+
+分页接口统一返回：
+
+```json
+{"data": [], "total": 0, "page": 1, "last_page": 1}
+```

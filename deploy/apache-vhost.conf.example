@@ -1,0 +1,19 @@
+# Apache 虚拟主机示例（PHP-FPM 模式，phpstudy 可直接使用）
+<VirtualHost *:80>
+    ServerName api.example.com
+    DocumentRoot "D:/ZhongZhuan/server/public"
+
+    <Directory "D:/ZhongZhuan/server/public">
+        Options FollowSymLinks
+        AllowOverride All
+        Require all granted
+    </Directory>
+
+    <FilesMatch \.php$>
+        SetHandler "proxy:fcgi://127.0.0.1:9000"
+    </FilesMatch>
+
+    # SSE 流式输出需要关闭压缩与代理缓冲
+    SetEnv no-gzip 1
+    ProxyTimeout 600
+</VirtualHost>

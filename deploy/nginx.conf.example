@@ -1,0 +1,30 @@
+server {
+    listen 80;
+    server_name api.example.com;
+    root D:/ZhongZhuan/server/public;
+    index index.php;
+
+    client_max_body_size 32m;
+
+    # 中转站核心：关闭缓冲，保证 SSE 实时输出
+    fastcgi_buffering off;
+    proxy_buffering off;
+    gzip off;
+
+    location / {
+        try_files $uri $uri/ /index.php?$query_string;
+    }
+
+    location ~ \.php$ {
+        include fastcgi_params;
+        fastcgi_param SCRIPT_FILENAME $document_root$fastcgi_script_name;
+        fastcgi_pass 127.0.0.1:9000;
+        fastcgi_read_timeout 600s;
+        fastcgi_send_timeout 600s;
+        fastcgi_buffering off;
+    }
+
+    location ~ /\.(?!well-known).* {
+        deny all;
+    }
+}

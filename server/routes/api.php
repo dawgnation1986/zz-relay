@@ -1,0 +1,86 @@
+<?php
+
+use App\Http\Controllers\Api\AuditController;
+use App\Http\Controllers\Api\AuthController;
+use App\Http\Controllers\Api\ChannelController;
+use App\Http\Controllers\Api\CodeController;
+use App\Http\Controllers\Api\ConfigTransferController;
+use App\Http\Controllers\Api\DashboardController;
+use App\Http\Controllers\Api\LogController;
+use App\Http\Controllers\Api\ModelController;
+use App\Http\Controllers\Api\OAuthController;
+use App\Http\Controllers\Api\PaymentController;
+use App\Http\Controllers\Api\PriceController;
+use App\Http\Controllers\Api\RealtimeController;
+use App\Http\Controllers\Api\SettingController;
+use App\Http\Controllers\Api\TokenController;
+use App\Http\Controllers\Api\UserController;
+use Illuminate\Support\Facades\Route;
+
+Route::get('public/pricing', [PriceController::class, 'publicIndex']);
+
+Route::post('pay/notify', [PaymentController::class, 'notify']);
+Route::post('internal/realtime/resolve', [RealtimeController::class, 'resolve']);
+
+Route::prefix('auth')->group(function () {
+    Route::post('login', [AuthController::class, 'login'])->middleware('throttle:20,1');
+    Route::post('register', [AuthController::class, 'register'])->middleware('throttle:10,1');
+    Route::post('forgot-password', [AuthController::class, 'forgotPassword'])->middleware('throttle:5,1');
+    Route::post('reset-password', [AuthController::class, 'resetPassword'])->middleware('throttle:10,1');
+    Route::get('verify-email', [AuthController::class, 'verifyEmail']);
+    Route::get('oauth/{provider}', [OAuthController::class, 'redirect']);
+    Route::get('oauth/{provider}/callback', [OAuthController::class, 'callback']);
+    Route::get('settings', [SettingController::class, 'publicSettings']);
+});
+
+Route::middleware('api.auth')->group(function () {
+    Route::get('me', [AuthController::class, 'me']);
+    Route::post('logout', [AuthController::class, 'logout']);
+    Route::post('password', [AuthController::class, 'changePassword']);
+    Route::post('auth/email/resend', [AuthController::class, 'resendVerification'])->middleware('throttle:3,1');
+
+    Route::get('dashboard', [DashboardController::class, 'user']);
+    Route::get('models', [ModelController::class, 'available']);
+
+    Route::apiResource('tokens', TokenController::class)->only(['index', 'store', 'update', 'destroy']);
+    Route::get('logs', [LogController::class, 'index']);
+    Route::post('redeem', [CodeController::class, 'redeem']);
+    Route::get('recharge/options', [PaymentController::class, 'options']);
+    Route::get('recharge/orders', [PaymentController::class, 'orders']);
+    Route::post('recharge/orders', [PaymentController::class, 'create']);
+
+    Route::middleware(['admin', 'admin.audit'])->prefix('admin')->group(function () {
+        Route::get('dashboard', [DashboardController::class, 'admin']);
+
+        Route::apiResource('users', UserController::class)->only(['index', 'store', 'update', 'destroy']);
+        Route::post('users/{user}/quota', [UserController::class, 'adjustQuota']);
+
+        Route::get('providers', [ChannelController::class, 'providers']);
+        Route::post('channels/probe', [ChannelController::class, 'probe']);
+        Route::post('channels/probe/test', [ChannelController::class, 'probeTest']);
+
+        Route::apiResource('channels', ChannelController::class);
+        Route::post('channels/{channel}/test', [ChannelController::class, 'test']);
+        Route::post('channels/{channel}/health', [ChannelController::class, 'health']);
+        Route::post('channels/health/all', [ChannelController::class, 'healthAll']);
+
+        Route::apiResource('prices', PriceController::class)->only(['index', 'store', 'update', 'destroy']);
+
+        Route::get('codes', [CodeController::class, 'index']);
+        Route::post('codes', [CodeController::class, 'store']);
+        Route::delete('codes/{code}', [CodeController::class, 'destroy']);
+
+        Route::get('logs', [LogController::class, 'adminIndex']);
+        Route::get('audit-logs', [AuditController::class, 'index']);
+        Route::get('settings', [SettingController::class, 'adminIndex']);
+        Route::put('settings', [SettingController::class, 'update']);
+
+        Route::get('config/export', [ConfigTransferController::class, 'export']);
+        Route::post('config/import', [ConfigTransferController::class, 'import']);
+
+        Route::get('payment/settings', [PaymentController::class, 'adminSettings']);
+        Route::put('payment/settings', [PaymentController::class, 'saveSettings']);
+        Route::get('payment/orders', [PaymentController::class, 'adminOrders']);
+        Route::post('payment/orders/{order}/simulate', [PaymentController::class, 'simulate']);
+    });
+});

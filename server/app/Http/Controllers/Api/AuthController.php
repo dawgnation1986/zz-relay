@@ -1,0 +1,265 @@
+<?php
+
+namespace App\Http\Controllers\Api;
+
+use App\Http\Controllers\Controller;
+use App\Models\AuthToken;
+use App\Models\Setting;
+use App\Models\User;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Mail;
+use Illuminate\Support\Str;
+
+class AuthController extends Controller
+{
+    public function login(Request $request): JsonResponse
+    {
+        $data = $request->validate([
+            'username' => ['required', 'string'],
+            'password' => ['required', 'string'],
+        ]);
+
+        $user = User::query()->where('username', $data['username'])->first();
+
+        if (! $user || ! Hash::check($data['password'], $user->password)) {
+            return response()->json(['message' => '用户名或密码错误'], 401);
+        }
+
+        if (! $user->status) {
+            return response()->json(['message' => '账号已被禁用'], 403);
+        }
+
+        if (! $user->isAdmin()
+            && (string) Setting::get('email_verification_required', '0') === '1'
+            && $user->email
+            && ! $user->email_verified_at) {
+            return response()->json(['message' => '请先完成邮箱验证后再登录'], 403);
+        }
+
+        $token = AuthToken::issue($user, 'web', 30);
+
+        $user->forceFill([
+            'last_login_at' => now(),
+            'last_login_ip' => $request->ip(),
+        ])->save();
+
+        return response()->json([
+            'token' => $token,
+            'user' => $user->toPublicArray(),
+            'quota_per_usd' => Setting::quotaPerUsd(),
+        ]);
+    }
+
+    public function register(Request $request): JsonResponse
+    {
+        if ((string) Setting::get('registration_enabled', '1') !== '1') {
+            return response()->json(['message' => '当前站点已关闭注册'], 403);
+        }
+
+        $data = $request->validate([
+            'username' => ['required', 'string', 'min:3', 'max:24', 'regex:/^[A-Za-z0-9_\-]+$/', 'unique:users,username'],
+            'password' => ['required', 'string', 'min:6', 'max:64'],
+            'email' => ['nullable', 'email', 'max:120', 'unique:users,email'],
+            'invite_code' => ['nullable', 'string', 'max:12'],
+        ]);
+
+        $inviter = null;
+
+        if (! empty($data['invite_code'])) {
+            $inviter = User::query()->where('invite_code', strtoupper($data['invite_code']))->first();
+        }
+
+        $verification = Str::random(48);
+
+        $user = User::query()->create([
+            'username' => $data['username'],
+            'email' => $data['email'] ?? null,
+            'password' => $data['password'],
+            'role' => 'user',
+            'group' => 'default',
+            'quota' => (int) Setting::get('default_quota', 500000),
+            'status' => true,
+            'invite_code' => $this->uniqueInviteCode(),
+            'invited_by' => $inviter?->id,
+            'email_verification_token' => ! empty($data['email']) ? hash('sha256', $verification) : null,
+        ]);
+
+        if ($user->email) {
+            $this->sendVerificationMail($user, $verification);
+        }
+
+        $token = AuthToken::issue($user, 'web', 30);
+
+        return response()->json([
+            'token' => $token,
+            'user' => $user->toPublicArray(),
+            'quota_per_usd' => Setting::quotaPerUsd(),
+        ], 201);
+    }
+
+    public function me(Request $request): JsonResponse
+    {
+        $user = $request->attributes->get('auth_user')->fresh();
+
+        return response()->json([
+            'user' => $user->toPublicArray(),
+            'quota_per_usd' => Setting::quotaPerUsd(),
+            'site_name' => Setting::get('site_name', config('app.name')),
+            'announcement' => Setting::get('announcement', ''),
+        ]);
+    }
+
+    public function logout(Request $request): JsonResponse
+    {
+        $row = $request->attributes->get('auth_token_row');
+
+        if ($row) {
+            $row->delete();
+        }
+
+        return response()->json(['message' => '已退出登录']);
+    }
+
+    public function changePassword(Request $request): JsonResponse
+    {
+        $data = $request->validate([
+            'old_password' => ['required', 'string'],
+            'new_password' => ['required', 'string', 'min:6', 'max:64'],
+        ]);
+
+        $user = $request->attributes->get('auth_user');
+
+        if (! Hash::check($data['old_password'], $user->password)) {
+            return response()->json(['message' => '原密码不正确'], 422);
+        }
+
+        $user->forceFill(['password' => $data['new_password']])->save();
+
+        return response()->json(['message' => '密码已更新']);
+    }
+
+    public function forgotPassword(Request $request): JsonResponse
+    {
+        $data = $request->validate([
+            'email' => ['required', 'email', 'max:120'],
+        ]);
+
+        $user = User::query()->where('email', $data['email'])->first();
+
+        if ($user) {
+            $token = Str::random(48);
+            $user->forceFill([
+                'password_reset_token' => hash('sha256', $token),
+                'password_reset_expires_at' => now()->addMinutes(30),
+            ])->save();
+
+            $link = url('/console/#/reset-password?email='.urlencode($user->email).'&token='.$token);
+            $this->sendMail($user->email, '重置密码', "请在 30 分钟内打开以下链接重置密码：\n\n{$link}\n\n如果不是你本人操作，请忽略这封邮件。");
+        }
+
+        return response()->json(['message' => '如果该邮箱已注册，重置链接已发送，请检查邮箱（本地开发会写入 storage/logs/laravel.log）']);
+    }
+
+    public function resetPassword(Request $request): JsonResponse
+    {
+        $data = $request->validate([
+            'email' => ['required', 'email'],
+            'token' => ['required', 'string'],
+            'password' => ['required', 'string', 'min:6', 'max:64'],
+        ]);
+
+        $user = User::query()->where('email', $data['email'])->first();
+
+        if (! $user
+            || ! $user->password_reset_token
+            || ! hash_equals($user->password_reset_token, hash('sha256', $data['token']))
+            || ! $user->password_reset_expires_at
+            || $user->password_reset_expires_at->isPast()) {
+            return response()->json(['message' => '重置链接无效或已过期'], 422);
+        }
+
+        $user->forceFill([
+            'password' => $data['password'],
+            'password_reset_token' => null,
+            'password_reset_expires_at' => null,
+        ])->save();
+
+        AuthToken::query()->where('user_id', $user->id)->delete();
+
+        return response()->json(['message' => '密码已重置，请重新登录']);
+    }
+
+    public function verifyEmail(Request $request): JsonResponse
+    {
+        $token = (string) $request->query('token', '');
+        $email = (string) $request->query('email', '');
+
+        if ($token === '' || $email === '') {
+            return response()->json(['message' => '验证链接不完整'], 422);
+        }
+
+        $user = User::query()->where('email', $email)->first();
+
+        if (! $user || ! $user->email_verification_token || ! hash_equals($user->email_verification_token, hash('sha256', $token))) {
+            return response()->json(['message' => '验证链接无效或已使用'], 422);
+        }
+
+        $user->forceFill([
+            'email_verified_at' => now(),
+            'email_verification_token' => null,
+        ])->save();
+
+        return response()->json(['message' => '邮箱已验证，可以正常登录']);
+    }
+
+    public function resendVerification(Request $request): JsonResponse
+    {
+        $user = $request->attributes->get('auth_user');
+
+        if (! $user || ! $user->email) {
+            return response()->json(['message' => '当前账号没有绑定邮箱'], 422);
+        }
+
+        if ($user->email_verified_at) {
+            return response()->json(['message' => '邮箱已经验证过了'], 200);
+        }
+
+        $token = Str::random(48);
+        $user->forceFill(['email_verification_token' => hash('sha256', $token)])->save();
+        $this->sendVerificationMail($user, $token);
+
+        return response()->json(['message' => '验证邮件已重新发送']);
+    }
+
+    private function sendVerificationMail(User $user, string $token): void
+    {
+        $link = url('/api/auth/verify-email?email='.urlencode((string) $user->email).'&token='.$token);
+        $this->sendMail($user->email, '验证邮箱', "请打开以下链接验证邮箱：\n\n{$link}");
+    }
+
+    private function sendMail(?string $email, string $subject, string $text): void
+    {
+        if (! $email) {
+            return;
+        }
+
+        try {
+            Mail::raw($text, function ($message) use ($email, $subject) {
+                $message->to($email)->subject($subject);
+            });
+        } catch (\Throwable $e) {
+            report($e);
+        }
+    }
+
+    private function uniqueInviteCode(): string
+    {
+        do {
+            $code = Str::upper(Str::random(8));
+        } while (User::query()->where('invite_code', $code)->exists());
+
+        return $code;
+    }
+}

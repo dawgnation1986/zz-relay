@@ -1,0 +1,363 @@
+<?php
+
+namespace App\Services;
+
+use App\Models\PaymentOrder;
+use App\Models\Setting;
+use App\Models\User;
+use Illuminate\Support\Facades\Crypt;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Str;
+
+class PaymentService
+{
+    private const DEFAULTS = [
+        'payment_enabled' => '0',
+        'payment_gateway' => 'https://pay.cyru.cn',
+        'payment_pid' => '',
+        'payment_key' => '',
+        'payment_type' => 'alipay',
+        'payment_methods' => 'alipay',
+        'payment_quota_per_cny' => '70000',
+        'payment_min' => '0.01',
+        'payment_max' => '10000',
+        'payment_shop_name' => 'ZZ 中转站充值',
+        'payment_notify_url' => '',
+        'payment_return_url' => '',
+    ];
+
+    public function setting(string $key, ?string $default = null): string
+    {
+        $value = Setting::get($key);
+
+        if ($value === null || $value === '') {
+            return $default ?? (self::DEFAULTS[$key] ?? '');
+        }
+
+        return (string) $value;
+    }
+
+    public function enabled(): bool
+    {
+        return in_array($this->setting('payment_enabled'), ['1', 'true', 'on'], true);
+    }
+
+    public function gateway(): string
+    {
+        $url = rtrim(trim($this->setting('payment_gateway')), '/');
+
+        return preg_replace('#/submit\.php$#i', '', $url) ?: 'https://pay.cyru.cn';
+    }
+
+    public function pid(): string
+    {
+        return trim($this->setting('payment_pid'));
+    }
+
+    public function key(): string
+    {
+        $value = (string) Setting::get('payment_key', '');
+
+        if ($value === '') {
+            return '';
+        }
+
+        if (str_starts_with($value, 'enc:')) {
+            try {
+                return Crypt::decryptString(substr($value, 4));
+            } catch (\Throwable $e) {
+                Log::warning('payment key decrypt failed');
+
+                return '';
+            }
+        }
+
+        return $value;
+    }
+
+    public function payType(): string
+    {
+        $methods = $this->methods();
+        $type = $this->setting('payment_type');
+
+        return in_array($type, $methods, true) ? $type : $methods[0];
+    }
+
+    /**
+     * 当前网关实际开通的支付方式。
+     *
+     * @return list<string>
+     */
+    public function methods(): array
+    {
+        $allowed = ['alipay', 'wxpay', 'qqpay', 'bank'];
+        $raw = $this->setting('payment_methods', 'alipay');
+
+        $methods = array_values(array_unique(array_filter(
+            array_map('trim', explode(',', $raw)),
+            fn ($item) => in_array($item, $allowed, true)
+        )));
+
+        return $methods !== [] ? $methods : ['alipay'];
+    }
+
+    public function quotaPerCny(): int
+    {
+        return max(1, (int) $this->setting('payment_quota_per_cny'));
+    }
+
+    public function minAmount(): float
+    {
+        return max(0.01, (float) $this->setting('payment_min'));
+    }
+
+    public function maxAmount(): float
+    {
+        return max($this->minAmount(), (float) $this->setting('payment_max'));
+    }
+
+    public function notifyUrl(): string
+    {
+        return $this->normalizeLocalScheme($this->setting('payment_notify_url') ?: url('/api/pay/notify'));
+    }
+
+    public function returnUrl(): string
+    {
+        return $this->normalizeLocalScheme($this->setting('payment_return_url') ?: url('/pay/return'));
+    }
+
+    /**
+     * PHP 内置服务 / Node 本地代理只提供 HTTP，本地回调强制用 http，
+     * 避免浏览器或反向代理把 127.0.0.1、localhost 拼成 https。
+     */
+    private function normalizeLocalScheme(string $url): string
+    {
+        return (string) preg_replace(
+            '#^https://(localhost|127\.0\.0\.1|\[::1\])(?=[:/]|$)#i',
+            'http://$1',
+            $url
+        );
+    }
+
+    public function sign(array $params): string
+    {
+        ksort($params);
+        unset($params['sign'], $params['sign_type']);
+
+        $pairs = [];
+        foreach ($params as $key => $value) {
+            if ($value === '' || $value === null) {
+                continue;
+            }
+            $pairs[] = $key.'='.$value;
+        }
+
+        return md5(implode('&', $pairs).$this->key());
+    }
+
+    public function verify(array $post): bool
+    {
+        $sign = (string) ($post['sign'] ?? '');
+        if ($sign === '' || $this->key() === '') {
+            return false;
+        }
+
+        return hash_equals($this->sign($post), strtolower($sign));
+    }
+
+    public function createOrder(User $user, float $amount, ?string $payType = null): PaymentOrder
+    {
+        $amount = round($amount, 2);
+        if ($amount < $this->minAmount() || $amount > $this->maxAmount()) {
+            throw new \InvalidArgumentException('充值金额不在允许范围内');
+        }
+
+        $type = $payType ?: $this->payType();
+        if (! in_array($type, $this->methods(), true)) {
+            throw new \InvalidArgumentException('该支付方式未在后台开通');
+        }
+
+        return PaymentOrder::query()->create([
+            'order_no' => PaymentOrder::newOrderNo(),
+            'user_id' => $user->id,
+            'amount' => $amount,
+            'quota' => (int) round($amount * $this->quotaPerCny()),
+            'status' => 'pending',
+            'pay_type' => $type,
+            'pay_token' => Str::random(48),
+        ]);
+    }
+
+    public function checkoutParams(PaymentOrder $order): array
+    {
+        $params = [
+            'pid' => $this->pid(),
+            'type' => $order->pay_type ?: $this->payType(),
+            'out_trade_no' => $order->order_no,
+            'notify_url' => $this->notifyUrl(),
+            'return_url' => $this->returnUrl(),
+            'name' => $this->setting('payment_shop_name').' '.number_format((float) $order->amount, 2, '.', '').' 元',
+            'money' => number_format((float) $order->amount, 2, '.', ''),
+        ];
+
+        $params['sign'] = $this->sign($params);
+        $params['sign_type'] = 'MD5';
+
+        return $params;
+    }
+
+    public function checkoutUrl(PaymentOrder $order): string
+    {
+        return $this->normalizeLocalScheme(url('/pay/checkout/'.$order->order_no)).'?token='.urlencode($order->pay_token);
+    }
+
+    /**
+     * @return array{ok: bool, code: string}
+     */
+    public function markPaid(string $orderNo, array $post, ?float $paidMoney = null, bool $skipSign = false, bool $allowClosed = false): array
+    {
+        $order = PaymentOrder::query()->where('order_no', $orderNo)->first();
+        if (! $order) {
+            return ['ok' => false, 'code' => 'not_found'];
+        }
+
+        if (! $skipSign && ! $this->verify($post)) {
+            return ['ok' => false, 'code' => 'bad_sign'];
+        }
+
+        if (! $skipSign && $this->pid() !== '' && (string) ($post['pid'] ?? '') !== $this->pid()) {
+            return ['ok' => false, 'code' => 'bad_pid'];
+        }
+
+        $paidMoney = $paidMoney ?? (isset($post['money']) ? (float) $post['money'] : null);
+        if ($paidMoney === null || abs($paidMoney - (float) $order->amount) > 0.001) {
+            return ['ok' => false, 'code' => 'bad_money'];
+        }
+
+        if ($order->status === 'delivered') {
+            return ['ok' => true, 'code' => 'already'];
+        }
+
+        if ($order->status === 'closed' && ! $allowClosed) {
+            return ['ok' => false, 'code' => 'closed'];
+        }
+
+        $tradeNo = (string) ($post['trade_no'] ?? '');
+        $raw = $post ? json_encode($post, JSON_UNESCAPED_UNICODE) : null;
+
+        try {
+            DB::transaction(function () use ($order, $tradeNo, $raw, $allowClosed) {
+                $fresh = PaymentOrder::query()->whereKey($order->id)->lockForUpdate()->first();
+                if (! $fresh || $fresh->status === 'delivered') {
+                    return;
+                }
+                if ($fresh->status === 'closed' && ! $allowClosed) {
+                    throw new \RuntimeException('order closed');
+                }
+
+                $fresh->forceFill([
+                    'status' => 'paid',
+                    'trade_no' => $tradeNo ?: $fresh->trade_no,
+                    'notify_raw' => $raw,
+                    'paid_at' => $fresh->paid_at ?: now(),
+                ])->save();
+
+                User::query()->whereKey($fresh->user_id)->increment('quota', (int) $fresh->quota);
+
+                $fresh->forceFill([
+                    'status' => 'delivered',
+                    'delivered_at' => now(),
+                ])->save();
+            });
+        } catch (\Throwable $e) {
+            Log::error('payment deliver failed', ['order_no' => $orderNo, 'error' => $e->getMessage()]);
+
+            return ['ok' => false, 'code' => 'deliver_failed'];
+        }
+
+        return ['ok' => true, 'code' => 'ok'];
+    }
+
+    public function log(string $event, array $data): void
+    {
+        try {
+            $line = json_encode([
+                'event' => $event,
+                'time' => date('c'),
+                'data' => $data,
+            ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+            @file_put_contents(storage_path('logs/payment.log'), $line.PHP_EOL, FILE_APPEND | LOCK_EX);
+        } catch (\Throwable $e) {
+            // 支付日志失败不阻断回调
+        }
+    }
+
+    public function adminSettings(): array
+    {
+        return [
+            'enabled' => $this->enabled(),
+            'gateway' => $this->gateway(),
+            'pid' => $this->pid(),
+            'key_masked' => $this->maskKey($this->key()),
+            'type' => $this->payType(),
+            'methods' => $this->methods(),
+            'quota_per_cny' => $this->quotaPerCny(),
+            'min' => $this->minAmount(),
+            'max' => $this->maxAmount(),
+            'shop_name' => $this->setting('payment_shop_name'),
+            'notify_url' => $this->notifyUrl(),
+            'return_url' => $this->returnUrl(),
+        ];
+    }
+
+    public function saveAdmin(array $data): void
+    {
+        $allowed = ['alipay', 'wxpay', 'qqpay', 'bank'];
+        $methods = is_array($data['methods'] ?? null) ? $data['methods'] : [];
+        $methods = array_values(array_unique(array_filter($methods, fn ($item) => in_array($item, $allowed, true))));
+        if ($methods === []) {
+            $methods = ['alipay'];
+        }
+
+        $type = (string) ($data['type'] ?? '');
+        if (! in_array($type, $methods, true)) {
+            $type = $methods[0];
+        }
+
+        $map = [
+            'payment_enabled' => ! empty($data['enabled']) ? '1' : '0',
+            'payment_gateway' => trim((string) ($data['gateway'] ?? '')),
+            'payment_pid' => trim((string) ($data['pid'] ?? '')),
+            'payment_type' => $type,
+            'payment_methods' => implode(',', $methods),
+            'payment_quota_per_cny' => (string) max(1, (int) ($data['quota_per_cny'] ?? 70000)),
+            'payment_min' => (string) max(0.01, (float) ($data['min'] ?? 0.01)),
+            'payment_max' => (string) max(0.01, (float) ($data['max'] ?? 10000)),
+            'payment_shop_name' => trim((string) ($data['shop_name'] ?? 'ZZ 中转站充值')),
+            'payment_notify_url' => trim((string) ($data['notify_url'] ?? '')),
+            'payment_return_url' => trim((string) ($data['return_url'] ?? '')),
+        ];
+
+        foreach ($map as $key => $value) {
+            Setting::set($key, $value);
+        }
+
+        if (isset($data['key']) && trim((string) $data['key']) !== '') {
+            Setting::set('payment_key', 'enc:'.Crypt::encryptString(trim((string) $data['key'])));
+        }
+    }
+
+    private function maskKey(string $key): string
+    {
+        if ($key === '') {
+            return '';
+        }
+
+        if (strlen($key) <= 10) {
+            return str_repeat('*', strlen($key));
+        }
+
+        return substr($key, 0, 4).str_repeat('*', 8).substr($key, -4);
+    }
+}

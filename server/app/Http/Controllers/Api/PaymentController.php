@@ -1,0 +1,208 @@
+<?php
+
+namespace App\Http\Controllers\Api;
+
+use App\Http\Controllers\Controller;
+use App\Models\PaymentOrder;
+use App\Services\PaymentService;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
+
+class PaymentController extends Controller
+{
+    public function __construct(private readonly PaymentService $payment)
+    {
+    }
+
+    public function options(): JsonResponse
+    {
+        return response()->json([
+            'data' => [
+                'enabled' => $this->payment->enabled(),
+                'min' => $this->payment->minAmount(),
+                'max' => $this->payment->maxAmount(),
+                'quota_per_cny' => $this->payment->quotaPerCny(),
+                'type' => $this->payment->payType(),
+                'methods' => $this->payment->methods(),
+                'presets' => [10, 30, 50, 100, 200, 500],
+            ],
+        ]);
+    }
+
+    public function create(Request $request): JsonResponse
+    {
+        if (! $this->payment->enabled()) {
+            return response()->json(['message' => '在线充值暂未开启'], 422);
+        }
+
+        $data = $request->validate([
+            'amount' => ['required', 'numeric', 'min:0.01', 'max:1000000'],
+            'pay_type' => ['nullable', 'in:alipay,wxpay,qqpay,bank'],
+        ]);
+
+        try {
+            $order = $this->payment->createOrder($request->user(), (float) $data['amount'], $data['pay_type'] ?? null);
+        } catch (\InvalidArgumentException $e) {
+            return response()->json(['message' => $e->getMessage()], 422);
+        }
+
+        return response()->json([
+            'data' => [
+                'order_no' => $order->order_no,
+                'amount' => (float) $order->amount,
+                'quota' => $order->quota,
+                'status' => $order->status,
+                'pay_url' => $this->payment->checkoutUrl($order),
+            ],
+        ], 201);
+    }
+
+    public function orders(Request $request): JsonResponse
+    {
+        $orders = PaymentOrder::query()
+            ->where('user_id', $request->user()->id)
+            ->latest('id')
+            ->limit(50)
+            ->get()
+            ->map(function (PaymentOrder $order) {
+                $data = $order->toAdminArray();
+                $data['pay_url'] = $this->payment->checkoutUrl($order);
+                return $data;
+            });
+
+        return response()->json(['data' => $orders]);
+    }
+
+    public function adminOrders(Request $request): JsonResponse
+    {
+        $query = PaymentOrder::query()->with('user')->latest('id');
+        if ($search = trim((string) $request->query('search', ''))) {
+            $query->where(function ($q) use ($search) {
+                $q->where('order_no', 'like', "%{$search}%")
+                    ->orWhere('trade_no', 'like', "%{$search}%")
+                    ->orWhereHas('user', fn ($u) => $u->where('username', 'like', "%{$search}%"));
+            });
+        }
+        if ($status = trim((string) $request->query('status', ''))) {
+            $query->where('status', $status);
+        }
+
+        return response()->json($query->paginate(30));
+    }
+
+    public function adminSettings(): JsonResponse
+    {
+        return response()->json(['data' => $this->payment->adminSettings()]);
+    }
+
+    public function saveSettings(Request $request): JsonResponse
+    {
+        $data = $request->validate([
+            'enabled' => ['nullable', 'boolean'],
+            'gateway' => ['required', 'string', 'max:255'],
+            'pid' => ['nullable', 'string', 'max:80'],
+            'key' => ['nullable', 'string', 'max:255'],
+            'type' => ['required', 'in:alipay,wxpay,qqpay,bank'],
+            'methods' => ['nullable', 'array'],
+            'methods.*' => ['in:alipay,wxpay,qqpay,bank'],
+            'quota_per_cny' => ['required', 'integer', 'min:1'],
+            'min' => ['required', 'numeric', 'min:0.01'],
+            'max' => ['required', 'numeric', 'min:0.01'],
+            'shop_name' => ['nullable', 'string', 'max:80'],
+            'notify_url' => ['nullable', 'string', 'max:255'],
+            'return_url' => ['nullable', 'string', 'max:255'],
+        ]);
+
+        if ((float) $data['max'] < (float) $data['min']) {
+            return response()->json(['message' => '最大金额不能小于最小金额'], 422);
+        }
+
+        $this->payment->saveAdmin($data);
+
+        return response()->json(['message' => '支付配置已保存', 'data' => $this->payment->adminSettings()]);
+    }
+
+    public function notify(Request $request): \Illuminate\Http\Response
+    {
+        $this->payment->log('notify', [
+            'ip' => $request->ip(),
+            'post' => $request->post(),
+        ]);
+
+        if ($request->isMethod('post')) {
+            $orderNo = (string) $request->input('out_trade_no', '');
+            if ($orderNo === '') {
+                return response('fail', 200)->header('Content-Type', 'text/plain');
+            }
+
+            $status = strtoupper((string) $request->input('trade_status', 'TRADE_SUCCESS'));
+            if ($status !== 'TRADE_SUCCESS' && $status !== 'SUCCESS') {
+                // 非成功状态也回 success，避免网关无限重试。
+                return response('success', 200)->header('Content-Type', 'text/plain');
+            }
+
+            $result = $this->payment->markPaid($orderNo, $request->post(), isset($request->post()['money']) ? (float) $request->post()['money'] : null);
+
+            return response($result['ok'] ? 'success' : 'fail', 200)->header('Content-Type', 'text/plain');
+        }
+
+        return response('method not allowed', 405)->header('Content-Type', 'text/plain');
+    }
+
+    public function checkout(string $orderNo, Request $request)
+    {
+        $order = PaymentOrder::query()->where('order_no', $orderNo)->firstOrFail();
+        if (! hash_equals((string) $order->pay_token, (string) $request->query('token', ''))) {
+            abort(403, '支付链接无效');
+        }
+
+        return view('payment.checkout', [
+            'order' => $order,
+            'action' => $this->payment->gateway().'/submit.php',
+            'params' => $this->payment->checkoutParams($order),
+        ]);
+    }
+
+    public function returnPage(Request $request)
+    {
+        $params = $request->query();
+        $orderNo = (string) ($params['out_trade_no'] ?? '');
+        $order = $orderNo !== '' ? PaymentOrder::query()->where('order_no', $orderNo)->first() : null;
+
+        // 易支付同步跳转本身带签名。本地/内网环境收不到异步通知时，
+        // 用同步返回补一次验签入账，避免用户已付款但页面一直显示“等待确认”。
+        if ($order && $order->status !== 'delivered') {
+            $status = strtoupper((string) ($params['trade_status'] ?? ''));
+            if ($status === 'TRADE_SUCCESS' || $status === 'SUCCESS') {
+                $result = $this->payment->markPaid(
+                    $orderNo,
+                    $params,
+                    isset($params['money']) ? (float) $params['money'] : null
+                );
+                $this->payment->log('return', [
+                    'ip' => $request->ip(),
+                    'order_no' => $orderNo,
+                    'trade_no' => (string) ($params['trade_no'] ?? ''),
+                    'result' => $result['code'],
+                ]);
+                $order = $order->fresh();
+            }
+        }
+
+        return view('payment.return', ['order' => $order]);
+    }
+
+    public function simulate(PaymentOrder $order): JsonResponse
+    {
+        if ($order->status === 'delivered') {
+            return response()->json(['message' => '订单已到账', 'data' => $order->toAdminArray()]);
+        }
+
+        $result = $this->payment->markPaid($order->order_no, [], (float) $order->amount, true, true);
+        if (! $result['ok']) {
+            return response()->json(['message' => '补单失败：'.$result['code']], 422);
+        }
+
+        return response()->json(['message' => '已补单到账', 'data' => $order->fresh()->toAdminArray()]);
+    }
+}

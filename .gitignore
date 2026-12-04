@@ -1,0 +1,22 @@
+.runtime/
+server/database/*.sqlite
+server/database/*.sqlite-*
+server/database/*.broken
+server/storage/logs/*.log
+server/public/admin/_dev_login.html
+
+# 本机测试残留
+*.sqlite
+*.sqlite-journal
+server/database/write_test.txt
+server/public/_shot.html
+server/public/_sleep.php
+
+# 未采用的设计稿
+server/public/assets/logo-mark-gradient.png
+server/public/assets/logo.png
+server/public/assets/logo-128.png
+server/public/assets/logo-64.png
+server/public/assets/logo-mark-alt-128.png
+server/public/assets/logo-mark-alt-64.png
+

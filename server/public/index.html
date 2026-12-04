@@ -1,0 +1,377 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>ZZ 中转站 - 一个 Key 调用所有主流大模型</title>
+    <meta name="description" content="统一的 AI 模型 API 中转服务，兼容 OpenAI、Anthropic、Gemini 协议，多渠道自动容灾，按量计费。">
+    <link rel="icon" href="/assets/logo-mark-64.png" type="image/png">
+    <link rel="stylesheet" href="/site/site.css?v=20261205a">
+</head>
+<body>
+
+<header class="site-nav" id="siteNav">
+    <div class="container nav-row">
+        <a class="brand" href="/" aria-label="返回首页">
+            <span class="brand-mark">Z</span>
+            <span class="brand-text">
+                <strong id="brandName">ZZ 中转站</strong>
+                <small>AI API Relay</small>
+            </span>
+        </a>
+
+        <nav class="nav-links" id="navLinks">
+            <a href="#features">产品能力</a>
+            <a href="#pricing">模型价格</a>
+            <a href="#docs">接入文档</a>
+            <a href="#faq">常见问题</a>
+        </nav>
+
+        <div class="nav-actions">
+            <a class="nav-text-link" href="/console/">控制台</a>
+            <a class="btn btn-primary btn-sm" href="/console/#/register">免费注册</a>
+            <button class="nav-toggle" id="navToggle" aria-label="展开菜单" aria-expanded="false">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+            </button>
+        </div>
+    </div>
+</header>
+
+<main>
+    <!-- Hero -->
+    <section class="hero">
+        <div class="hero-glow hero-glow-a"></div>
+        <div class="hero-glow hero-glow-b"></div>
+
+        <div class="container hero-grid">
+            <div class="hero-copy">
+                <div class="pill">
+                    <span class="pill-dot"></span>
+                    兼容 OpenAI / Anthropic / Gemini
+                </div>
+                <h1>一个 Key，<br><span class="accent">调用所有主流大模型</span></h1>
+                <p class="lead">统一接口、按量计费、多渠道自动容灾。不用改业务代码，把 base_url 换掉就能接入。</p>
+
+                <div class="hero-cta">
+                    <a class="btn btn-primary btn-lg" href="/console/#/register">
+                        免费开始
+                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
+                    </a>
+                    <a class="btn btn-ghost btn-lg" href="#docs">查看接入文档</a>
+                </div>
+
+                <ul class="hero-points">
+                    <li>
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>
+                        注册即送 1 美元额度
+                    </li>
+                    <li>
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>
+                        无需信用卡
+                    </li>
+                    <li>
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>
+                        5 分钟完成接入
+                    </li>
+                </ul>
+            </div>
+
+            <div class="hero-code">
+                <div class="code-card">
+                    <div class="code-head">
+                        <div class="win-dots"><i></i><i></i><i></i></div>
+                        <div class="code-tabs" id="codeTabs">
+                            <button class="active" data-lang="python">Python</button>
+                            <button data-lang="curl">cURL</button>
+                            <button data-lang="node">Node.js</button>
+                        </div>
+                        <button class="copy-btn" id="copyCode" type="button">复制</button>
+                    </div>
+                    <pre class="code-body"><code id="codeBlock"></code></pre>
+                    <div class="code-foot">
+                        <span class="status-ok"><i></i>200 OK</span>
+                        <span class="dot-sep"></span>
+                        <span>Qwen/Qwen3-8B</span>
+                        <span class="dot-sep"></span>
+                        <span>SSE 流式</span>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <div class="container stat-strip">
+            <div class="stat-item"><strong>3</strong><span>协议格式兼容</span></div>
+            <div class="stat-item"><strong>10</strong><span>类厂商预设</span></div>
+            <div class="stat-item"><strong>SSE</strong><span>流式响应</span></div>
+            <div class="stat-item"><strong>按量</strong><span>token 透明计费</span></div>
+        </div>
+    </section>
+
+    <!-- Features -->
+    <section class="section" id="features">
+        <div class="container">
+            <div class="section-head reveal">
+                <span class="eyebrow">产品能力</span>
+                <h2>把复杂的模型接入，收进一个接口</h2>
+                <p>渠道、协议、计费、额度都在后台统一管理，业务侧只面对一套 OpenAI 风格的 API。</p>
+            </div>
+
+            <div class="feature-grid">
+                <article class="feature-card reveal">
+                    <span class="feature-icon">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M8 9l-4 3 4 3M16 9l4 3-4 3M14 5l-4 14"/></svg>
+                    </span>
+                    <h3>统一接口</h3>
+                    <p>沿用 OpenAI SDK 与请求格式，只改 base_url 和 Key，现有代码几乎零改动。</p>
+                </article>
+
+                <article class="feature-card reveal">
+                    <span class="feature-icon">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v6M12 15v6M5.6 5.6l4.2 4.2M14.2 14.2l4.2 4.2M3 12h6M15 12h6M5.6 18.4l4.2-4.2M14.2 9.8l4.2-4.2"/></svg>
+                    </span>
+                    <h3>多渠道容灾</h3>
+                    <p>按优先级与权重选择渠道，上游报错时在输出前自动切换，最多重试多个节点。</p>
+                </article>
+
+                <article class="feature-card reveal">
+                    <span class="feature-icon">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h11M4 12h8M4 17h13"/><path d="m17 5 3 3-3 3"/></svg>
+                    </span>
+                    <h3>协议转换</h3>
+                    <p>OpenAI 与 Anthropic 双向转换，Gemini 原生协议适配，Claude 与 Gemini 模型也能走统一入口。</p>
+                </article>
+
+                <article class="feature-card reveal">
+                    <span class="feature-icon">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19V5M4 19h16"/><path d="m7 15 4-5 3 3 4-6"/></svg>
+                    </span>
+                    <h3>用量透明</h3>
+                    <p>每次调用记录输入输出 token、耗时、渠道与费用，账单可以逐条核对。</p>
+                </article>
+
+                <article class="feature-card reveal">
+                    <span class="feature-icon">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3.2"/><path d="M3.5 19c.6-3 2.8-4.6 5.5-4.6S14 16 14.6 19"/><path d="M17 8h4M19 6v4"/></svg>
+                    </span>
+                    <h3>令牌与权限</h3>
+                    <p>一个账号可创建多个令牌，分别限制额度、可用模型、来源 IP 与有效期。</p>
+                </article>
+
+                <article class="feature-card reveal">
+                    <span class="feature-icon">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="6" width="18" height="13" rx="2.5"/><path d="M3 10h18M7 15h3"/></svg>
+                    </span>
+                    <h3>额度与充值</h3>
+                    <p>管理员可直接调整额度，也可以用兑换码充值，不依赖第三方支付即可先跑起来。</p>
+                </article>
+            </div>
+        </div>
+    </section>
+
+    <!-- Pricing -->
+    <section class="section section-soft" id="pricing">
+        <div class="container">
+            <div class="section-head reveal">
+                <span class="eyebrow">模型价格</span>
+                <h2>按量计费，价格写在明面上</h2>
+                <p>单位：美元 / 100 万 tokens。实际扣费以渠道返回的 usage 为准，后台可随时调整倍率。</p>
+            </div>
+
+            <div class="pricing-card reveal">
+                <div class="pricing-toolbar">
+                    <div class="segmented" id="typeFilter">
+                        <button class="active" data-type="all">全部</button>
+                        <button data-type="chat">对话</button>
+                        <button data-type="embedding">向量</button>
+                        <button data-type="image">图像</button>
+                    </div>
+                    <label class="search-box">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+                        <input id="modelSearch" type="search" placeholder="搜索模型，例如 gpt-4o" autocomplete="off">
+                    </label>
+                </div>
+
+                <div class="table-scroll">
+                    <table class="price-table">
+                        <thead>
+                        <tr>
+                            <th>模型</th>
+                            <th>类型</th>
+                            <th class="num">输入价格</th>
+                            <th class="num">输出价格</th>
+                            <th>说明</th>
+                        </tr>
+                        </thead>
+                        <tbody id="priceBody">
+                        <tr><td colspan="5" class="table-empty">正在加载价格…</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+
+                <div class="pricing-foot">
+                    <span id="priceCount">—</span>
+                    <span>价格随上游成本浮动，以控制台「模型价格」页面为准。</span>
+                </div>
+            </div>
+        </div>
+    </section>
+
+    <!-- Docs -->
+    <section class="section" id="docs">
+        <div class="container">
+            <div class="section-head reveal">
+                <span class="eyebrow">接入文档</span>
+                <h2>三步接入，代码不用重写</h2>
+                <p>注册、建令牌、替换 base_url。OpenAI SDK、Claude Code、LangChain 等客户端都可以直接使用。</p>
+            </div>
+
+            <div class="docs-grid">
+                <div class="steps reveal">
+                    <div class="step">
+                        <span class="step-num">1</span>
+                        <div>
+                            <h3>注册并登录控制台</h3>
+                            <p>注册后自动获得体验额度，无需绑定支付方式。</p>
+                        </div>
+                    </div>
+                    <div class="step">
+                        <span class="step-num">2</span>
+                        <div>
+                            <h3>创建 API 令牌</h3>
+                            <p>在「令牌管理」中新建，按需设置额度上限与可用模型。</p>
+                        </div>
+                    </div>
+                    <div class="step">
+                        <span class="step-num">3</span>
+                        <div>
+                            <h3>替换 base_url</h3>
+                            <p>把客户端的接口地址指向本站 <code>/v1</code>，Key 换成 <code>sk-</code> 令牌。</p>
+                        </div>
+                    </div>
+
+                    <div class="protocol-list">
+                        <div class="protocol">
+                            <span class="protocol-name">OpenAI</span>
+                            <span class="protocol-desc">/v1/chat/completions · /v1/embeddings · /v1/images/generations</span>
+                        </div>
+                        <div class="protocol">
+                            <span class="protocol-name">Anthropic</span>
+                            <span class="protocol-desc">/v1/messages · /v1/messages/count_tokens</span>
+                        </div>
+                        <div class="protocol">
+                            <span class="protocol-name">Gemini</span>
+                            <span class="protocol-desc">作为上游渠道接入，对外统一为 OpenAI 格式</span>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="endpoint-panel reveal">
+                    <div class="endpoint-head">
+                        <span>API 端点</span>
+                        <a href="/console/" class="endpoint-link">进入控制台
+                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
+                        </a>
+                    </div>
+                    <ul class="endpoint-list">
+                        <li><span class="method post">POST</span><code>/v1/chat/completions</code></li>
+                        <li><span class="method post">POST</span><code>/v1/messages</code></li>
+                        <li><span class="method post">POST</span><code>/v1/messages/count_tokens</code></li>
+                        <li><span class="method post">POST</span><code>/v1/embeddings</code></li>
+                        <li><span class="method post">POST</span><code>/v1/images/generations</code></li>
+                        <li><span class="method get">GET</span><code>/v1/models</code></li>
+                    </ul>
+                    <div class="endpoint-note">
+                        鉴权头：<code>Authorization: Bearer sk-你的令牌</code><br>
+                        兼容头：<code>x-api-key</code>（Anthropic 客户端）
+                    </div>
+                </div>
+            </div>
+
+            <div class="docs-cta reveal">
+                <a class="btn btn-primary" href="/console/#/docs">打开完整接入文档</a>
+                <span>含 cURL、Python、Node.js 示例与 Claude Code 环境变量配置</span>
+            </div>
+        </div>
+    </section>
+    <section class="section section-soft" id="faq">
+        <div class="container">
+            <div class="section-head reveal">
+                <span class="eyebrow">常见问题</span>
+                <h2>接入前你可能想知道的</h2>
+            </div>
+
+            <div class="faq-grid">
+                <details class="faq-item reveal">
+                    <summary>和直接调用官方 API 有什么区别？</summary>
+                    <p>对外是一套统一的 OpenAI 风格接口，内部可以挂多个上游渠道。好处是协议统一、失败自动切换、额度集中管理，换供应商不用改业务代码。</p>
+                </details>
+                <details class="faq-item reveal">
+                    <summary>支持哪些客户端？</summary>
+                    <p>任何支持自定义 base_url 的工具都可以，例如 OpenAI SDK、Claude Code、LangChain、Cherry Studio、NextChat 等。Anthropic 原生客户端请直接使用 <code>/v1/messages</code>。</p>
+                </details>
+                <details class="faq-item reveal">
+                    <summary>费用是怎么计算的？</summary>
+                    <p>按输入与输出 token 分别计费，价格见上方表格。上游没有返回 usage 时系统会按字符数估算，并在日志中标注。</p>
+                </details>
+                <details class="faq-item reveal">
+                    <summary>会保存我的对话内容吗？</summary>
+                    <p>调用日志只记录模型、token 数、耗时、状态码等元数据，不保存请求与响应的正文内容。</p>
+                </details>
+            </div>
+        </div>
+    </section>
+
+    <!-- CTA -->
+    <section class="section cta-section">
+        <div class="container">
+            <div class="cta-panel reveal">
+                <div>
+                    <h2>现在注册，领取 1 美元体验额度</h2>
+                    <p>先跑通一次请求，再决定要不要接入生产环境。</p>
+                </div>
+                <div class="cta-actions">
+                    <a class="btn btn-primary btn-lg" href="/console/#/register">免费注册</a>
+                    <a class="btn btn-ghost btn-lg" href="/console/">登录控制台</a>
+                </div>
+            </div>
+        </div>
+    </section>
+</main>
+
+<footer class="site-footer">
+    <div class="container footer-grid">
+        <div class="footer-brand">
+            <a class="brand" href="/">
+                <span class="brand-mark">Z</span>
+                <span class="brand-text"><strong class="footer-name">ZZ 中转站</strong><small>AI API Relay</small></span>
+            </a>
+            <p>统一的 AI 模型 API 中转服务，兼容 OpenAI、Anthropic 与 Gemini 协议。</p>
+        </div>
+        <div class="footer-col">
+            <h4>产品</h4>
+            <a href="#features">产品能力</a>
+            <a href="#pricing">模型价格</a>
+            <a href="/console/">控制台</a>
+        </div>
+        <div class="footer-col">
+            <h4>开发</h4>
+            <a href="#docs">接入文档</a>
+            <a href="#docs">API 端点</a>
+            <a href="#faq">常见问题</a>
+        </div>
+        <div class="footer-col">
+            <h4>账户</h4>
+            <a href="/console/#/login">登录</a>
+            <a href="/console/#/register">注册</a>
+            <a href="/console/#/redeem">兑换额度</a>
+        </div>
+    </div>
+    <div class="container footer-bottom">
+        <span>© <span id="year">2026</span> ZZ 中转站</span>
+        <span>Laravel · Vue 3 · Element Plus</span>
+    </div>
+</footer>
+
+<script src="/site/site.js?v=20261204g"></script>
+</body>
+</html>
