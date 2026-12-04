@@ -20,6 +20,9 @@ class SettingController extends Controller
         'announcement' => '',
         'allow_user_create_token' => '1',
         'quota_per_usd' => '500000',
+        'invite_reward_enabled' => '0',
+        'invite_reward_inviter' => '0',
+        'invite_reward_invitee' => '0',
         'oauth_github_client_id' => '',
         'oauth_github_client_secret' => '',
         'oauth_google_client_id' => '',
@@ -45,6 +48,11 @@ class SettingController extends Controller
             'registration_enabled' => (string) Setting::get('registration_enabled', '1') === '1',
             'announcement' => (string) Setting::get('announcement', ''),
             'quota_per_usd' => Setting::quotaPerUsd(),
+            'invite_reward' => [
+                'enabled' => (string) Setting::get('invite_reward_enabled', '0') === '1',
+                'inviter_quota' => (int) Setting::get('invite_reward_inviter', 0),
+                'invitee_quota' => (int) Setting::get('invite_reward_invitee', 0),
+            ],
             'oauth_providers' => [
                 'github' => (string) Setting::get('oauth_github_client_id', '') !== '',
                 'google' => (string) Setting::get('oauth_google_client_id', '') !== '',
@@ -80,6 +88,9 @@ class SettingController extends Controller
             'quota_per_usd' => ['nullable', 'integer', 'min:1000', 'max:100000000'],
             'announcement' => ['nullable', 'string', 'max:2000'],
             'allow_user_create_token' => ['nullable'],
+            'invite_reward_enabled' => ['nullable'],
+            'invite_reward_inviter' => ['nullable', 'integer', 'min:0'],
+            'invite_reward_invitee' => ['nullable', 'integer', 'min:0'],
             'oauth_github_client_id' => ['nullable', 'string', 'max:200'],
             'oauth_github_client_secret' => ['nullable', 'string', 'max:200'],
             'oauth_google_client_id' => ['nullable', 'string', 'max:200'],
@@ -124,7 +135,7 @@ class SettingController extends Controller
                 $value = 'enc:'.Crypt::encryptString((string) $value);
             }
 
-            if (in_array($key, ['registration_enabled', 'allow_user_create_token', 'email_verification_required', 'balance_alert_enabled'], true)) {
+            if (in_array($key, ['registration_enabled', 'allow_user_create_token', 'email_verification_required', 'balance_alert_enabled', 'invite_reward_enabled'], true)) {
                 $value = filter_var($value, FILTER_VALIDATE_BOOLEAN) ? '1' : '0';
             }
 

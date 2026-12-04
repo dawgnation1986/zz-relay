@@ -6,10 +6,12 @@ use App\Http\Controllers\Controller;
 use App\Models\AuthToken;
 use App\Models\Setting;
 use App\Models\User;
+use App\Services\InviteService;
 use App\Services\MailConfigService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Str;
 
@@ -82,10 +84,16 @@ class AuthController extends Controller
             'group' => 'default',
             'quota' => (int) Setting::get('default_quota', 500000),
             'status' => true,
-            'invite_code' => $this->uniqueInviteCode(),
+            'invite_code' => InviteService::uniqueCode(),
             'invited_by' => $inviter?->id,
             'email_verification_token' => ! empty($data['email']) ? hash('sha256', $verification) : null,
         ]);
+
+        try {
+            InviteService::grant($user, $inviter);
+        } catch (\Throwable $e) {
+            Log::error('invite reward failed', ['user_id' => $user->id, 'error' => $e->getMessage()]);
+        }
 
         if ($user->email) {
             $this->sendVerificationMail($user, $verification);
@@ -107,6 +115,7 @@ class AuthController extends Controller
         return response()->json([
             'user' => $user->toPublicArray(),
             'quota_per_usd' => Setting::quotaPerUsd(),
+            'usd_cny_rate' => (float) Setting::get('payment_usd_rate', 7.2),
             'site_name' => Setting::get('site_name', config('app.name')),
             'announcement' => Setting::get('announcement', ''),
         ]);
@@ -254,14 +263,5 @@ class AuthController extends Controller
         } catch (\Throwable $e) {
             report($e);
         }
-    }
-
-    private function uniqueInviteCode(): string
-    {
-        do {
-            $code = Str::upper(Str::random(8));
-        } while (User::query()->where('invite_code', $code)->exists());
-
-        return $code;
     }
 }

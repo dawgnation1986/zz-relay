@@ -2475,3 +2475,257 @@ a {
         height: 260px;
     }
 }
+
+/* ============================================================
+   公告中心 / 邀请奖励 / 账单 / 发票
+   ============================================================ */
+
+.announce-head,
+.invite-hero,
+.billing-head,
+.invoice-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 24px;
+    background:
+        radial-gradient(circle at 92% 8%, rgba(37, 99, 235, .07), transparent 32%),
+        #fff;
+}
+
+.announce-head h2,
+.invite-hero h2,
+.billing-head h2,
+.invoice-head h2 {
+    margin: 0;
+    color: var(--ink);
+    font-size: 22px;
+    letter-spacing: -.35px;
+}
+
+.announce-head p,
+.invite-hero p,
+.billing-head p,
+.invoice-head p {
+    margin: 7px 0 0;
+    color: var(--muted);
+    font-size: 13px;
+}
+
+.announce-head-stats {
+    display: flex;
+    gap: 26px;
+    flex: none;
+    padding: 4px 0;
+}
+
+.announce-head-stats div {
+    text-align: right;
+}
+
+.announce-head-stats b {
+    display: block;
+    color: var(--ink);
+    font-size: 26px;
+    line-height: 1.1;
+}
+
+.announce-head-stats b.blue {
+    color: var(--blue);
+}
+
+.announce-head-stats span {
+    color: var(--muted);
+    font-size: 11px;
+}
+
+.announce-list {
+    min-height: 180px;
+}
+
+.announce-list .el-collapse {
+    border: 0;
+}
+
+.announce-list .el-collapse-item {
+    margin-bottom: 10px;
+    overflow: hidden;
+    border: 1px solid var(--line);
+    border-radius: 11px;
+    background: #fff;
+}
+
+.announce-list .el-collapse-item__header {
+    height: auto;
+    min-height: 58px;
+    padding: 11px 17px;
+    border-bottom: 0;
+    line-height: 1.45;
+}
+
+.announce-list .el-collapse-item__wrap {
+    border-bottom: 0;
+}
+
+.announce-list .el-collapse-item__content {
+    padding: 0 17px 16px;
+}
+
+.announce-title {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    min-width: 0;
+    padding-right: 12px;
+}
+
+.announce-title b {
+    min-width: 0;
+    overflow: hidden;
+    color: var(--ink);
+    font-size: 14px;
+    font-weight: 650;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.announce-date {
+    margin-left: auto;
+    color: #9aa8ba;
+    font-size: 11px;
+    white-space: nowrap;
+}
+
+.announce-body {
+    color: #475569;
+    font-size: 13px;
+    line-height: 1.8;
+    white-space: pre-wrap;
+    word-break: break-word;
+}
+
+.announce-foot {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin-top: 14px;
+    padding-top: 11px;
+    border-top: 1px solid #f1f5fa;
+    color: #9aa8ba;
+    font-size: 11px;
+}
+
+.announce-empty {
+    display: grid;
+    place-items: center;
+    min-height: 220px;
+}
+
+.invite-hero {
+    align-items: center;
+}
+
+.invite-link-panel {
+    background:
+        linear-gradient(105deg, rgba(37, 99, 235, .055), transparent 55%),
+        #fff;
+}
+
+.invite-link-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+}
+
+.invite-link-box {
+    margin-top: 14px;
+    padding: 13px 15px;
+    overflow: hidden;
+    border: 1px dashed #bcd2f5;
+    border-radius: 9px;
+    color: var(--blue-dark);
+    background: #f7faff;
+    font-family: var(--mono);
+    font-size: 12.5px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.invite-rules {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px 28px;
+    margin-top: 14px;
+    color: var(--muted);
+    font-size: 12px;
+}
+
+.invite-rules b {
+    color: var(--ink);
+    font-weight: 650;
+}
+
+.billing-head {
+    align-items: center;
+}
+
+.billing-actions {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 10px;
+}
+
+.billing-tabs > .el-tabs__header {
+    margin-bottom: 16px;
+}
+
+.billing-tabs .el-tabs__nav-wrap::after {
+    height: 1px;
+    background: var(--line);
+}
+
+.pager {
+    display: flex;
+    justify-content: flex-end;
+    padding-top: 14px;
+}
+
+.invoice-head {
+    align-items: center;
+}
+
+@media (max-width: 900px) {
+    .announce-head,
+    .invite-hero,
+    .billing-head,
+    .invoice-head {
+        flex-direction: column;
+    }
+
+    .announce-head-stats {
+        align-self: flex-start;
+        gap: 28px;
+        text-align: left;
+    }
+
+    .announce-head-stats div {
+        text-align: left;
+    }
+
+    .billing-actions {
+        width: 100%;
+    }
+
+    .billing-actions .el-date-editor {
+        width: 100% !important;
+    }
+
+    .invite-link-head {
+        align-items: flex-start;
+        flex-direction: column;
+    }
+}

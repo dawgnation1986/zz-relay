@@ -146,7 +146,7 @@ class DashboardController extends Controller
         $todayRevenue = (float) PaymentOrder::query()
             ->where('status', 'delivered')
             ->where('delivered_at', '>=', $todayStart)
-            ->sum('amount');
+            ->sum('pay_amount');
         $todayOrders = PaymentOrder::query()
             ->where('status', 'delivered')
             ->where('delivered_at', '>=', $todayStart)

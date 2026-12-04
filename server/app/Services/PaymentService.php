@@ -19,6 +19,8 @@ class PaymentService
         'payment_key' => '',
         'payment_type' => 'alipay',
         'payment_methods' => 'alipay',
+        'payment_currencies' => 'CNY,USD',
+        'payment_usd_rate' => '7.2',
         'payment_quota_per_cny' => '70000',
         'payment_min' => '0.01',
         'payment_max' => '10000',
@@ -102,6 +104,36 @@ class PaymentService
         return $methods !== [] ? $methods : ['alipay'];
     }
 
+    /**
+     * 充值允许的币种，统一存成大写代码。
+     *
+     * @return list<string>
+     */
+    public function currencies(): array
+    {
+        $allowed = ['CNY', 'USD'];
+        $raw = strtoupper($this->setting('payment_currencies', 'CNY,USD'));
+
+        $currencies = array_values(array_unique(array_filter(
+            array_map('trim', explode(',', $raw)),
+            fn ($item) => in_array($item, $allowed, true)
+        )));
+
+        return $currencies !== [] ? $currencies : ['CNY'];
+    }
+
+    public function usdRate(): float
+    {
+        return max(0.01, (float) $this->setting('payment_usd_rate', '7.2'));
+    }
+
+    public function defaultCurrency(): string
+    {
+        $currencies = $this->currencies();
+
+        return in_array('CNY', $currencies, true) ? 'CNY' : $currencies[0];
+    }
+
     public function quotaPerCny(): int
     {
         return max(1, (int) $this->setting('payment_quota_per_cny'));
@@ -166,10 +198,19 @@ class PaymentService
         return hash_equals($this->sign($post), strtolower($sign));
     }
 
-    public function createOrder(User $user, float $amount, ?string $payType = null): PaymentOrder
+    public function createOrder(User $user, float $amount, ?string $payType = null, ?string $currency = null): PaymentOrder
     {
         $amount = round($amount, 2);
-        if ($amount < $this->minAmount() || $amount > $this->maxAmount()) {
+        $currency = strtoupper($currency ?: $this->defaultCurrency());
+
+        if (! in_array($currency, $this->currencies(), true)) {
+            throw new \InvalidArgumentException('该充值币种未在后台开通');
+        }
+
+        $rate = $currency === 'USD' ? $this->usdRate() : 1;
+        $payAmount = $currency === 'USD' ? round($amount * $rate, 2) : $amount;
+
+        if ($payAmount < $this->minAmount() || $payAmount > $this->maxAmount()) {
             throw new \InvalidArgumentException('充值金额不在允许范围内');
         }
 
@@ -178,11 +219,18 @@ class PaymentService
             throw new \InvalidArgumentException('该支付方式未在后台开通');
         }
 
+        $quota = $currency === 'USD'
+            ? (int) round($amount * Setting::quotaPerUsd())
+            : (int) round($amount * $this->quotaPerCny());
+
         return PaymentOrder::query()->create([
             'order_no' => PaymentOrder::newOrderNo(),
             'user_id' => $user->id,
             'amount' => $amount,
-            'quota' => (int) round($amount * $this->quotaPerCny()),
+            'currency' => $currency,
+            'pay_amount' => $payAmount,
+            'exchange_rate' => $rate,
+            'quota' => $quota,
             'status' => 'pending',
             'pay_type' => $type,
             'pay_token' => Str::random(48),
@@ -197,8 +245,8 @@ class PaymentService
             'out_trade_no' => $order->order_no,
             'notify_url' => $this->notifyUrl(),
             'return_url' => $this->returnUrl(),
-            'name' => $this->setting('payment_shop_name').' '.number_format((float) $order->amount, 2, '.', '').' 元',
-            'money' => number_format((float) $order->amount, 2, '.', ''),
+            'name' => $this->setting('payment_shop_name').' '.number_format((float) $order->amount, 2, '.', '').' '.($order->currency ?: 'CNY'),
+            'money' => number_format((float) ($order->pay_amount ?: $order->amount), 2, '.', ''),
         ];
 
         $params['sign'] = $this->sign($params);
@@ -231,7 +279,8 @@ class PaymentService
         }
 
         $paidMoney = $paidMoney ?? (isset($post['money']) ? (float) $post['money'] : null);
-        if ($paidMoney === null || abs($paidMoney - (float) $order->amount) > 0.001) {
+        $expectedMoney = (float) ($order->pay_amount ?: $order->amount);
+        if ($paidMoney === null || abs($paidMoney - $expectedMoney) > 0.001) {
             return ['ok' => false, 'code' => 'bad_money'];
         }
 
@@ -302,7 +351,10 @@ class PaymentService
             'key_masked' => $this->maskKey($this->key()),
             'type' => $this->payType(),
             'methods' => $this->methods(),
+            'currencies' => $this->currencies(),
+            'usd_rate' => $this->usdRate(),
             'quota_per_cny' => $this->quotaPerCny(),
+            'quota_per_usd' => Setting::quotaPerUsd(),
             'min' => $this->minAmount(),
             'max' => $this->maxAmount(),
             'shop_name' => $this->setting('payment_shop_name'),
@@ -325,12 +377,29 @@ class PaymentService
             $type = $methods[0];
         }
 
+        $allowedCurrencies = ['CNY', 'USD'];
+        $currencies = is_array($data['currencies'] ?? null) ? $data['currencies'] : [];
+        $currencies = array_values(array_unique(array_filter(array_map(
+            fn ($item) => strtoupper(trim((string) $item)),
+            $currencies
+        ), fn ($item) => in_array($item, $allowedCurrencies, true))));
+        if ($currencies === []) {
+            // 兼容旧版后台不提交 currencies 的情况，保留当前已开通币种，避免一次保存把美元关掉。
+            $currencies = $this->currencies();
+        }
+
+        $usdRate = isset($data['usd_rate']) && is_numeric($data['usd_rate'])
+            ? max(0.01, (float) $data['usd_rate'])
+            : $this->usdRate();
+
         $map = [
             'payment_enabled' => ! empty($data['enabled']) ? '1' : '0',
             'payment_gateway' => trim((string) ($data['gateway'] ?? '')),
             'payment_pid' => trim((string) ($data['pid'] ?? '')),
             'payment_type' => $type,
             'payment_methods' => implode(',', $methods),
+            'payment_currencies' => implode(',', $currencies),
+            'payment_usd_rate' => (string) $usdRate,
             'payment_quota_per_cny' => (string) max(1, (int) ($data['quota_per_cny'] ?? 70000)),
             'payment_min' => (string) max(0.01, (float) ($data['min'] ?? 0.01)),
             'payment_max' => (string) max(0.01, (float) ($data['max'] ?? 10000)),

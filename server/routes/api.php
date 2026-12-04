@@ -1,12 +1,16 @@
 <?php
 
+use App\Http\Controllers\Api\AnnouncementController;
 use App\Http\Controllers\Api\AuditController;
 use App\Http\Controllers\Api\AuthController;
 use App\Http\Controllers\Api\BalanceController;
+use App\Http\Controllers\Api\BillingController;
 use App\Http\Controllers\Api\ChannelController;
 use App\Http\Controllers\Api\CodeController;
 use App\Http\Controllers\Api\ConfigTransferController;
 use App\Http\Controllers\Api\DashboardController;
+use App\Http\Controllers\Api\InviteController;
+use App\Http\Controllers\Api\InvoiceController;
 use App\Http\Controllers\Api\LogController;
 use App\Http\Controllers\Api\ModelCatalogController;
 use App\Http\Controllers\Api\ModelController;
@@ -22,6 +26,7 @@ use Illuminate\Support\Facades\Route;
 
 Route::get('public/pricing', [PriceController::class, 'publicIndex']);
 Route::get('public/models', [ModelCatalogController::class, 'index']);
+Route::get('public/announcements', [AnnouncementController::class, 'publicIndex']);
 
 Route::post('pay/notify', [PaymentController::class, 'notify']);
 Route::post('internal/realtime/resolve', [RealtimeController::class, 'resolve']);
@@ -46,6 +51,18 @@ Route::middleware('api.auth')->group(function () {
     Route::get('dashboard', [DashboardController::class, 'user']);
     Route::get('models', [ModelController::class, 'available']);
     Route::get('usage', [UsageController::class, 'stats']);
+    Route::get('announcements', [AnnouncementController::class, 'index']);
+    Route::post('announcements/{announcement}/read', [AnnouncementController::class, 'markRead']);
+    Route::get('invite', [InviteController::class, 'summary']);
+    Route::get('billing/summary', [BillingController::class, 'summary']);
+    Route::get('billing/recharges', [BillingController::class, 'recharges']);
+    Route::get('billing/export', [BillingController::class, 'export']);
+    Route::get('invoice/profiles', [InvoiceController::class, 'profiles']);
+    Route::post('invoice/profiles', [InvoiceController::class, 'storeProfile']);
+    Route::put('invoice/profiles/{profile}', [InvoiceController::class, 'updateProfile']);
+    Route::delete('invoice/profiles/{profile}', [InvoiceController::class, 'destroyProfile']);
+    Route::get('invoices', [InvoiceController::class, 'index']);
+    Route::post('invoices', [InvoiceController::class, 'store']);
 
     Route::apiResource('tokens', TokenController::class)->only(['index', 'store', 'update', 'destroy']);
     Route::get('logs', [LogController::class, 'index']);
@@ -82,6 +99,14 @@ Route::middleware('api.auth')->group(function () {
         Route::get('codes', [CodeController::class, 'index']);
         Route::post('codes', [CodeController::class, 'store']);
         Route::delete('codes/{code}', [CodeController::class, 'destroy']);
+
+        Route::get('announcements', [AnnouncementController::class, 'adminIndex']);
+        Route::post('announcements', [AnnouncementController::class, 'store']);
+        Route::put('announcements/{announcement}', [AnnouncementController::class, 'update']);
+        Route::delete('announcements/{announcement}', [AnnouncementController::class, 'destroy']);
+        Route::get('invites', [InviteController::class, 'adminIndex']);
+        Route::get('invoices', [InvoiceController::class, 'adminIndex']);
+        Route::put('invoices/{invoice}', [InvoiceController::class, 'adminUpdate']);
 
         Route::get('logs', [LogController::class, 'adminIndex']);
         Route::get('logs/export', [LogController::class, 'adminExport']);

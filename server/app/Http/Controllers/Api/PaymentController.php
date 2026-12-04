@@ -25,6 +25,10 @@ class PaymentController extends Controller
                 'quota_per_cny' => $this->payment->quotaPerCny(),
                 'type' => $this->payment->payType(),
                 'methods' => $this->payment->methods(),
+                'currencies' => $this->payment->currencies(),
+                'currency' => $this->payment->defaultCurrency(),
+                'usd_rate' => $this->payment->usdRate(),
+                'quota_per_usd' => \App\Models\Setting::quotaPerUsd(),
                 'presets' => [10, 30, 50, 100, 200, 500],
             ],
         ]);
@@ -39,10 +43,11 @@ class PaymentController extends Controller
         $data = $request->validate([
             'amount' => ['required', 'numeric', 'min:0.01', 'max:1000000'],
             'pay_type' => ['nullable', 'in:alipay,wxpay,qqpay,bank'],
+            'currency' => ['nullable', 'in:CNY,USD'],
         ]);
 
         try {
-            $order = $this->payment->createOrder($request->user(), (float) $data['amount'], $data['pay_type'] ?? null);
+            $order = $this->payment->createOrder($request->user(), (float) $data['amount'], $data['pay_type'] ?? null, $data['currency'] ?? null);
         } catch (\InvalidArgumentException $e) {
             return response()->json(['message' => $e->getMessage()], 422);
         }
@@ -51,6 +56,9 @@ class PaymentController extends Controller
             'data' => [
                 'order_no' => $order->order_no,
                 'amount' => (float) $order->amount,
+                'currency' => $order->currency,
+                'pay_amount' => (float) $order->pay_amount,
+                'exchange_rate' => (float) $order->exchange_rate,
                 'quota' => $order->quota,
                 'status' => $order->status,
                 'pay_url' => $this->payment->checkoutUrl($order),
@@ -91,14 +99,14 @@ class PaymentController extends Controller
                 'today_revenue' => (float) PaymentOrder::query()
                     ->where('status', 'delivered')
                     ->where('delivered_at', '>=', $today)
-                    ->sum('amount'),
+                    ->sum('pay_amount'),
                 'today_orders' => PaymentOrder::query()
                     ->where('status', 'delivered')
                     ->where('delivered_at', '>=', $today)
                     ->count(),
                 'pending_orders' => PaymentOrder::query()->where('status', 'pending')->count(),
                 'total_orders' => PaymentOrder::query()->count(),
-                'total_revenue' => (float) PaymentOrder::query()->where('status', 'delivered')->sum('amount'),
+                'total_revenue' => (float) PaymentOrder::query()->where('status', 'delivered')->sum('pay_amount'),
             ],
         ]);
     }
@@ -110,7 +118,7 @@ class PaymentController extends Controller
         return response()->streamDownload(function () use ($query) {
             $out = fopen('php://output', 'w');
             fwrite($out, "\xEF\xBB\xBF");
-            fputcsv($out, ['订单号', '用户', '金额', '到账额度', '状态', '支付方式', '网关流水号', '创建时间', '支付时间', '到账时间']);
+            fputcsv($out, ['订单号', '用户', '币种', '充值金额', '实付人民币', '到账额度', '状态', '支付方式', '网关流水号', '创建时间', '支付时间', '到账时间']);
             $query->chunk(300, function ($orders) use ($out) {
                 foreach ($orders as $order) {
                     $status = ['pending' => '待支付', 'paid' => '已支付', 'delivered' => '已到账', 'closed' => '已关闭'][$order->status] ?? $order->status;
@@ -118,7 +126,9 @@ class PaymentController extends Controller
                     fputcsv($out, [
                         $order->order_no,
                         $order->user?->username,
+                        $order->currency ?: 'CNY',
                         number_format((float) $order->amount, 2, '.', ''),
+                        number_format((float) ($order->pay_amount ?: $order->amount), 2, '.', ''),
                         $order->quota,
                         $status,
                         $method,
@@ -168,6 +178,9 @@ class PaymentController extends Controller
             'type' => ['required', 'in:alipay,wxpay,qqpay,bank'],
             'methods' => ['nullable', 'array'],
             'methods.*' => ['in:alipay,wxpay,qqpay,bank'],
+            'currencies' => ['nullable', 'array'],
+            'currencies.*' => ['in:CNY,USD'],
+            'usd_rate' => ['required', 'numeric', 'min:0.01', 'max:100'],
             'quota_per_cny' => ['required', 'integer', 'min:1'],
             'min' => ['required', 'numeric', 'min:0.01'],
             'max' => ['required', 'numeric', 'min:0.01'],
@@ -261,7 +274,7 @@ class PaymentController extends Controller
             return response()->json(['message' => '订单已到账', 'data' => $order->toAdminArray()]);
         }
 
-        $result = $this->payment->markPaid($order->order_no, [], (float) $order->amount, true, true);
+        $result = $this->payment->markPaid($order->order_no, [], (float) ($order->pay_amount ?: $order->amount), true, true);
         if (! $result['ok']) {
             return response()->json(['message' => '补单失败：'.$result['code']], 422);
         }

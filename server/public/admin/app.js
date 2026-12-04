@@ -12,6 +12,7 @@
         registrationEnabled: true,
         oauthProviders: { github: false, google: false },
         quotaPerUsd: 500000,
+        usdCnyRate: 7.2,
         route: normalizeRoute(),
     });
 
@@ -65,6 +66,11 @@
         return '$' + value.toFixed(6).replace(/0+$/, '').replace(/\.$/, '');
     }
 
+    function cny(quota) {
+        const usdValue = Number(quota || 0) / (state.quotaPerUsd || 500000);
+        return '¥' + (usdValue * (state.usdCnyRate || 7.2)).toFixed(2);
+    }
+
     function dt(value) {
         return value || '-';
     }
@@ -93,7 +99,7 @@
         }
     }
 
-    const common = () => ({ state, fmt, usd, dt, copyText, errMsg, go, siteMode });
+    const common = () => ({ state, fmt, usd, cny, dt, copyText, errMsg, go, siteMode });
 
     /* ================= 登录 ================= */
 
@@ -293,6 +299,11 @@
             const isAdminEntry = siteMode;
             const loginForm = reactive({ username: '', password: '' });
             const regForm = reactive({ username: '', password: '', email: '', invite_code: '' });
+            const inviteParam = new URLSearchParams(location.hash.split('?')[1] || '').get('invite');
+            if (inviteParam) {
+                regForm.invite_code = inviteParam;
+                tab.value = 'register';
+            }
 
             function onTabChange(name) {
                 if (name !== 'login' && name !== 'register') {
@@ -308,6 +319,7 @@
                 state.token = data.token;
                 state.user = data.user;
                 state.quotaPerUsd = data.quota_per_usd || state.quotaPerUsd;
+                state.usdCnyRate = Number(data.usd_cny_rate || state.usdCnyRate || 7.2);
                 localStorage.setItem('zz_token', data.token);
             }
 
@@ -2975,6 +2987,929 @@
         },
     };
 
+    /* ================= 公告中心 ================= */
+
+    const AnnouncementsPage = {
+        template: `
+        <div class="announcement-page">
+            <div class="panel announce-head">
+                <div>
+                    <span class="catalog-eyebrow">公告中心</span>
+                    <h2>站点公告与更新</h2>
+                    <p>维护通知、功能更新和计划维护会集中显示在这里。</p>
+                </div>
+                <div class="announce-head-stats">
+                    <div><b>{{ fmt(items.length) }}</b><span>全部公告</span></div>
+                    <div><b class="blue">{{ fmt(unreadCount) }}</b><span>未读</span></div>
+                </div>
+            </div>
+
+            <div class="toolbar">
+                <el-radio-group v-model="statusFilter" size="small">
+                    <el-radio-button label="all">全部</el-radio-button>
+                    <el-radio-button label="unread">未读</el-radio-button>
+                </el-radio-group>
+                <el-radio-group v-model="type" size="small">
+                    <el-radio-button label="all">全部类型</el-radio-button>
+                    <el-radio-button label="notice">通知</el-radio-button>
+                    <el-radio-button label="update">更新</el-radio-button>
+                    <el-radio-button label="maintenance">维护</el-radio-button>
+                </el-radio-group>
+                <span class="spacer"></span>
+                <el-button :loading="loading" @click="load">刷新</el-button>
+            </div>
+
+            <div v-loading="loading" class="announce-list">
+                <div v-if="!loading && !filtered.length" class="panel announce-empty">
+                    <el-empty description="暂时没有公告" />
+                </div>
+                <el-collapse v-if="filtered.length" v-model="active" accordion @change="onOpen">
+                    <el-collapse-item v-for="item in filtered" :key="item.id" :name="String(item.id)">
+                        <template #title>
+                            <div class="announce-title">
+                                <el-tag size="small" :type="typeTag(item.type)" effect="plain">{{ typeLabel(item.type) }}</el-tag>
+                                <el-tag v-if="item.pinned" size="small" type="warning" effect="plain">置顶</el-tag>
+                                <b>{{ item.title }}</b>
+                                <el-tag v-if="!item.read" size="small" type="danger" effect="plain">未读</el-tag>
+                                <span class="announce-date">{{ dt(item.created_at) }}</span>
+                            </div>
+                        </template>
+                        <div class="announce-body">{{ item.content }}</div>
+                        <div class="announce-foot">
+                            <span>{{ item.starts_at ? '生效 ' + dt(item.starts_at) : '' }}{{ item.ends_at ? ' · 截止 ' + dt(item.ends_at) : '' }}</span>
+                            <el-button v-if="!item.read" link type="primary" @click.stop="markRead(item)">标记已读</el-button>
+                        </div>
+                    </el-collapse-item>
+                </el-collapse>
+            </div>
+        </div>`,
+        setup() {
+            const loading = ref(false);
+            const items = ref([]);
+            const type = ref('all');
+            const statusFilter = ref('all');
+            const active = ref('');
+            const unreadCount = ref(0);
+
+            const filtered = computed(() => items.value.filter((item) => {
+                if (statusFilter.value === 'unread' && item.read) return false;
+                return type.value === 'all' || item.type === type.value;
+            }));
+
+            function typeLabel(value) {
+                return { notice: '通知', update: '更新', maintenance: '维护' }[value] || value;
+            }
+
+            function typeTag(value) {
+                return { notice: 'primary', update: 'success', maintenance: 'warning' }[value] || 'info';
+            }
+
+            async function load() {
+                loading.value = true;
+                try {
+                    const { data } = await api.get('/announcements');
+                    items.value = data.data || [];
+                    unreadCount.value = Number(data.unread_count || 0);
+                } catch (e) {
+                    ElMessage.error(errMsg(e, '公告加载失败'));
+                } finally {
+                    loading.value = false;
+                }
+            }
+
+            async function markRead(item) {
+                if (item.read) return;
+                try {
+                    await api.post('/announcements/' + item.id + '/read');
+                    item.read = true;
+                    unreadCount.value = Math.max(0, unreadCount.value - 1);
+                } catch (e) {
+                    ElMessage.error(errMsg(e));
+                }
+            }
+
+            function onOpen(name) {
+                if (!name) return;
+                const item = items.value.find((row) => String(row.id) === String(name));
+                if (item) markRead(item);
+            }
+
+            onMounted(load);
+
+            return { ...common(), loading, items, type, statusFilter, active, unreadCount, filtered, typeLabel, typeTag, load, markRead, onOpen };
+        },
+    };
+
+    /* ================= 邀请奖励 ================= */
+
+    const InvitePage = {
+        template: `
+        <div class="invite-page">
+            <div class="panel invite-hero">
+                <div>
+                    <span class="catalog-eyebrow">邀请奖励</span>
+                    <h2>邀请朋友，双方获得额度</h2>
+                    <p>把专属链接发给朋友，朋友注册成功后奖励会自动到账。</p>
+                </div>
+                <el-tag :type="info.enabled ? 'success' : 'info'" effect="plain">{{ info.enabled ? '邀请奖励已开启' : '邀请奖励暂未开启' }}</el-tag>
+            </div>
+
+            <el-alert v-if="!info.enabled" title="管理员尚未开启邀请奖励；仍可分享链接，但注册后不会发放奖励。" type="info" :closable="false" show-icon style="margin-bottom: 2px" />
+
+            <div class="panel invite-link-panel">
+                <div class="invite-link-head">
+                    <div>
+                        <div class="panel-title" style="margin-bottom: 4px">我的专属邀请链接</div>
+                        <div class="muted">邀请码 {{ info.code }}</div>
+                    </div>
+                    <el-button type="primary" @click="copyText(info.link)">复制邀请链接</el-button>
+                </div>
+                <div class="invite-link-box">{{ info.link }}</div>
+                <div class="invite-rules">
+                    <span>邀请人奖励 <b>{{ usd(info.inviter_quota) }}</b></span>
+                    <span>被邀请人奖励 <b>{{ usd(info.invitee_quota) }}</b></span>
+                    <span>奖励在注册成功后自动到账</span>
+                </div>
+            </div>
+
+            <div class="stat-grid">
+                <div class="stat-card"><div class="stat-icon"><el-icon><UserFilled /></el-icon></div><div class="stat-main"><div class="label">已邀请</div><div class="value">{{ fmt(info.invited_count) }}</div><div class="sub">通过你的链接注册</div></div></div>
+                <div class="stat-card"><div class="stat-icon"><el-icon><Coin /></el-icon></div><div class="stat-main"><div class="label">累计奖励</div><div class="value">{{ usd(info.total_reward_quota) }}</div><div class="sub">邀请人额度</div></div></div>
+                <div class="stat-card"><div class="stat-icon"><el-icon><Present /></el-icon></div><div class="stat-main"><div class="label">被邀请人奖励</div><div class="value">{{ usd(info.invitee_quota) }}</div><div class="sub">每位新用户</div></div></div>
+            </div>
+
+            <div class="panel">
+                <div class="panel-title">邀请记录</div>
+                <el-table :data="info.invitees" v-loading="loading" empty-text="还没有邀请记录，复制链接分享给朋友吧">
+                    <el-table-column prop="username" label="用户" min-width="160" />
+                    <el-table-column label="注册时间" width="180"><template #default="{ row }">{{ dt(row.created_at) }}</template></el-table-column>
+                    <el-table-column label="我的奖励" width="120" align="right"><template #default="{ row }">{{ usd(row.reward_quota) }}</template></el-table-column>
+                    <el-table-column label="状态" width="110"><template #default="{ row }"><el-tag size="small" :type="row.reward_status === 'granted' ? 'success' : 'info'">{{ row.reward_status === 'granted' ? '已发放' : '待发放' }}</el-tag></template></el-table-column>
+                </el-table>
+            </div>
+        </div>`,
+        setup() {
+            const loading = ref(false);
+            const info = reactive({ enabled: false, code: '', link: '', inviter_quota: 0, invitee_quota: 0, invited_count: 0, total_reward_quota: 0, invitees: [] });
+
+            async function load() {
+                loading.value = true;
+                try {
+                    const { data } = await api.get('/invite');
+                    Object.assign(info, data.data || {});
+                } catch (e) {
+                    ElMessage.error(errMsg(e, '邀请信息加载失败'));
+                } finally {
+                    loading.value = false;
+                }
+            }
+
+            onMounted(load);
+
+            return { ...common(), loading, info, load };
+        },
+    };
+
+    /* ================= 账单中心 ================= */
+
+    const BillingPage = {
+        template: `
+        <div class="billing-page">
+            <div class="panel billing-head">
+                <div>
+                    <span class="catalog-eyebrow">账单中心</span>
+                    <h2>消费与充值账单</h2>
+                    <p>按日期筛选 API 消费和充值记录，支持导出 CSV。</p>
+                </div>
+                <div class="billing-actions">
+                    <el-date-picker v-model="range" type="daterange" value-format="YYYY-MM-DD" range-separator="至" start-placeholder="开始日期" end-placeholder="结束日期" style="width: 260px" @change="reload" />
+                    <el-button :loading="exporting" @click="exportCsv">导出当前账单</el-button>
+                </div>
+            </div>
+
+            <el-tabs v-model="tab" class="billing-tabs" @tab-change="onTabChange">
+                <el-tab-pane label="消费账单" name="usage">
+                    <div class="stat-grid">
+                        <div class="stat-card"><div class="stat-icon"><el-icon><DataLine /></el-icon></div><div class="stat-main"><div class="label">请求数</div><div class="value">{{ fmt(summary.requests) }}</div><div class="sub">{{ rangeText }}</div></div></div>
+                        <div class="stat-card"><div class="stat-icon"><el-icon><TrendCharts /></el-icon></div><div class="stat-main"><div class="label">Token</div><div class="value">{{ fmt(summary.tokens) }}</div><div class="sub">输入与输出合计</div></div></div>
+                        <div class="stat-card"><div class="stat-icon"><el-icon><Coin /></el-icon></div><div class="stat-main"><div class="label">消费额度</div><div class="value">{{ usd(summary.quota) }}</div><div class="sub">约 {{ cny(summary.quota) }}</div></div></div>
+                        <div class="stat-card"><div class="stat-icon"><el-icon><CircleCheck /></el-icon></div><div class="stat-main"><div class="label">成功率</div><div class="value">{{ Number(summary.success_rate || 0).toFixed(1) }}%</div><div class="sub">按请求状态统计</div></div></div>
+                    </div>
+
+                    <div class="panel">
+                        <div class="panel-title"><span>每日消费趋势</span><span class="muted">请求数 / Token</span></div>
+                        <div ref="chartEl" class="usage-chart"></div>
+                    </div>
+
+                    <div class="panel">
+                        <div class="panel-title"><span>模型消费分布</span><span class="muted">按请求数排序</span></div>
+                        <el-table :data="models" empty-text="当前日期范围没有消费记录">
+                            <el-table-column prop="model" label="模型" min-width="230" show-overflow-tooltip />
+                            <el-table-column label="请求" width="100" align="right"><template #default="{ row }">{{ fmt(row.requests) }}</template></el-table-column>
+                            <el-table-column label="Token" width="120" align="right"><template #default="{ row }">{{ fmt(row.tokens) }}</template></el-table-column>
+                            <el-table-column label="额度" width="130" align="right"><template #default="{ row }">{{ usd(row.quota) }}</template></el-table-column>
+                        </el-table>
+                    </div>
+
+                    <div class="panel">
+                        <div class="panel-title"><span>调用明细</span><span class="muted">{{ fmt(logsTotal) }} 条</span></div>
+                        <el-table :data="logs" v-loading="loading" empty-text="当前日期范围没有调用记录">
+                            <el-table-column label="时间" width="180"><template #default="{ row }">{{ dt(row.created_at) }}</template></el-table-column>
+                            <el-table-column prop="model" label="模型" min-width="220" show-overflow-tooltip />
+                            <el-table-column label="总 Token" width="110" align="right"><template #default="{ row }">{{ fmt(row.total_tokens) }}</template></el-table-column>
+                            <el-table-column label="额度" width="110" align="right"><template #default="{ row }">{{ usd(row.quota) }}</template></el-table-column>
+                            <el-table-column label="状态" width="90"><template #default="{ row }"><el-tag size="small" :type="row.status < 400 ? 'success' : 'danger'">{{ row.status < 400 ? '成功' : '失败' }}</el-tag></template></el-table-column>
+                        </el-table>
+                        <div class="pager" v-if="logsTotal > logsPerPage">
+                            <el-pagination layout="prev, pager, next" :total="logsTotal" :page-size="logsPerPage" :current-page="logPage" @current-change="changeLogPage" />
+                        </div>
+                    </div>
+                </el-tab-pane>
+
+                <el-tab-pane label="充值账单" name="recharge">
+                    <div class="stat-grid">
+                        <div class="stat-card"><div class="stat-icon"><el-icon><Tickets /></el-icon></div><div class="stat-main"><div class="label">已到账订单</div><div class="value">{{ fmt(rechargeSummary.count) }}</div><div class="sub">{{ rangeText }}</div></div></div>
+                        <div class="stat-card"><div class="stat-icon"><el-icon><Wallet /></el-icon></div><div class="stat-main"><div class="label">实付人民币</div><div class="value">¥{{ Number(rechargeSummary.amount || 0).toFixed(2) }}</div><div class="sub">支付网关实收</div></div></div>
+                        <div class="stat-card"><div class="stat-icon"><el-icon><Coin /></el-icon></div><div class="stat-main"><div class="label">到账额度</div><div class="value">{{ fmt(rechargeSummary.quota) }}</div><div class="sub">约 {{ usd(rechargeSummary.quota) }}</div></div></div>
+                    </div>
+                    <div class="panel">
+                        <div class="panel-title">充值记录</div>
+                        <el-table :data="recharges" v-loading="loading" empty-text="当前日期范围没有已到账充值">
+                            <el-table-column prop="order_no" label="订单号" min-width="210" show-overflow-tooltip />
+                            <el-table-column label="充值金额" width="120" align="right"><template #default="{ row }">{{ row.currency === 'USD' ? '$' : '¥' }}{{ Number(row.amount).toFixed(2) }}</template></el-table-column>
+                            <el-table-column label="实付人民币" width="120" align="right"><template #default="{ row }">¥{{ Number(row.pay_amount || row.amount).toFixed(2) }}</template></el-table-column>
+                            <el-table-column label="到账额度" width="130" align="right"><template #default="{ row }">{{ fmt(row.quota) }}</template></el-table-column>
+                            <el-table-column label="支付方式" width="100"><template #default="{ row }">{{ payLabel(row.pay_type) }}</template></el-table-column>
+                            <el-table-column label="到账时间" width="180"><template #default="{ row }">{{ dt(row.paid_at || row.created_at) }}</template></el-table-column>
+                        </el-table>
+                        <div class="pager" v-if="rechargeTotal > rechargePerPage">
+                            <el-pagination layout="prev, pager, next" :total="rechargeTotal" :page-size="rechargePerPage" :current-page="rechargePage" @current-change="changeRechargePage" />
+                        </div>
+                    </div>
+                </el-tab-pane>
+            </el-tabs>
+        </div>`,
+        setup() {
+            const today = new Date();
+            const first = new Date(today.getFullYear(), today.getMonth(), 1);
+            const ymd = (d) => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+            const range = ref([ymd(first), ymd(today)]);
+            const tab = ref('usage');
+            const loading = ref(false);
+            const exporting = ref(false);
+            const summary = reactive({ requests: 0, tokens: 0, quota: 0, success_rate: 100 });
+            const models = ref([]);
+            const series = ref([]);
+            const logs = ref([]);
+            const logsTotal = ref(0);
+            const logPage = ref(1);
+            const logsPerPage = 20;
+            const recharges = ref([]);
+            const rechargeSummary = reactive({ count: 0, amount: 0, quota: 0 });
+            const rechargeTotal = ref(0);
+            const rechargePage = ref(1);
+            const rechargePerPage = 20;
+            const chartEl = ref(null);
+            let chart = null;
+
+            const rangeText = computed(() => range.value && range.value.length === 2 ? range.value[0] + ' 至 ' + range.value[1] : '当前账期');
+
+            function params() {
+                return range.value && range.value.length === 2 ? { start: range.value[0], end: range.value[1] } : {};
+            }
+
+            function drawChart() {
+                if (!chartEl.value) return;
+                if (!chart) chart = echarts.init(chartEl.value);
+                chart.setOption({
+                    tooltip: { trigger: 'axis' },
+                    legend: { data: ['请求数', 'Token'], top: 0, right: 0 },
+                    grid: { left: 44, right: 52, top: 40, bottom: 28 },
+                    xAxis: { type: 'category', data: series.value.map((item) => String(item.date).slice(5)), axisTick: { show: false }, axisLine: { lineStyle: { color: '#e2e8f0' } } },
+                    yAxis: [{ type: 'value', splitLine: { lineStyle: { color: '#f1f5f9' } } }, { type: 'value', splitLine: { show: false } }],
+                    series: [
+                        { name: '请求数', type: 'bar', barMaxWidth: 18, itemStyle: { color: '#2563eb', borderRadius: [4, 4, 0, 0] }, data: series.value.map((item) => item.requests) },
+                        { name: 'Token', type: 'line', yAxisIndex: 1, smooth: true, symbol: 'none', lineStyle: { color: '#0ea5e9', width: 2 }, areaStyle: { color: 'rgba(14,165,233,.08)' }, data: series.value.map((item) => item.tokens) },
+                    ],
+                });
+            }
+
+            async function loadUsage() {
+                const [stat, list] = await Promise.all([
+                    api.get('/billing/summary', { params: params() }),
+                    api.get('/logs', { params: { ...params(), page: logPage.value, per_page: logsPerPage } }),
+                ]);
+                Object.assign(summary, (stat.data.data || {}).summary || {});
+                series.value = (stat.data.data || {}).series || [];
+                models.value = (stat.data.data || {}).models || [];
+                logs.value = list.data.data || [];
+                logsTotal.value = Number(list.data.total || 0);
+                await nextTick();
+                drawChart();
+            }
+
+            async function loadRecharge() {
+                const { data } = await api.get('/billing/recharges', { params: { ...params(), page: rechargePage.value, per_page: rechargePerPage } });
+                recharges.value = data.data || [];
+                Object.assign(rechargeSummary, data.summary || {});
+                rechargeTotal.value = Number(data.total || 0);
+            }
+
+            async function reload() {
+                loading.value = true;
+                try {
+                    if (tab.value === 'recharge') await loadRecharge();
+                    else await loadUsage();
+                } catch (e) {
+                    ElMessage.error(errMsg(e, '账单加载失败'));
+                } finally {
+                    loading.value = false;
+                }
+            }
+
+            function onTabChange() {
+                reload();
+                if (tab.value === 'usage') setTimeout(drawChart, 60);
+            }
+
+            function changeLogPage(page) {
+                logPage.value = page;
+                reload();
+            }
+
+            function changeRechargePage(page) {
+                rechargePage.value = page;
+                reload();
+            }
+
+            function payLabel(value) {
+                return { alipay: '支付宝', wxpay: '微信支付', qqpay: 'QQ 钱包', bank: '网银' }[value] || value;
+            }
+
+            async function exportCsv() {
+                exporting.value = true;
+                try {
+                    const response = await api.get('/billing/export', {
+                        params: { ...params(), type: tab.value === 'recharge' ? 'recharge' : 'usage' },
+                        responseType: 'blob',
+                    });
+                    const url = URL.createObjectURL(response.data);
+                    const link = document.createElement('a');
+                    link.href = url;
+                    link.download = 'zz-billing-' + tab.value + '-' + new Date().toISOString().slice(0, 10) + '.csv';
+                    document.body.appendChild(link);
+                    link.click();
+                    link.remove();
+                    setTimeout(() => URL.revokeObjectURL(url), 1000);
+                    ElMessage.success('账单已导出');
+                } catch (e) {
+                    ElMessage.error(errMsg(e, '导出失败'));
+                } finally {
+                    exporting.value = false;
+                }
+            }
+
+            function resize() {
+                if (chart) chart.resize();
+            }
+
+            onMounted(() => {
+                reload();
+                window.addEventListener('resize', resize);
+            });
+            onUnmounted(() => window.removeEventListener('resize', resize));
+
+            return {
+                ...common(), range, rangeText, tab, loading, exporting, summary, models, series, logs, logsTotal, logPage, logsPerPage,
+                recharges, rechargeSummary, rechargeTotal, rechargePage, rechargePerPage, chartEl, reload, onTabChange,
+                changeLogPage, changeRechargePage, payLabel, exportCsv,
+            };
+        },
+    };
+
+    /* ================= 发票管理（用户） ================= */
+
+    const InvoicePage = {
+        template: `
+        <div class="invoice-page">
+            <div class="panel invoice-head">
+                <div>
+                    <span class="catalog-eyebrow">发票管理</span>
+                    <h2>充值发票</h2>
+                    <p>保存常用发票抬头，为已到账的充值订单申请电子发票。</p>
+                </div>
+                <el-button :loading="loading" @click="load">刷新</el-button>
+            </div>
+
+            <el-tabs v-model="tab">
+                <el-tab-pane label="开票申请" name="apply">
+                    <div class="panel">
+                        <div class="panel-title"><span>可开票订单</span><span class="muted">仅显示已到账且未申请的订单</span></div>
+                        <el-table :data="eligibleOrders" v-loading="loading" empty-text="没有可开票的充值订单">
+                            <el-table-column prop="order_no" label="订单号" min-width="220" show-overflow-tooltip />
+                            <el-table-column label="充值金额" width="120" align="right"><template #default="{ row }">{{ row.currency === 'USD' ? '$' : '¥' }}{{ Number(row.amount).toFixed(2) }}</template></el-table-column>
+                            <el-table-column label="实付人民币" width="120" align="right"><template #default="{ row }">¥{{ Number(row.pay_amount || row.amount).toFixed(2) }}</template></el-table-column>
+                            <el-table-column label="到账额度" width="130" align="right"><template #default="{ row }">{{ fmt(row.quota) }}</template></el-table-column>
+                            <el-table-column label="到账时间" width="180"><template #default="{ row }">{{ dt(row.paid_at || row.created_at) }}</template></el-table-column>
+                            <el-table-column label="操作" width="100" fixed="right"><template #default="{ row }"><el-button link type="primary" @click="openApply(row)">申请开票</el-button></template></el-table-column>
+                        </el-table>
+                    </div>
+
+                    <div class="panel">
+                        <div class="panel-title"><span>申请记录</span><span class="muted">管理员处理后在这里查看</span></div>
+                        <el-table :data="requests" v-loading="loading" empty-text="还没有开票记录">
+                            <el-table-column prop="order_no" label="订单号" min-width="200" show-overflow-tooltip />
+                            <el-table-column prop="title" label="发票抬头" min-width="160" show-overflow-tooltip />
+                            <el-table-column label="金额" width="110" align="right"><template #default="{ row }">¥{{ Number(row.amount).toFixed(2) }}</template></el-table-column>
+                            <el-table-column label="状态" width="100"><template #default="{ row }"><el-tag size="small" :type="statusType(row.status)">{{ statusText(row.status) }}</el-tag></template></el-table-column>
+                            <el-table-column prop="invoice_no" label="发票号码" min-width="140" show-overflow-tooltip />
+                            <el-table-column label="申请时间" width="180"><template #default="{ row }">{{ dt(row.created_at) }}</template></el-table-column>
+                        </el-table>
+                    </div>
+                </el-tab-pane>
+
+                <el-tab-pane label="发票抬头" name="profiles">
+                    <div class="panel">
+                        <div class="toolbar">
+                            <span class="muted">最多保存多个抬头，可设置默认抬头用于快速申请。</span>
+                            <span class="spacer"></span>
+                            <el-button type="primary" @click="openProfile()">新增抬头</el-button>
+                        </div>
+                        <el-table :data="profiles" v-loading="loading" empty-text="还没有保存发票抬头">
+                            <el-table-column prop="title" label="抬头名称" min-width="200" show-overflow-tooltip />
+                            <el-table-column label="类型" width="100"><template #default="{ row }">{{ row.type === 'company' ? '企业' : '个人' }}</template></el-table-column>
+                            <el-table-column prop="tax_no" label="税号" min-width="170" show-overflow-tooltip />
+                            <el-table-column prop="email" label="收票邮箱" min-width="180" show-overflow-tooltip />
+                            <el-table-column label="默认" width="80"><template #default="{ row }"><el-tag v-if="row.is_default" size="small" type="success">默认</el-tag></template></el-table-column>
+                            <el-table-column label="操作" width="140" fixed="right"><template #default="{ row }"><el-button link type="primary" @click="openProfile(row)">编辑</el-button><el-button link type="danger" @click="removeProfile(row)">删除</el-button></template></el-table-column>
+                        </el-table>
+                    </div>
+                </el-tab-pane>
+            </el-tabs>
+
+            <el-dialog v-model="profileVisible" :title="profileForm.id ? '编辑发票抬头' : '新增发票抬头'" width="560px">
+                <el-form label-width="96px">
+                    <el-form-item label="抬头类型"><el-radio-group v-model="profileForm.type"><el-radio label="company">企业</el-radio><el-radio label="personal">个人</el-radio></el-radio-group></el-form-item>
+                    <el-form-item label="发票抬头"><el-input v-model="profileForm.title" placeholder="公司全称或个人姓名" /></el-form-item>
+                    <el-form-item label="税号"><el-input v-model="profileForm.tax_no" placeholder="企业开票通常需要" /></el-form-item>
+                    <el-form-item label="收票邮箱"><el-input v-model="profileForm.email" placeholder="用于接收电子发票" /></el-form-item>
+                    <el-form-item label="手机号"><el-input v-model="profileForm.phone" /></el-form-item>
+                    <el-form-item label="地址"><el-input v-model="profileForm.address" /></el-form-item>
+                    <el-form-item label="开户行"><el-input v-model="profileForm.bank_name" /></el-form-item>
+                    <el-form-item label="银行账号"><el-input v-model="profileForm.bank_account" /></el-form-item>
+                    <el-form-item label="设为默认"><el-switch v-model="profileForm.is_default" /></el-form-item>
+                </el-form>
+                <template #footer><el-button @click="profileVisible = false">取消</el-button><el-button type="primary" :loading="saving" @click="saveProfile">保存</el-button></template>
+            </el-dialog>
+
+            <el-dialog v-model="applyVisible" title="申请开票" width="480px">
+                <el-alert v-if="!profiles.length" title="请先在「发票抬头」中新增一个抬头" type="warning" :closable="false" show-icon style="margin-bottom: 14px" />
+                <el-form label-width="96px">
+                    <el-form-item label="订单号"><span class="muted">{{ applyOrder ? applyOrder.order_no : '' }}</span></el-form-item>
+                    <el-form-item label="开票金额">¥{{ applyOrder ? Number(applyOrder.pay_amount || applyOrder.amount).toFixed(2) : '0.00' }}</el-form-item>
+                    <el-form-item label="发票抬头">
+                        <el-select v-model="applyForm.profile_id" placeholder="选择已保存的抬头" style="width: 100%" :disabled="!profiles.length">
+                            <el-option v-for="item in profiles" :key="item.id" :label="item.title" :value="item.id"><span>{{ item.title }}</span><span class="muted" style="float: right">{{ item.type === 'company' ? '企业' : '个人' }}</span></el-option>
+                        </el-select>
+                    </el-form-item>
+                </el-form>
+                <template #footer><el-button @click="applyVisible = false">取消</el-button><el-button type="primary" :loading="submitting" :disabled="!profiles.length" @click="submitApply">提交申请</el-button></template>
+            </el-dialog>
+        </div>`,
+        setup() {
+            const loading = ref(false);
+            const saving = ref(false);
+            const submitting = ref(false);
+            const tab = ref('apply');
+            const profiles = ref([]);
+            const requests = ref([]);
+            const eligibleOrders = ref([]);
+            const profileVisible = ref(false);
+            const applyVisible = ref(false);
+            const profileForm = reactive({ id: null, type: 'company', title: '', tax_no: '', email: '', phone: '', address: '', bank_name: '', bank_account: '', is_default: false });
+            const applyForm = reactive({ profile_id: '' });
+            const applyOrder = ref(null);
+
+            function statusText(value) {
+                return { pending: '待处理', issued: '已开票', rejected: '已驳回' }[value] || value;
+            }
+            function statusType(value) {
+                return { pending: 'warning', issued: 'success', rejected: 'danger' }[value] || 'info';
+            }
+
+            async function load() {
+                loading.value = true;
+                try {
+                    const { data } = await api.get('/invoices');
+                    const payload = data.data || {};
+                    profiles.value = payload.profiles || [];
+                    requests.value = payload.requests || [];
+                    eligibleOrders.value = payload.eligible_orders || [];
+                } catch (e) {
+                    ElMessage.error(errMsg(e, '发票信息加载失败'));
+                } finally {
+                    loading.value = false;
+                }
+            }
+
+            function openProfile(row) {
+                Object.assign(profileForm, { id: null, type: 'company', title: '', tax_no: '', email: '', phone: '', address: '', bank_name: '', bank_account: '', is_default: false });
+                if (row) Object.assign(profileForm, row);
+                profileVisible.value = true;
+            }
+
+            async function saveProfile() {
+                if (!profileForm.title.trim()) {
+                    ElMessage.warning('请填写发票抬头');
+                    return;
+                }
+                saving.value = true;
+                try {
+                    const payload = { ...profileForm };
+                    delete payload.id;
+                    if (profileForm.id) await api.put('/invoice/profiles/' + profileForm.id, payload);
+                    else await api.post('/invoice/profiles', payload);
+                    profileVisible.value = false;
+                    ElMessage.success('发票抬头已保存');
+                    await load();
+                } catch (e) {
+                    ElMessage.error(errMsg(e));
+                } finally {
+                    saving.value = false;
+                }
+            }
+
+            async function removeProfile(row) {
+                try {
+                    await ElMessageBox.confirm('删除后不影响已提交的发票申请，确定删除这个抬头？', '删除抬头', { type: 'warning' });
+                    await api.delete('/invoice/profiles/' + row.id);
+                    ElMessage.success('已删除');
+                    await load();
+                } catch (e) {
+                    if (e !== 'cancel') ElMessage.error(errMsg(e));
+                }
+            }
+
+            function openApply(order) {
+                if (!profiles.value.length) {
+                    ElMessage.warning('请先新增发票抬头');
+                    tab.value = 'profiles';
+                    return;
+                }
+                applyOrder.value = order;
+                applyForm.profile_id = (profiles.value.find((item) => item.is_default) || profiles.value[0]).id;
+                applyVisible.value = true;
+            }
+
+            async function submitApply() {
+                if (!applyForm.profile_id) {
+                    ElMessage.warning('请选择发票抬头');
+                    return;
+                }
+                submitting.value = true;
+                try {
+                    await api.post('/invoices', { order_id: applyOrder.value.id, profile_id: applyForm.profile_id });
+                    applyVisible.value = false;
+                    ElMessage.success('发票申请已提交');
+                    await load();
+                } catch (e) {
+                    ElMessage.error(errMsg(e));
+                } finally {
+                    submitting.value = false;
+                }
+            }
+
+            onMounted(load);
+
+            return { ...common(), loading, saving, submitting, tab, profiles, requests, eligibleOrders, profileVisible, applyVisible, profileForm, applyForm, applyOrder, statusText, statusType, load, openProfile, saveProfile, removeProfile, openApply, submitApply };
+        },
+    };
+
+    /* ================= 公告管理（后台） ================= */
+
+    const AdminAnnouncementsPage = {
+        template: `
+        <div class="announcement-page">
+            <div class="panel">
+                <div class="panel-title">公告管理</div>
+                <div class="stat-grid" style="margin-bottom: 16px">
+                    <div class="stat-card"><div class="stat-icon"><el-icon><Bell /></el-icon></div><div class="stat-main"><div class="label">公告总数</div><div class="value">{{ fmt(summary.total) }}</div><div class="sub">包含草稿和过期</div></div></div>
+                    <div class="stat-card"><div class="stat-icon"><el-icon><View /></el-icon></div><div class="stat-main"><div class="label">当前可见</div><div class="value">{{ fmt(summary.active) }}</div><div class="sub">用户现在能看到</div></div></div>
+                    <div class="stat-card"><div class="stat-icon"><el-icon><Top /></el-icon></div><div class="stat-main"><div class="label">置顶</div><div class="value">{{ fmt(summary.pinned) }}</div><div class="sub">优先展示</div></div></div>
+                </div>
+                <div class="toolbar">
+                    <el-input v-model="search" placeholder="搜索标题或内容" clearable style="width: 240px" @keyup.enter="load" />
+                    <el-select v-model="status" placeholder="全部状态" clearable style="width: 130px" @change="load">
+                        <el-option label="已发布" value="1" />
+                        <el-option label="草稿/下线" value="0" />
+                    </el-select>
+                    <el-button @click="load">查询</el-button>
+                    <span class="spacer"></span>
+                    <el-button type="primary" @click="openEdit()">新增公告</el-button>
+                </div>
+                <el-table :data="items" v-loading="loading" empty-text="还没有公告">
+                    <el-table-column prop="title" label="标题" min-width="220" show-overflow-tooltip />
+                    <el-table-column label="类型" width="90"><template #default="{ row }"><el-tag size="small" :type="typeTag(row.type)" effect="plain">{{ typeLabel(row.type) }}</el-tag></template></el-table-column>
+                    <el-table-column label="置顶" width="70"><template #default="{ row }"><el-tag v-if="row.pinned" size="small" type="warning">置顶</el-tag><span v-else class="muted">-</span></template></el-table-column>
+                    <el-table-column label="状态" width="90"><template #default="{ row }"><el-tag size="small" :type="row.status ? 'success' : 'info'">{{ row.status ? '已发布' : '草稿' }}</el-tag></template></el-table-column>
+                    <el-table-column label="生效时间" width="180"><template #default="{ row }">{{ row.starts_at ? dt(row.starts_at) : '立即' }}{{ row.ends_at ? ' 至 ' + dt(row.ends_at) : '' }}</template></el-table-column>
+                    <el-table-column label="更新时间" width="180"><template #default="{ row }">{{ dt(row.updated_at) }}</template></el-table-column>
+                    <el-table-column label="操作" width="140" fixed="right"><template #default="{ row }"><el-button link type="primary" @click="openEdit(row)">编辑</el-button><el-button link type="danger" @click="remove(row)">删除</el-button></template></el-table-column>
+                </el-table>
+                <div class="pager" v-if="total > perPage"><el-pagination layout="prev, pager, next" :total="total" :page-size="perPage" :current-page="page" @current-change="changePage" /></div>
+            </div>
+
+            <el-dialog v-model="visible" :title="form.id ? '编辑公告' : '新增公告'" width="680px">
+                <el-form label-width="88px">
+                    <el-form-item label="标题"><el-input v-model="form.title" maxlength="120" show-word-limit /></el-form-item>
+                    <el-form-item label="类型"><el-radio-group v-model="form.type"><el-radio label="notice">通知</el-radio><el-radio label="update">更新</el-radio><el-radio label="maintenance">维护</el-radio></el-radio-group></el-form-item>
+                    <el-form-item label="内容"><el-input v-model="form.content" type="textarea" :rows="8" maxlength="20000" show-word-limit placeholder="支持换行，用户端按原样展示" /></el-form-item>
+                    <el-form-item label="生效时间"><el-date-picker v-model="form.window" type="datetimerange" value-format="YYYY-MM-DD HH:mm:ss" range-separator="至" start-placeholder="立即生效" end-placeholder="长期有效" style="width: 100%" /></el-form-item>
+                    <el-form-item label="展示设置"><el-checkbox v-model="form.pinned">置顶</el-checkbox><el-checkbox v-model="form.status">发布</el-checkbox></el-form-item>
+                </el-form>
+                <template #footer><el-button @click="visible = false">取消</el-button><el-button type="primary" :loading="saving" @click="save">保存</el-button></template>
+            </el-dialog>
+        </div>`,
+        setup() {
+            const loading = ref(false);
+            const saving = ref(false);
+            const items = ref([]);
+            const search = ref('');
+            const status = ref('');
+            const page = ref(1);
+            const perPage = 20;
+            const total = ref(0);
+            const summary = reactive({ total: 0, active: 0, pinned: 0 });
+            const visible = ref(false);
+            const form = reactive({ id: null, title: '', content: '', type: 'notice', pinned: false, status: true, window: [] });
+
+            function typeLabel(value) {
+                return { notice: '通知', update: '更新', maintenance: '维护' }[value] || value;
+            }
+            function typeTag(value) {
+                return { notice: 'primary', update: 'success', maintenance: 'warning' }[value] || 'info';
+            }
+
+            async function load() {
+                loading.value = true;
+                try {
+                    const { data } = await api.get('/admin/announcements', { params: { search: search.value || undefined, status: status.value === '' ? undefined : status.value, page: page.value, per_page: perPage } });
+                    items.value = data.data || [];
+                    total.value = Number(data.total || 0);
+                    Object.assign(summary, data.summary || {});
+                } catch (e) {
+                    ElMessage.error(errMsg(e));
+                } finally {
+                    loading.value = false;
+                }
+            }
+
+            function openEdit(row) {
+                Object.assign(form, { id: null, title: '', content: '', type: 'notice', pinned: false, status: true, window: [] });
+                if (row) {
+                    Object.assign(form, { id: row.id, title: row.title, content: row.content, type: row.type, pinned: !!row.pinned, status: !!row.status, window: row.starts_at || row.ends_at ? [row.starts_at || '', row.ends_at || ''] : [] });
+                }
+                visible.value = true;
+            }
+
+            async function save() {
+                if (!form.title.trim() || !form.content.trim()) {
+                    ElMessage.warning('标题和内容不能为空');
+                    return;
+                }
+                saving.value = true;
+                try {
+                    const payload = {
+                        title: form.title.trim(), content: form.content, type: form.type, pinned: form.pinned, status: form.status,
+                        starts_at: form.window && form.window[0] ? form.window[0] : null,
+                        ends_at: form.window && form.window[1] ? form.window[1] : null,
+                    };
+                    if (form.id) await api.put('/admin/announcements/' + form.id, payload);
+                    else await api.post('/admin/announcements', payload);
+                    visible.value = false;
+                    ElMessage.success('公告已保存');
+                    await load();
+                } catch (e) {
+                    ElMessage.error(errMsg(e));
+                } finally {
+                    saving.value = false;
+                }
+            }
+
+            async function remove(row) {
+                try {
+                    await ElMessageBox.confirm('删除后用户将无法再看到这条公告，确定删除？', '删除公告', { type: 'warning' });
+                    await api.delete('/admin/announcements/' + row.id);
+                    ElMessage.success('已删除');
+                    await load();
+                } catch (e) {
+                    if (e !== 'cancel') ElMessage.error(errMsg(e));
+                }
+            }
+
+            function changePage(value) {
+                page.value = value;
+                load();
+            }
+
+            onMounted(load);
+
+            return { ...common(), loading, saving, items, search, status, page, perPage, total, summary, visible, form, typeLabel, typeTag, load, openEdit, save, remove, changePage };
+        },
+    };
+
+    /* ================= 邀请记录（后台） ================= */
+
+    const AdminInvitesPage = {
+        template: `
+        <div class="invite-page">
+            <div class="panel">
+                <div class="panel-title">邀请记录</div>
+                <div class="stat-grid" style="margin-bottom: 16px">
+                    <div class="stat-card"><div class="stat-icon"><el-icon><UserFilled /></el-icon></div><div class="stat-main"><div class="label">奖励记录</div><div class="value">{{ fmt(summary.count) }}</div><div class="sub">成功邀请并发放</div></div></div>
+                    <div class="stat-card"><div class="stat-icon"><el-icon><Coin /></el-icon></div><div class="stat-main"><div class="label">邀请人奖励</div><div class="value">{{ usd(summary.inviter_quota) }}</div><div class="sub">累计额度</div></div></div>
+                    <div class="stat-card"><div class="stat-icon"><el-icon><Present /></el-icon></div><div class="stat-main"><div class="label">被邀请人奖励</div><div class="value">{{ usd(summary.invitee_quota) }}</div><div class="sub">累计额度</div></div></div>
+                </div>
+                <div class="toolbar">
+                    <el-input v-model="search" placeholder="邀请人或被邀请人用户名" clearable style="width: 260px" @keyup.enter="load" />
+                    <el-button @click="load">查询</el-button>
+                </div>
+                <el-table :data="items" v-loading="loading" empty-text="还没有邀请奖励记录">
+                    <el-table-column prop="inviter" label="邀请人" min-width="150" />
+                    <el-table-column prop="invitee" label="被邀请人" min-width="150" />
+                    <el-table-column label="邀请人奖励" width="120" align="right"><template #default="{ row }">{{ usd(row.inviter_quota) }}</template></el-table-column>
+                    <el-table-column label="被邀请人奖励" width="130" align="right"><template #default="{ row }">{{ usd(row.invitee_quota) }}</template></el-table-column>
+                    <el-table-column label="状态" width="100"><template #default="{ row }"><el-tag size="small" type="success">{{ row.status === 'granted' ? '已发放' : row.status }}</el-tag></template></el-table-column>
+                    <el-table-column label="时间" width="180"><template #default="{ row }">{{ dt(row.created_at) }}</template></el-table-column>
+                </el-table>
+                <div class="pager" v-if="total > perPage"><el-pagination layout="prev, pager, next" :total="total" :page-size="perPage" :current-page="page" @current-change="changePage" /></div>
+            </div>
+        </div>`,
+        setup() {
+            const loading = ref(false);
+            const items = ref([]);
+            const search = ref('');
+            const page = ref(1);
+            const perPage = 30;
+            const total = ref(0);
+            const summary = reactive({ count: 0, inviter_quota: 0, invitee_quota: 0 });
+
+            async function load() {
+                loading.value = true;
+                try {
+                    const { data } = await api.get('/admin/invites', { params: { search: search.value || undefined, page: page.value, per_page: perPage } });
+                    items.value = data.data || [];
+                    total.value = Number(data.total || 0);
+                    Object.assign(summary, data.summary || {});
+                } catch (e) {
+                    ElMessage.error(errMsg(e));
+                } finally {
+                    loading.value = false;
+                }
+            }
+
+            function changePage(value) {
+                page.value = value;
+                load();
+            }
+
+            onMounted(load);
+
+            return { ...common(), loading, items, search, page, perPage, total, summary, load, changePage };
+        },
+    };
+
+    /* ================= 发票管理（后台） ================= */
+
+    const AdminInvoicesPage = {
+        template: `
+        <div class="invoice-page">
+            <div class="panel">
+                <div class="panel-title">发票申请</div>
+                <div class="stat-grid" style="margin-bottom: 16px">
+                    <div class="stat-card"><div class="stat-icon"><el-icon><Tickets /></el-icon></div><div class="stat-main"><div class="label">待处理</div><div class="value">{{ fmt(summary.pending) }}</div><div class="sub">需要开票或驳回</div></div></div>
+                    <div class="stat-card"><div class="stat-icon"><el-icon><CircleCheck /></el-icon></div><div class="stat-main"><div class="label">已开票</div><div class="value">{{ fmt(summary.issued) }}</div><div class="sub">已完成申请</div></div></div>
+                    <div class="stat-card"><div class="stat-icon"><el-icon><Coin /></el-icon></div><div class="stat-main"><div class="label">申请金额</div><div class="value">¥{{ Number(summary.amount || 0).toFixed(2) }}</div><div class="sub">所有申请合计</div></div></div>
+                </div>
+                <div class="toolbar">
+                    <el-input v-model="search" placeholder="订单号 / 用户名 / 抬头 / 发票号" clearable style="width: 280px" @keyup.enter="load" />
+                    <el-select v-model="status" placeholder="全部状态" clearable style="width: 130px" @change="load">
+                        <el-option label="待处理" value="pending" />
+                        <el-option label="已开票" value="issued" />
+                        <el-option label="已驳回" value="rejected" />
+                    </el-select>
+                    <el-button @click="load">查询</el-button>
+                </div>
+                <el-table :data="items" v-loading="loading" empty-text="还没有发票申请">
+                    <el-table-column prop="order_no" label="订单号" min-width="200" show-overflow-tooltip />
+                    <el-table-column prop="username" label="用户" width="100" />
+                    <el-table-column prop="title" label="发票抬头" min-width="180" show-overflow-tooltip />
+                    <el-table-column prop="tax_no" label="税号" min-width="160" show-overflow-tooltip />
+                    <el-table-column label="金额" width="110" align="right"><template #default="{ row }">¥{{ Number(row.amount).toFixed(2) }}</template></el-table-column>
+                    <el-table-column label="状态" width="100"><template #default="{ row }"><el-tag size="small" :type="statusType(row.status)">{{ statusText(row.status) }}</el-tag></template></el-table-column>
+                    <el-table-column prop="invoice_no" label="发票号" min-width="140" show-overflow-tooltip />
+                    <el-table-column label="申请时间" width="180"><template #default="{ row }">{{ dt(row.created_at) }}</template></el-table-column>
+                    <el-table-column label="操作" width="160" fixed="right">
+                        <template #default="{ row }">
+                            <el-button v-if="row.status === 'pending'" link type="primary" @click="openIssue(row)">开票</el-button>
+                            <el-button v-if="row.status === 'pending'" link type="danger" @click="reject(row)">驳回</el-button>
+                            <el-button v-if="row.status === 'issued'" link type="primary" @click="openIssue(row)">修改发票号</el-button>
+                            <span v-if="row.status === 'rejected'" class="muted">-</span>
+                        </template>
+                    </el-table-column>
+                </el-table>
+                <div class="pager" v-if="total > perPage"><el-pagination layout="prev, pager, next" :total="total" :page-size="perPage" :current-page="page" @current-change="changePage" /></div>
+            </div>
+
+            <el-dialog v-model="visible" title="开票信息" width="480px">
+                <el-form label-width="88px">
+                    <el-form-item label="订单号"><span class="muted">{{ form.order_no }}</span></el-form-item>
+                    <el-form-item label="发票抬头">{{ form.title }}</el-form-item>
+                    <el-form-item label="发票号码"><el-input v-model="form.invoice_no" placeholder="开票完成后填写" /></el-form-item>
+                    <el-form-item label="备注"><el-input v-model="form.remark" placeholder="选填" /></el-form-item>
+                </el-form>
+                <template #footer><el-button @click="visible = false">取消</el-button><el-button type="primary" :loading="saving" @click="issue">确认开票</el-button></template>
+            </el-dialog>
+        </div>`,
+        setup() {
+            const loading = ref(false);
+            const saving = ref(false);
+            const items = ref([]);
+            const search = ref('');
+            const status = ref('');
+            const page = ref(1);
+            const perPage = 30;
+            const total = ref(0);
+            const summary = reactive({ pending: 0, issued: 0, amount: 0 });
+            const visible = ref(false);
+            const form = reactive({ id: null, order_no: '', title: '', invoice_no: '', remark: '' });
+
+            function statusText(value) {
+                return { pending: '待处理', issued: '已开票', rejected: '已驳回' }[value] || value;
+            }
+            function statusType(value) {
+                return { pending: 'warning', issued: 'success', rejected: 'danger' }[value] || 'info';
+            }
+
+            async function load() {
+                loading.value = true;
+                try {
+                    const { data } = await api.get('/admin/invoices', { params: { search: search.value || undefined, status: status.value || undefined, page: page.value, per_page: perPage } });
+                    items.value = data.data || [];
+                    total.value = Number(data.total || 0);
+                    Object.assign(summary, data.summary || {});
+                } catch (e) {
+                    ElMessage.error(errMsg(e));
+                } finally {
+                    loading.value = false;
+                }
+            }
+
+            function openIssue(row) {
+                Object.assign(form, { id: row.id, order_no: row.order_no, title: row.title, invoice_no: row.invoice_no || '', remark: row.remark || '' });
+                visible.value = true;
+            }
+
+            async function issue() {
+                if (!form.invoice_no.trim()) {
+                    ElMessage.warning('请填写发票号码');
+                    return;
+                }
+                saving.value = true;
+                try {
+                    await api.put('/admin/invoices/' + form.id, { status: 'issued', invoice_no: form.invoice_no.trim(), remark: form.remark || null });
+                    visible.value = false;
+                    ElMessage.success('发票状态已更新');
+                    await load();
+                } catch (e) {
+                    ElMessage.error(errMsg(e));
+                } finally {
+                    saving.value = false;
+                }
+            }
+
+            async function reject(row) {
+                try {
+                    const { value } = await ElMessageBox.prompt('填写驳回原因，用户可在申请记录中看到状态。', '驳回发票申请', { inputPlaceholder: '例如：抬头信息不完整', confirmButtonText: '确认驳回', cancelButtonText: '取消' });
+                    await api.put('/admin/invoices/' + row.id, { status: 'rejected', remark: value || null });
+                    ElMessage.success('已驳回');
+                    await load();
+                } catch (e) {
+                    if (e !== 'cancel' && e !== 'close') ElMessage.error(errMsg(e));
+                }
+            }
+
+            function changePage(value) {
+                page.value = value;
+                load();
+            }
+
+            onMounted(load);
+
+            return { ...common(), loading, saving, items, search, status, page, perPage, total, summary, visible, form, statusText, statusType, load, openIssue, issue, reject, changePage };
+        },
+    };
+
     /* ================= 调用日志 ================= */
 
     const LogsPage = {
@@ -3315,15 +4250,20 @@
                 <el-alert v-if="!options.enabled" title="管理员还没有开启在线充值，请先使用兑换码" type="warning" :closable="false" show-icon />
                 <template v-else>
                     <div class="muted" style="margin-bottom: 14px">
-                        1 元 = {{ fmt(options.quota_per_cny) }} 额度，支付成功后自动到账。当前余额 {{ state.user ? usd(state.user.quota) : '-' }}。
+                        充值到账额度按站点积分比例计算。当前余额 {{ state.user ? usd(state.user.quota) : '-' }}。
                     </div>
                     <div class="amount-presets">
-                        <button v-for="item in options.presets" :key="item" type="button" :class="['amount-preset', { active: Number(amount) === Number(item) }]" @click="amount = item">¥{{ item }}</button>
+                        <button v-for="item in options.presets" :key="item" type="button" :class="['amount-preset', { active: Number(amount) === Number(item) }]" @click="amount = item">{{ currencySymbol }}{{ item }}</button>
                     </div>
                     <el-form label-width="96px" style="margin-top: 18px">
-                        <el-form-item label="充值金额">
-                            <el-input-number v-model="amount" :min="Number(options.min || 0.01)" :max="Number(options.max || 10000)" :precision="2" :step="10" style="width: 220px" />
-                            <span class="form-tip">元</span>
+                        <el-form-item label="充值币种">
+                            <el-radio-group v-model="currency">
+                                <el-radio-button v-for="item in currencies" :key="item" :label="item">{{ currencyLabel(item) }}</el-radio-button>
+                            </el-radio-group>
+                        </el-form-item>
+                        <el-form-item :label="'充值金额'">
+                            <el-input-number v-model="amount" :min="amountMin" :max="amountMax" :precision="2" :step="10" style="width: 220px" />
+                            <span class="form-tip">{{ currencySymbol }}</span>
                         </el-form-item>
                         <el-form-item label="支付方式">
                             <el-select v-if="methods.length > 1" v-model="payType" style="width: 220px">
@@ -3333,6 +4273,7 @@
                         </el-form-item>
                         <el-form-item>
                             <div class="recharge-preview">预计到账 <b>{{ fmt(previewQuota) }}</b> 额度，约 {{ usd(previewQuota) }}</div>
+                            <div v-if="currency === 'USD'" class="hint" style="margin-top: 6px">支付网关按 1 USD = {{ options.usd_rate }} CNY 折算实付人民币；到账额度按美元额度计算。</div>
                         </el-form-item>
                         <el-form-item>
                             <el-button type="primary" size="large" :loading="creating" @click="create">去支付</el-button>
@@ -3345,8 +4286,11 @@
                 <div class="panel-title">最近订单</div>
                 <el-table :data="orders" v-loading="loading" empty-text="还没有充值订单">
                     <el-table-column prop="order_no" label="订单号" min-width="190" show-overflow-tooltip />
-                    <el-table-column label="金额" width="100" align="right">
-                        <template #default="{ row }">¥{{ Number(row.amount).toFixed(2) }}</template>
+                    <el-table-column label="充值金额" width="110" align="right">
+                        <template #default="{ row }">{{ orderMoney(row) }}</template>
+                    </el-table-column>
+                    <el-table-column label="实付人民币" width="110" align="right">
+                        <template #default="{ row }">¥{{ Number(row.pay_amount || row.amount || 0).toFixed(2) }}</template>
                     </el-table-column>
                     <el-table-column label="到账额度" width="130" align="right">
                         <template #default="{ row }">{{ fmt(row.quota) }}</template>
@@ -3365,15 +4309,32 @@
             </div>
         </div>`,
         setup() {
-            const options = reactive({ enabled: false, presets: [10, 30, 50, 100], min: 0.01, max: 10000, quota_per_cny: 70000 });
+            const options = reactive({ enabled: false, presets: [10, 30, 50, 100], min: 0.01, max: 10000, quota_per_cny: 70000, quota_per_usd: 500000, usd_rate: 7.2, currencies: ['CNY', 'USD'], currency: 'CNY' });
             const amount = ref(10);
             const payType = ref('alipay');
+            const currency = ref('CNY');
             const orders = ref([]);
             const loading = ref(false);
             const creating = ref(false);
 
-            const previewQuota = computed(() => Math.round(Number(amount.value || 0) * Number(options.quota_per_cny || 0)));
+            const currencies = computed(() => (Array.isArray(options.currencies) && options.currencies.length ? options.currencies : ['CNY']));
+            const currencySymbol = computed(() => (currency.value === 'USD' ? '$' : '¥'));
+            const previewQuota = computed(() => {
+                const unit = currency.value === 'USD' ? Number(options.quota_per_usd || state.quotaPerUsd || 0) : Number(options.quota_per_cny || 0);
+                return Math.round(Number(amount.value || 0) * unit);
+            });
             const methods = computed(() => (Array.isArray(options.methods) && options.methods.length ? options.methods : ['alipay']));
+            const amountMin = computed(() => currency.value === 'USD' ? Math.max(0.01, Number(options.min || 0.01) / Number(options.usd_rate || 7.2)) : Number(options.min || 0.01));
+            const amountMax = computed(() => currency.value === 'USD' ? Math.max(amountMin.value, Number(options.max || 10000) / Number(options.usd_rate || 7.2)) : Number(options.max || 10000));
+
+            function currencyLabel(value) {
+                return { CNY: '人民币 CNY', USD: '美元 USD' }[value] || value;
+            }
+
+            function orderMoney(row) {
+                const currency = row.currency || 'CNY';
+                return (currency === 'USD' ? '$' : '¥') + Number(row.amount || 0).toFixed(2);
+            }
 
             function methodLabel(value) {
                 return { alipay: '支付宝', wxpay: '微信支付', qqpay: 'QQ 钱包', bank: '网银' }[value] || value;
@@ -3392,9 +4353,13 @@
                     const [opt, list] = await Promise.all([api.get('/recharge/options'), api.get('/recharge/orders')]);
                     Object.assign(options, opt.data.data || {});
                     orders.value = list.data.data || [];
-                    if (options.enabled) payType.value = methods.value.includes(options.type) ? options.type : methods.value[0];
+                    if (options.enabled) {
+                        payType.value = methods.value.includes(options.type) ? options.type : methods.value[0];
+                        currency.value = currencies.value.includes(options.currency) ? options.currency : currencies.value[0];
+                    }
                     const me = await api.get('/me');
                     state.user = me.data.user;
+                    state.usdCnyRate = Number(me.data.usd_cny_rate || state.usdCnyRate);
                 } catch (e) {
                     ElMessage.error(errMsg(e));
                 } finally {
@@ -3406,7 +4371,7 @@
                 if (!options.enabled) return;
                 creating.value = true;
                 try {
-                    const { data } = await api.post('/recharge/orders', { amount: amount.value, pay_type: payType.value });
+                    const { data } = await api.post('/recharge/orders', { amount: amount.value, pay_type: payType.value, currency: currency.value });
                     if (data.data && data.data.pay_url) {
                         location.href = data.data.pay_url;
                     }
@@ -3425,7 +4390,7 @@
 
             onMounted(load);
 
-            return { ...common(), options, amount, payType, methods, methodLabel, orders, loading, creating, previewQuota, statusText, statusType, load, create, goPay };
+            return { ...common(), options, amount, amountMin, amountMax, payType, currency, currencies, currencySymbol, currencyLabel, orderMoney, methods, methodLabel, orders, loading, creating, previewQuota, statusText, statusType, load, create, goPay };
         },
     };
 
@@ -3463,11 +4428,28 @@
                             <el-option v-for="item in form.methods" :key="item" :label="methodLabel(item)" :value="item" />
                         </el-select>
                     </el-form-item>
+                    <el-form-item label="充值币种">
+                        <el-checkbox-group v-model="form.currencies">
+                            <el-checkbox label="CNY">人民币 CNY</el-checkbox>
+                            <el-checkbox label="USD">美元 USD</el-checkbox>
+                        </el-checkbox-group>
+                        <div class="hint">勾选用户充值页可选的币种；支付网关仍以人民币结算。</div>
+                    </el-form-item>
+                    <el-form-item label="USD 折算汇率">
+                        <el-input-number v-model="form.usd_rate" :min="0.01" :precision="4" :step="0.1" style="width: 180px" />
+                        <span class="form-tip">CNY / USD</span>
+                        <div class="hint">用户选择美元充值时，订单按此汇率折算成实付人民币提交支付网关。</div>
+                    </el-form-item>
                     <el-form-item label="1 元到账额度">
                         <el-input-number v-model="form.quota_per_cny" :min="1" :step="10000" style="width: 220px" />
                         <span class="form-tip">额度</span>
                     </el-form-item>
-                    <el-form-item label="单笔限额">
+                    <el-form-item label="1 美元到账额度">
+                        <el-input-number v-model="form.quota_per_usd" :min="1" :step="100000" style="width: 220px" disabled />
+                        <span class="form-tip">额度</span>
+                        <div class="hint">美元充值直接按这个额度到账；在这里只展示，修改请到「系统设置 → 积分比例」。</div>
+                    </el-form-item>
+                    <el-form-item label="单笔限额（CNY）">
                         <el-input-number v-model="form.min" :min="0.01" :precision="2" style="width: 140px" />
                         <span class="form-tip" style="margin: 0 8px">至</span>
                         <el-input-number v-model="form.max" :min="0.01" :precision="2" style="width: 140px" />
@@ -3530,8 +4512,11 @@
                         </template>
                     </el-table-column>
                     <el-table-column prop="username" label="用户" width="100" />
-                    <el-table-column label="金额" width="100" align="right">
-                        <template #default="{ row }">¥{{ Number(row.amount).toFixed(2) }}</template>
+                    <el-table-column label="充值金额" width="110" align="right">
+                        <template #default="{ row }">{{ row.currency === 'USD' ? '$' : '¥' }}{{ Number(row.amount).toFixed(2) }}</template>
+                    </el-table-column>
+                    <el-table-column label="实付人民币" width="110" align="right">
+                        <template #default="{ row }">¥{{ Number(row.pay_amount || row.amount).toFixed(2) }}</template>
                     </el-table-column>
                     <el-table-column label="额度" width="120" align="right">
                         <template #default="{ row }">{{ fmt(row.quota) }}</template>
@@ -3569,7 +4554,10 @@
                 key_masked: '',
                 type: 'alipay',
                 methods: ['alipay'],
+                currencies: ['CNY', 'USD'],
+                usd_rate: 7.2,
                 quota_per_cny: 70000,
+                quota_per_usd: 500000,
                 min: 0.01,
                 max: 10000,
                 shop_name: 'ZZ 中转站充值',
@@ -3646,6 +4634,10 @@
                     ElMessage.warning('至少保留一种支付方式');
                     return;
                 }
+                if (!form.currencies.length) {
+                    ElMessage.warning('至少保留一种充值币种');
+                    return;
+                }
                 if (!form.methods.includes(form.type)) form.type = form.methods[0];
                 saving.value = true;
                 try {
@@ -3699,6 +4691,7 @@
                     </el-form-item>
                     <el-form-item label="公告">
                         <el-input v-model="form.announcement" type="textarea" :rows="4" placeholder="显示在登录页的公告文字" />
+                        <div class="hint">这里是登录页欢迎语；多条公告请到「内容与增长 → 公告管理」维护。</div>
                     </el-form-item>
                 </el-form>
             </div>
@@ -3717,6 +4710,26 @@
                     </el-form-item>
                     <el-form-item label="允许创建令牌">
                         <el-switch v-model="form.allow_user_create_token" />
+                    </el-form-item>
+                </el-form>
+            </div>
+
+            <div class="panel">
+                <div class="panel-title">邀请奖励</div>
+                <el-form label-width="130px">
+                    <el-form-item label="开启邀请奖励">
+                        <el-switch v-model="form.invite_reward_enabled" />
+                        <div class="hint">开启后，新用户填写邀请码注册成功，邀请人和被邀请人都会获得额度。</div>
+                    </el-form-item>
+                    <el-form-item label="邀请人奖励">
+                        <el-input-number v-model="form.invite_reward_inviter" :min="0" :step="50000" style="width: 240px" />
+                        <span class="form-tip">额度</span>
+                        <div class="hint">约 {{ usd(form.invite_reward_inviter) }} / 每位成功邀请。</div>
+                    </el-form-item>
+                    <el-form-item label="被邀请人奖励">
+                        <el-input-number v-model="form.invite_reward_invitee" :min="0" :step="50000" style="width: 240px" />
+                        <span class="form-tip">额度</span>
+                        <div class="hint">约 {{ usd(form.invite_reward_invitee) }} / 每位新用户。</div>
                     </el-form-item>
                 </el-form>
             </div>
@@ -3858,6 +4871,9 @@
                 balance_expiry_warning_days: 7,
                 balance_alert_emails: '',
                 announcement: '',
+                invite_reward_enabled: false,
+                invite_reward_inviter: 0,
+                invite_reward_invitee: 0,
             });
 
             const mailPresets = [
@@ -3925,6 +4941,9 @@
                     form.balance_alert_emails = settings.balance_alert_emails || '';
                     testEmail.value = (state.user && state.user.email) || '';
                     form.announcement = settings.announcement || '';
+                    form.invite_reward_enabled = String(settings.invite_reward_enabled || '0') === '1';
+                    form.invite_reward_inviter = Number(settings.invite_reward_inviter || 0);
+                    form.invite_reward_invitee = Number(settings.invite_reward_invitee || 0);
                     state.quotaPerUsd = data.quota_per_usd;
                     state.oauthProviders = data.oauth_providers || { github: false, google: false };
                 } catch (e) {
@@ -3956,6 +4975,7 @@
                         ...payload,
                         registration_enabled: form.registration_enabled ? 1 : 0,
                         allow_user_create_token: form.allow_user_create_token ? 1 : 0,
+                        invite_reward_enabled: form.invite_reward_enabled ? 1 : 0,
                         email_verification_required: form.email_verification_required ? 1 : 0,
                         balance_alert_enabled: form.balance_alert_enabled ? 1 : 0,
                     });
@@ -4312,6 +5332,13 @@ export ANTHROPIC_AUTH_TOKEN=sk-你的令牌</pre>
         '/dashboard': DashboardPage,
         '/models': ModelsPage,
         '/usage': UsagePage,
+        '/announcements': AnnouncementsPage,
+        '/billing': BillingPage,
+        '/invoices': InvoicePage,
+        '/invite': InvitePage,
+        '/admin-announcements': AdminAnnouncementsPage,
+        '/admin-invites': AdminInvitesPage,
+        '/admin-invoices': AdminInvoicesPage,
         '/forgot-password': ForgotPasswordPage,
         '/reset-password': ResetPasswordPage,
         '/channels': ChannelsPage,
@@ -4444,8 +5471,8 @@ export ANTHROPIC_AUTH_TOKEN=sk-你的令牌</pre>
             const booting = ref(true);
             const isAdmin = computed(() => state.user && state.user.role === 'admin');
             const adminEntry = siteMode;
-            const adminRoutes = ['/channels', '/balances', '/users', '/prices', '/codes', '/payments', '/audit', '/settings'];
-            const adminEntryRoutes = ['/dashboard', '/channels', '/balances', '/prices', '/users', '/codes', '/payments', '/audit', '/settings', '/logs', '/forgot-password', '/reset-password'];
+            const adminRoutes = ['/channels', '/balances', '/users', '/prices', '/codes', '/payments', '/audit', '/settings', '/admin-announcements', '/admin-invites', '/admin-invoices'];
+            const adminEntryRoutes = ['/dashboard', '/channels', '/balances', '/prices', '/users', '/codes', '/payments', '/audit', '/settings', '/admin-announcements', '/admin-invites', '/admin-invoices', '/logs', '/forgot-password', '/reset-password'];
 
             const menus = computed(() => {
                 if (adminEntry) {
@@ -4458,7 +5485,11 @@ export ANTHROPIC_AUTH_TOKEN=sk-你的令牌</pre>
                         { path: '/users', title: '用户管理', icon: 'User' },
                         { path: '/codes', title: '兑换码', icon: 'Ticket' },
                         { path: '/payments', title: '支付管理', icon: 'Wallet' },
+                        { path: '/admin-invoices', title: '发票管理', icon: 'Tickets' },
                         { path: '/settings', title: '系统设置', icon: 'Setting' },
+                        { group: '内容与增长' },
+                        { path: '/admin-announcements', title: '公告管理', icon: 'Bell' },
+                        { path: '/admin-invites', title: '邀请记录', icon: 'Present' },
                         { group: '监控' },
                         { path: '/logs', title: '调用日志', icon: 'Document' },
                         { path: '/audit', title: '审计日志', icon: 'Tickets' },
@@ -4473,10 +5504,14 @@ export ANTHROPIC_AUTH_TOKEN=sk-你的令牌</pre>
                     { group: '使用记录' },
                     { path: '/usage', title: '用量统计', icon: 'TrendCharts' },
                     { path: '/logs', title: '调用日志', icon: 'Document' },
+                    { path: '/billing', title: '账单中心', icon: 'Tickets' },
                     { path: '/docs', title: '接入文档', icon: 'Reading' },
                     { group: '账户' },
                     { path: '/recharge', title: '在线充值', icon: 'Wallet' },
                     { path: '/redeem', title: '兑换中心', icon: 'Ticket' },
+                    { path: '/invoices', title: '发票管理', icon: 'Files' },
+                    { path: '/invite', title: '邀请奖励', icon: 'Present' },
+                    { path: '/announcements', title: '公告中心', icon: 'Bell' },
                     { path: '/profile', title: '个人中心', icon: 'UserFilled' },
                 ];
             });
@@ -4508,6 +5543,7 @@ export ANTHROPIC_AUTH_TOKEN=sk-你的令牌</pre>
                 const { data } = await api.get('/me');
                 state.user = data.user;
                 state.quotaPerUsd = data.quota_per_usd;
+                state.usdCnyRate = Number(data.usd_cny_rate || state.usdCnyRate || 7.2);
                 state.siteName = data.site_name;
                 state.announcement = data.announcement;
                 guard();

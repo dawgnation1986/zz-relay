@@ -7,6 +7,7 @@ use App\Models\PaymentOrder;
 use App\Models\RelayLog;
 use App\Models\Token;
 use App\Models\User;
+use App\Services\InviteService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
@@ -96,6 +97,7 @@ class UserController extends Controller
             'group' => $data['group'] ?? 'default',
             'quota' => (int) ($data['quota'] ?? 0),
             'status' => $data['status'] ?? true,
+            'invite_code' => InviteService::uniqueCode(),
         ]);
 
         return response()->json(['data' => $user->toPublicArray(), 'message' => '用户已创建'], 201);

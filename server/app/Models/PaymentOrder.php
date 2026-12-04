@@ -8,7 +8,7 @@ use Illuminate\Support\Str;
 class PaymentOrder extends Model
 {
     protected $fillable = [
-        'order_no', 'user_id', 'amount', 'quota', 'status', 'pay_type',
+        'order_no', 'user_id', 'amount', 'currency', 'pay_amount', 'exchange_rate', 'quota', 'status', 'pay_type',
         'trade_no', 'pay_token', 'notify_raw', 'paid_at', 'delivered_at',
     ];
 
@@ -16,6 +16,8 @@ class PaymentOrder extends Model
     {
         return [
             'amount' => 'decimal:2',
+            'pay_amount' => 'decimal:2',
+            'exchange_rate' => 'decimal:6',
             'quota' => 'integer',
             'paid_at' => 'datetime',
             'delivered_at' => 'datetime',
@@ -25,6 +27,11 @@ class PaymentOrder extends Model
     public function user()
     {
         return $this->belongsTo(User::class);
+    }
+
+    public function invoiceRequests()
+    {
+        return $this->hasMany(InvoiceRequest::class);
     }
 
     public static function newOrderNo(): string
@@ -39,6 +46,9 @@ class PaymentOrder extends Model
             'order_no' => $this->order_no,
             'username' => $this->relationLoaded('user') ? $this->user?->username : null,
             'amount' => (float) $this->amount,
+            'currency' => $this->currency ?: 'CNY',
+            'pay_amount' => (float) ($this->pay_amount ?: $this->amount),
+            'exchange_rate' => (float) ($this->exchange_rate ?: 1),
             'quota' => $this->quota,
             'status' => $this->status,
             'pay_type' => $this->pay_type,
