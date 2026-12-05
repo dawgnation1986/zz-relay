@@ -230,6 +230,7 @@ class RelayEngine
                         'points_remaining' => (int) ($billing['points_remaining'] ?? 0),
                         'source' => (string) ($billing['billing_source'] ?? 'balance'),
                         'priority' => (string) ($billing['billing_priority'] ?? 'balance'),
+                        'order' => array_values((array) ($billing['billing_order'] ?? ['plan', 'balance', 'points'])),
                     ],
                 ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
                 $this->writeSse('[DONE]');
@@ -247,7 +248,8 @@ class RelayEngine
             'points_charged' => 0,
             'points_remaining' => (int) optional($token->user)->points,
             'billing_source' => 'stream',
-            'billing_priority' => optional($token->user)->billing_priority === 'points' ? 'points' : 'balance',
+            'billing_priority' => optional($token->user)->primaryBillingSource() === 'points' ? 'points' : 'balance',
+            'billing_order' => optional($token->user)->billingOrder() ?? ['plan', 'balance', 'points'],
         ])));
 
         $lease = $request->attributes->get('relay_rate_lease');
@@ -804,7 +806,8 @@ class RelayEngine
                 'points_charged' => 0,
                 'points_remaining' => (int) optional($token->user)->points,
                 'billing_source' => 'none',
-                'billing_priority' => optional($token->user)->billing_priority === 'points' ? 'points' : 'balance',
+                'billing_priority' => optional($token->user)->primaryBillingSource() === 'points' ? 'points' : 'balance',
+                'billing_order' => optional($token->user)->billingOrder() ?? ['plan', 'balance', 'points'],
             ];
         }
 
@@ -833,6 +836,7 @@ class RelayEngine
             'points_remaining' => (int) ($billing['points_remaining'] ?? 0),
             'billing_source' => (string) ($billing['billing_source'] ?? 'balance'),
             'billing_priority' => (string) ($billing['billing_priority'] ?? 'balance'),
+            'billing_order' => array_values((array) ($billing['billing_order'] ?? ['plan', 'balance', 'points'])),
         ]);
 
         if ($cachedTokens > 0) {
@@ -850,6 +854,7 @@ class RelayEngine
             'token_quota_remaining' => (int) ($billing['token_remaining'] ?? 0),
             'source' => (string) ($billing['billing_source'] ?? 'quota'),
             'priority' => (string) ($billing['billing_priority'] ?? 'balance'),
+            'order' => array_values((array) ($billing['billing_order'] ?? ['plan', 'balance', 'points'])),
         ];
 
         return $json;
@@ -866,6 +871,7 @@ class RelayEngine
             'X-Points-Remaining' => (string) (int) ($billing['points_remaining'] ?? 0),
             'X-Billing-Source' => (string) ($billing['billing_source'] ?? 'balance'),
             'X-Billing-Priority' => (string) ($billing['billing_priority'] ?? 'balance'),
+            'X-Billing-Order' => implode(',', array_values((array) ($billing['billing_order'] ?? ['plan', 'balance', 'points']))),
         ];
     }
 
@@ -881,6 +887,7 @@ class RelayEngine
             'points_remaining' => (int) ($billing['points_remaining'] ?? 0),
             'billing_source' => (string) ($billing['billing_source'] ?? 'balance'),
             'billing_priority' => (string) ($billing['billing_priority'] ?? 'balance'),
+            'billing_order' => array_values((array) ($billing['billing_order'] ?? ['plan', 'balance', 'points'])),
         ];
     }
 

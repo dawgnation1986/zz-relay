@@ -200,17 +200,55 @@ class AuthController extends Controller
     public function updateBillingPriority(Request $request): JsonResponse
     {
         $data = $request->validate([
-            'billing_priority' => ['required', 'in:balance,points,token,quota'],
+            'billing_priority' => ['nullable', 'in:balance,points,token,quota'],
+            'billing_order' => ['nullable', 'array', 'size:3'],
+            'billing_order.*' => ['required', 'string', 'distinct', 'in:plan,balance,points'],
         ]);
 
         $user = $request->attributes->get('auth_user');
-        $priority = in_array($data['billing_priority'], ['points'], true) ? 'points' : 'balance';
-        $user->forceFill(['billing_priority' => $priority])->save();
+        $order = $this->normalizeBillingOrder($data);
+
+        if (! $order) {
+            return response()->json(['message' => '请提交套餐余额、账户余额、额度三项的完整顺序'], 422);
+        }
+
+        $user->forceFill([
+            'billing_order' => implode(',', $order),
+            // 保留旧字段，供尚未升级的客户端和旧接口读取。
+            'billing_priority' => $order[0] === 'points' ? 'points' : 'balance',
+        ])->save();
 
         return response()->json([
             'message' => '扣费顺序已更新',
             'user' => $user->fresh()->toPublicArray(),
         ]);
+    }
+
+    /**
+     * @param  array<string, mixed>  $data
+     * @return array<int, string>
+     */
+    private function normalizeBillingOrder(array $data): array
+    {
+        $allowed = ['plan', 'balance', 'points'];
+        $order = $data['billing_order'] ?? null;
+
+        if (is_array($order) && count($order) === 3) {
+            $order = array_values(array_unique(array_filter($order, fn ($item) => in_array($item, $allowed, true))));
+            if (count($order) === 3) {
+                return $order;
+            }
+        }
+
+        $legacy = (string) ($data['billing_priority'] ?? '');
+        if ($legacy === 'points') {
+            return ['points', 'plan', 'balance'];
+        }
+        if (in_array($legacy, ['balance', 'token', 'quota'], true)) {
+            return ['plan', 'balance', 'points'];
+        }
+
+        return [];
     }
 
     public function forgotPassword(Request $request): JsonResponse

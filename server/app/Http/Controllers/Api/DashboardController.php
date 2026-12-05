@@ -92,7 +92,8 @@ class DashboardController extends Controller
                 'balance' => (int) $user->quota,
                 'points' => (int) $user->points,
                 'plan_balance' => $user->tokenBalance(),
-                'billing_priority' => $user->billing_priority === 'points' ? 'points' : 'balance',
+                'billing_priority' => $user->primaryBillingSource() === 'points' ? 'points' : 'balance',
+                'billing_order' => $user->billingOrder(),
             ],
         ]);
     }

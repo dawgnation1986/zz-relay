@@ -12,7 +12,7 @@ class User extends Authenticatable
 
     protected $fillable = [
         'username', 'email', 'password', 'role', 'group', 'quota', 'points', 'used_quota', 'points_used',
-        'billing_priority', 'token_used', 'status',
+        'billing_priority', 'billing_order', 'token_used', 'status',
         'invite_code', 'invited_by', 'last_login_at', 'last_login_ip',
         'email_verified_at', 'email_verification_token', 'password_reset_token', 'password_reset_expires_at',
     ];
@@ -79,6 +79,47 @@ class User extends Authenticatable
             ->sum('remaining');
     }
 
+    /**
+     * 用户自定义的三项扣费顺序。允许任意排列，缺失或重复的项目自动补齐。
+     *
+     * @return array<int, string>
+     */
+    public function billingOrder(): array
+    {
+        $allowed = ['plan', 'balance', 'points'];
+        $value = (string) ($this->billing_order ?: '');
+        $order = array_values(array_filter(
+            array_map('trim', explode(',', $value)),
+            fn ($item) => in_array($item, $allowed, true)
+        ));
+        $order = array_values(array_unique($order));
+
+        // 兼容旧数据：没有 billing_order 时按原来的两种预设还原。
+        if (! $order) {
+            $order = $this->billing_priority === 'points'
+                ? ['points', 'plan', 'balance']
+                : ['plan', 'balance', 'points'];
+        }
+
+        foreach ($allowed as $source) {
+            if (! in_array($source, $order, true)) {
+                $order[] = $source;
+            }
+        }
+
+        return array_slice($order, 0, 3);
+    }
+
+    public function billingOrderText(): string
+    {
+        return implode(',', $this->billingOrder());
+    }
+
+    public function primaryBillingSource(): string
+    {
+        return $this->billingOrder()[0];
+    }
+
     public function toPublicArray(): array
     {
         return [
@@ -100,7 +141,8 @@ class User extends Authenticatable
             'token_balance' => $this->tokenBalance(),
             'plan_balance' => $this->tokenBalance(),
             'token_used' => (int) $this->token_used,
-            'billing_priority' => in_array($this->billing_priority, ['points'], true) ? 'points' : 'balance',
+            'billing_priority' => $this->primaryBillingSource() === 'points' ? 'points' : 'balance',
+            'billing_order' => $this->billingOrder(),
             'status' => $this->status,
             'invite_code' => $this->invite_code,
             'last_login_at' => $this->last_login_at?->toDateTimeString(),

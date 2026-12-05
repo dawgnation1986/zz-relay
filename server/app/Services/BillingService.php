@@ -53,13 +53,14 @@ class BillingService
     }
 
     /**
-     * 按用户选择的顺序扣费。余额优先时先扣会过期的套餐余额，再扣钱包余额；
-     * 奇点优先时先扣奇点，不足再按套餐余额、钱包余额补齐。1 奇点 = 1 内部额度。
+     * 按用户自定义的三项顺序扣费。顺序由用户在套餐页拖动排列，
+     * 例如 套餐余额 → 额度 → 账户余额；前一项不足才扣下一项。
+     * 1 额度 = 1 内部计量单位。
      *
      * @return array{
      *   quota_cost: int, quota_charged: int, quota_remaining: int,
      *   token_used: int, token_remaining: int, points_charged: int, points_remaining: int,
-     *   billing_source: string, billing_priority: string
+     *   billing_source: string, billing_priority: string, billing_order: array<int, string>
      * }
      */
     public function charge(User $user, Token $token, int $cost, int $totalTokens = 0, ?string $idempotencyKey = null): array
@@ -68,7 +69,7 @@ class BillingService
 
         return DB::transaction(function () use ($user, $token, $cost, $idempotencyKey) {
             $fresh = User::query()->whereKey($user->id)->lockForUpdate()->firstOrFail();
-            $priority = ($fresh->billing_priority === 'points') ? 'points' : 'balance';
+            $order = $fresh->billingOrder();
             $availableQuota = max(0, (int) $fresh->quota);
             $availablePlan = $this->tokenGrants->available($fresh);
             $availablePoints = max(0, (int) $fresh->points);
@@ -78,19 +79,23 @@ class BillingService
             $planUsed = 0;
             $pointsCharged = 0;
 
-            if ($cost > 0) {
-                if ($priority === 'points') {
-                    $pointsCharged = min($availablePoints, $remaining);
-                    $remaining -= $pointsCharged;
-                    $planUsed = min($availablePlan, $remaining);
-                    $remaining -= $planUsed;
-                    $quotaCharged = min($availableQuota, $remaining);
+            foreach ($order as $source) {
+                if ($remaining <= 0) {
+                    break;
+                }
+
+                if ($source === 'points') {
+                    $take = min($availablePoints, $remaining);
+                    $pointsCharged += $take;
+                    $remaining -= $take;
+                } elseif ($source === 'plan') {
+                    $take = min($availablePlan, $remaining);
+                    $planUsed += $take;
+                    $remaining -= $take;
                 } else {
-                    $planUsed = min($availablePlan, $remaining);
-                    $remaining -= $planUsed;
-                    $quotaCharged = min($availableQuota, $remaining);
-                    $remaining -= $quotaCharged;
-                    $pointsCharged = min($availablePoints, $remaining);
+                    $take = min($availableQuota, $remaining);
+                    $quotaCharged += $take;
+                    $remaining -= $take;
                 }
             }
 
@@ -99,15 +104,28 @@ class BillingService
                 : ['used' => 0, 'by_subscription' => []];
             $actualPlanUsed = (int) $consumed['used'];
 
-            // 并发下套餐余额可能少扣，剩余价值优先从同类余额补，再从奇点补。
+            // 并发下套餐余额可能少扣；按用户顺序继续补扣套餐之后的来源。
             if ($actualPlanUsed < $planUsed) {
                 $short = $planUsed - $actualPlanUsed;
-                $quotaRoom = max(0, $availableQuota - $quotaCharged);
-                $quotaAdd = min($quotaRoom, $short);
-                $quotaCharged += $quotaAdd;
-                $short -= $quotaAdd;
-                $pointsCharged += min(max(0, $availablePoints - $pointsCharged), $short);
                 $planUsed = $actualPlanUsed;
+                $planIndex = array_search('plan', $order, true);
+                $afterPlan = $planIndex === false ? [] : array_slice($order, $planIndex + 1);
+                $fallback = array_merge($afterPlan, $planIndex === false ? [] : array_slice($order, 0, $planIndex));
+
+                foreach ($fallback as $source) {
+                    if ($short <= 0) {
+                        break;
+                    }
+                    if ($source === 'balance') {
+                        $add = min($short, max(0, $availableQuota - $quotaCharged));
+                        $quotaCharged += $add;
+                        $short -= $add;
+                    } elseif ($source === 'points') {
+                        $add = min($short, max(0, $availablePoints - $pointsCharged));
+                        $pointsCharged += $add;
+                        $short -= $add;
+                    }
+                }
             }
 
             $quotaCharged = min($quotaCharged, $availableQuota);
@@ -177,7 +195,8 @@ class BillingService
                 'points_charged' => $pointsCharged,
                 'points_remaining' => (int) $fresh->points,
                 'billing_source' => $source,
-                'billing_priority' => $priority,
+                'billing_priority' => $order[0] === 'points' ? 'points' : 'balance',
+                'billing_order' => $order,
             ];
         });
     }

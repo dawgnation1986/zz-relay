@@ -113,7 +113,8 @@ class ProtocolService
                     'quota_cost' => 0, 'quota_charged' => 0, 'quota_remaining' => (int) $token->user->quota,
                     'token_used' => 0, 'token_remaining' => $this->billing->availableTokens($token->user),
                     'points_charged' => 0, 'points_remaining' => (int) $token->user->points,
-                    'billing_source' => 'none', 'billing_priority' => $token->user->billing_priority === 'points' ? 'points' : 'balance',
+                    'billing_source' => 'none', 'billing_priority' => $token->user->primaryBillingSource() === 'points' ? 'points' : 'balance',
+                    'billing_order' => $token->user->billingOrder(),
                 ];
 
             $this->writeLog($request, $token, $channel, $model, $usage, $cost, $billing, false, $start, $result['status']);
@@ -127,6 +128,7 @@ class ProtocolService
                 'X-Points-Remaining' => (string) (int) ($billing['points_remaining'] ?? 0),
                 'X-Billing-Source' => (string) $billing['billing_source'],
                 'X-Billing-Priority' => (string) $billing['billing_priority'],
+                'X-Billing-Order' => implode(',', array_values((array) ($billing['billing_order'] ?? ['plan', 'balance', 'points']))),
             ]);
         }
 

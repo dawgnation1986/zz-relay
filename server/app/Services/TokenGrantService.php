@@ -36,7 +36,8 @@ class TokenGrantService
         return [
             'balance' => (int) $grants->sum('remaining'),
             'used' => (int) $user->token_used,
-            'priority' => $user->billing_priority === 'points' ? 'points' : 'balance',
+            'priority' => $user->primaryBillingSource() === 'points' ? 'points' : 'balance',
+            'billing_order' => $user->billingOrder(),
             'next_expires_at' => $grants->first()?->expires_at?->toDateTimeString(),
             'grant_count' => $grants->count(),
         ];
