@@ -17,7 +17,10 @@
 <div class="box">
     <h1>正在前往收银台</h1>
     <p>订单号：{{ $order->order_no }}</p>
-    <div class="amount">¥ {{ number_format((float) $order->amount, 2) }}</div>
+    <div class="amount">¥ {{ number_format((float) ($order->pay_amount ?: $order->amount), 2) }}</div>
+    @if (($order->currency ?: 'CNY') === 'USD')
+        <p>充值金额：${{ number_format((float) $order->amount, 2) }} USD，按 1 USD = {{ number_format((float) ($order->exchange_rate ?: 7.2), 4) }} CNY 折算</p>
+    @endif
     <p>到账额度：{{ number_format((int) $order->quota) }}</p>
     <form id="payForm" method="post" action="{{ $action }}">
         @foreach ($params as $key => $value)

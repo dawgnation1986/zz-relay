@@ -59,6 +59,51 @@
         return Number(n || 0).toLocaleString('en-US');
     }
 
+    const LOCAL_HOSTS = ['127.0.0.1', 'localhost', '::1', '[::1]'];
+
+    function currentPort() {
+        if (location.port) return Number(location.port);
+        return location.protocol === 'https:' ? 443 : 80;
+    }
+
+    function isLocalRuntime() {
+        return LOCAL_HOSTS.includes(location.hostname);
+    }
+
+    /**
+     * 本地开发时，PHP worker 端口不能暴露给用户。
+     * 原版 worker 是 18081-18086，实验版 worker 是 18101-18106。
+     */
+    function runtimeEdition() {
+        if (!isLocalRuntime()) return 'production';
+        const port = currentPort();
+        if (port === 8001 || (port >= 18101 && port <= 18106)) return 'experimental';
+        return 'original';
+    }
+
+    function publicWebOrigin() {
+        if (!isLocalRuntime()) return location.origin;
+        const port = currentPort();
+        if (port >= 18081 && port <= 18086) return location.protocol + '//' + location.hostname + ':8000';
+        if (port >= 18101 && port <= 18106) return location.protocol + '//' + location.hostname + ':8001';
+        return location.origin;
+    }
+
+    function nodeRelayOrigin() {
+        return location.protocol + '//' + location.hostname + ':8788';
+    }
+
+    /**
+     * 实验版优先展示 Node 中继地址；原版展示 PHP 站点地址。
+     * 生产环境仍使用当前域名，由 Nginx 决定分流。
+     */
+    function runtimeApiBase() {
+        if (isLocalRuntime() && runtimeEdition() === 'experimental') {
+            return nodeRelayOrigin() + '/v1';
+        }
+        return publicWebOrigin() + '/v1';
+    }
+
     function formatAmount(prefix, value) {
         const number = Number(value || 0);
         if (number === 0) return prefix + '0';
@@ -647,9 +692,14 @@
             <div class="panel" v-if="!adminView">
                 <div class="panel-title"><span>接入速查</span><span class="muted">OpenAI 兼容接口</span></div>
                 <div class="quick-access-row">
-                    <span class="quick-access-label">Base URL</span>
+                    <span class="quick-access-label">{{ isNodeEdition ? 'Node 加速 Base URL' : 'Base URL' }}</span>
                     <code class="quick-access-value">{{ baseUrl }}</code>
                     <el-button link type="primary" @click="copyText(baseUrl)">复制</el-button>
+                </div>
+                <div class="quick-access-row" v-if="isNodeEdition">
+                    <span class="quick-access-label">站点 Base URL</span>
+                    <code class="quick-access-value">{{ webBaseUrl }}</code>
+                    <el-button link type="primary" @click="copyText(webBaseUrl)">复制</el-button>
                 </div>
                 <div class="quick-access-row">
                     <span class="quick-access-label">Chat 接口</span>
@@ -755,7 +805,9 @@
             let chart = null;
             const isAdmin = computed(() => state.user && state.user.role === 'admin');
             const adminView = computed(() => siteMode && isAdmin.value);
-            const baseUrl = computed(() => location.origin + '/v1');
+            const baseUrl = computed(() => runtimeApiBase());
+            const webBaseUrl = publicWebOrigin() + '/v1';
+            const isNodeEdition = runtimeEdition() === 'experimental';
 
             function balanceText(value, currency) {
                 const num = Number(value || 0);
@@ -914,7 +966,7 @@
                 }
             });
 
-            return { ...common(), loading, data, cards, isAdmin, adminView, baseUrl, balanceText, paymentStatusText, paymentStatusType, healthGradeType, healthLevelType, metricColor, chartEl, load, pendingVisible, pendingItems, onCard, pendingTypeLabel, pendingTypeTag, openPendingItem };
+            return { ...common(), loading, data, cards, isAdmin, adminView, baseUrl, webBaseUrl, isNodeEdition, balanceText, paymentStatusText, paymentStatusType, healthGradeType, healthLevelType, metricColor, chartEl, load, pendingVisible, pendingItems, onCard, pendingTypeLabel, pendingTypeTag, openPendingItem };
         },
     };
 
@@ -2968,7 +3020,7 @@
             const summary = reactive({ model_count: 0, provider_count: 0, calls_total: 0, token_count: 0 });
             const search = ref('');
             const type = ref('all');
-            const baseUrl = location.origin + '/v1';
+            const baseUrl = runtimeApiBase();
 
             const typeLabels = { chat: '对话', embedding: '向量', image: '图像' };
             const typeClasses = { chat: 'catalog-type-chat', embedding: 'catalog-type-embedding', image: 'catalog-type-image' };
@@ -5688,6 +5740,7 @@
                     <span class="docs-eyebrow">接入文档</span>
                     <h2>把 base_url 换掉，就能接入</h2>
                     <p>兼容 OpenAI SDK 与 Anthropic 客户端，支持流式输出。下面的地址就是当前站点。</p>
+                    <p v-if="isNodeEdition" class="docs-text">当前为实验版：Node 中继只接管 chat/completions、completions、embeddings、models；messages、images 等其他接口请使用站点地址 {{ webBaseUrl }}。</p>
                 </div>
                 <div class="base-url-card">
                     <span>Base URL</span>
@@ -5758,8 +5811,10 @@ export ANTHROPIC_AUTH_TOKEN=sk-你的令牌</pre>
             </div>
         </div>`,
         setup() {
-            const origin = location.origin;
-            const baseUrl = origin + '/v1';
+            const origin = publicWebOrigin();
+            const baseUrl = runtimeApiBase();
+            const webBaseUrl = origin + '/v1';
+            const isNodeEdition = runtimeEdition() === 'experimental';
             const lang = ref('curl');
 
             const examples = {
@@ -5800,7 +5855,7 @@ export ANTHROPIC_AUTH_TOKEN=sk-你的令牌</pre>
 
             const example = computed(() => examples[lang.value] || examples.curl);
 
-            return { ...common(), origin, baseUrl, lang, example };
+            return { ...common(), origin, baseUrl, webBaseUrl, isNodeEdition, lang, example };
         },
     };
 
