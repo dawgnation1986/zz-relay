@@ -76,6 +76,20 @@ class SubscriptionController extends Controller
                     ->distinct('user_id')
                     ->count('user_id'),
             ],
+            'expiring' => UserSubscription::query()
+                ->with('user')
+                ->where('expires_at', '>', now())
+                ->where('expires_at', '<=', now()->addDays(7))
+                ->orderBy('expires_at')
+                ->limit(50)
+                ->get()
+                ->map(fn ($subscription) => [
+                    'id' => $subscription->id,
+                    'username' => $subscription->user?->username,
+                    'plan_name' => $subscription->plan_name,
+                    'expires_at' => $subscription->expires_at?->toDateTimeString(),
+                    'days_left' => $subscription->daysLeft(),
+                ]),
         ]);
     }
 

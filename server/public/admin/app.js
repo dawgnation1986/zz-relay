@@ -3418,6 +3418,16 @@
                 </el-table>
             </div>
 
+            <div class="panel" v-if="expiring.length">
+                <div class="panel-title"><span>7 天内到期</span><span class="muted">已开启每日邮件提醒</span></div>
+                <el-table :data="expiring" size="small">
+                    <el-table-column prop="username" label="用户" width="140" />
+                    <el-table-column prop="plan_name" label="套餐" width="120" />
+                    <el-table-column prop="expires_at" label="到期时间" width="180" />
+                    <el-table-column label="剩余" width="100" align="right"><template #default="{ row }">{{ row.days_left }} 天</template></el-table-column>
+                </el-table>
+            </div>
+
             <el-dialog v-model="dialog" :title="'编辑 ' + (form.name || '套餐')" width="520px">
                 <el-form label-width="100px">
                     <el-form-item label="套餐名"><el-input v-model="form.name" maxlength="60" /></el-form-item>
@@ -3444,6 +3454,7 @@
             const saving = ref(false);
             const dialog = ref(false);
             const plans = ref([]);
+            const expiring = ref([]);
             const editing = ref(null);
             const summary = reactive({ plan_count: 0, active_subscribers: 0, expiring_7d: 0 });
             const form = reactive({ name: '', description: '', price_cny: 0, quota: 0, duration_days: 30, featuresText: '', sort: 0, status: true });
@@ -3453,6 +3464,7 @@
                 try {
                     const { data } = await api.get('/admin/plans');
                     plans.value = data.data || [];
+                    expiring.value = data.expiring || [];
                     Object.assign(summary, data.summary || {});
                 } catch (e) {
                     ElMessage.error(errMsg(e, '套餐加载失败'));
@@ -3501,7 +3513,7 @@
 
             onMounted(load);
 
-            return { ...common(), loading, saving, dialog, plans, summary, form, openEdit, save, load };
+            return { ...common(), loading, saving, dialog, plans, expiring, summary, form, openEdit, save, load };
         },
     };
 
@@ -5546,14 +5558,17 @@
                     <span class="spacer"></span>
                     <el-button :loading="exporting" @click="exportOrders">导出 CSV</el-button>
                 </div>
-                <el-table :data="orders" v-loading="loadingOrders" empty-text="还没有充值订单">
+                <el-table :data="orders" v-loading="loadingOrders" empty-text="还没有订单">
                     <el-table-column label="订单号" min-width="230">
                         <template #default="{ row }">
                             <div class="key-cell"><span class="key-text">{{ row.order_no }}</span><el-button link type="primary" @click="copyText(row.order_no)">复制</el-button></div>
                         </template>
                     </el-table-column>
+                    <el-table-column label="类型" width="110">
+                        <template #default="{ row }"><el-tag :type="row.order_type === 'plan' ? 'success' : 'info'" size="small">{{ row.order_type === 'plan' ? (row.plan_name || '套餐') : '充值' }}</el-tag></template>
+                    </el-table-column>
                     <el-table-column prop="username" label="用户" width="100" />
-                    <el-table-column label="充值金额" width="110" align="right">
+                    <el-table-column label="订单金额" width="110" align="right">
                         <template #default="{ row }">{{ row.currency === 'USD' ? '$' : '¥' }}{{ Number(row.amount).toFixed(2) }}</template>
                     </el-table-column>
                     <el-table-column label="实付人民币" width="110" align="right">
