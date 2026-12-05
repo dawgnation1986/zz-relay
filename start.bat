@@ -38,6 +38,7 @@ if errorlevel 1 (
 set "PHP_BIN=%PHP%"
 set "PORT=%PORT%"
 set "PHP_WORKERS=6"
+set "PHP_WORKER_PORT=18101"
 "%NODE%" proxy.mjs
 goto :eof
 
