@@ -24,6 +24,14 @@ if ($uri !== '/' && is_dir($file)) {
 
         return true;
     }
+
+    // 目录内有 index.php 时交给它处理，例如 /install/ 安装向导。
+    $indexPhp = rtrim($file, '/').'/index.php';
+    if (is_file($indexPhp)) {
+        require $indexPhp;
+
+        return true;
+    }
 }
 
 require_once __DIR__.'/public/index.php';

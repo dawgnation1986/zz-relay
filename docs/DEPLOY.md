@@ -1,6 +1,6 @@
 # 云服务器部署
 
-项目支持两种首次初始化方式：共享虚拟主机优先用网页安装器（`server/public/install/`，不需要 SSH 或 Composer 命令），有 SSH 的服务器也可以用 CLI。网页安装器只在没有 `storage/app/install.lock` 时可用，安装完成后自动锁定。
+项目支持两种首次初始化方式：共享虚拟主机优先用网页安装器（`server/public/install/`，不需要 SSH 或 Composer 命令），有 SSH 的服务器也可以用 CLI。网页安装器只在没有 `storage/app/install.lock` 时可用，安装完成后自动锁定。更完整的步骤和 404/403 排查见 [INSTALL.md](INSTALL.md)，目录职责见 [PROJECT_STRUCTURE.md](PROJECT_STRUCTURE.md)。
 
 ## 一、环境
 

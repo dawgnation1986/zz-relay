@@ -18,6 +18,13 @@
 
 > `/console/` 永远是用户后台，管理员登录也只多一个「管理员」身份标识和「站点后台」入口，不会出现渠道、用户管理等站点菜单。`/_admin/` 是独立站点后台，不再包含「令牌管理」「接入文档」「个人中心」这类用户功能。旧地址 `/admin/` 会自动跳转到 `/_admin/`。
 
+## 文档
+
+- [源码结构](docs/PROJECT_STRUCTURE.md)：根目录、`server`、`public`、`app`、`config`、`database`、`storage` 等逐项说明。
+- [安装与初始化](docs/INSTALL.md)：网页安装器、CLI 初始化、MySQL 建库、404/403 排查。
+- [部署说明](docs/DEPLOY.md)：Nginx / Apache、PHP-FPM、Node 可选代理和支付上线检查。
+- [接口文档](docs/API.md)：中转接口和管理 API。
+
 ## 功能
 
 - 厂商预设：硅基流动、DeepSeek 官方、OpenAI、Anthropic、Gemini、智谱 BigModel、阿里云百炼/通义千问、Kimi、OpenRouter、自定义
