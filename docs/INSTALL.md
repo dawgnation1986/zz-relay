@@ -25,6 +25,22 @@ Linux 示例：
 
 不要指向 `D:\ZhongZhuan` 或 `D:\ZhongZhuan\server`，否则 `.env`、`storage`、`vendor` 可能被公网访问，Laravel 路由也不会正常工作。
 
+Nginx 站点还必须配置 Laravel 的前端控制器回退。项目已经预置：
+
+```text
+server/public/nginx.htaccess
+```
+
+内容为：
+
+```nginx
+try_files $uri $uri/ /index.php?$query_string;
+```
+
+小皮面板生成的站点配置会 `include` 这个文件。如果它是空的，首页、控制台和安装页可能仍能打开，但 `/api/auth/login`、`/api/auth/register` 会被 Nginx 直接返回 404，登录和注册都会失败。
+
+快速判断：访问 `http://你的域名/index.php/api/auth/settings` 返回 200，而访问 `http://你的域名/api/auth/settings` 返回 Nginx 的 404，就是缺少这条规则。补上后重载 Nginx 或重启站点。
+
 ### 2. PHP 与扩展
 
 PHP 8.2+，至少启用：
@@ -352,6 +368,7 @@ admin / admin123456
 | 现象 | 常见原因 | 处理 |
 | --- | --- | --- |
 | `/install` 或 `/install/` 返回 404 | Web 根目录没有指向 `server/public`；`install/index.php` 不存在；本地 `server.php` 是旧版本 | 确认路径；更新到含 `server/server.php` 修复的版本；重启 `start.bat`；用 `/install/index.php` 测试 |
+| `/api/auth/login` 或 `/api/auth/register` 返回 Nginx 404 | Nginx 没有把 `/api/*` 回退到 `index.php`；`public/nginx.htaccess` 为空或未 include | 写入 `try_files $uri $uri/ /index.php?$query_string;`，重载 Nginx；用 `/index.php/api/auth/settings` 对照验证 |
 | 本地 `127.0.0.1:8000/install` 404 | 旧版 `server.php` 只为目录找 `index.html`，不找 `index.php` | 已修复，目录内有 `index.php` 会交给安装器；重启本地服务并强制刷新 |
 | 返回 403 | 已有 `server/.env`，且没有 `install.in-progress` | 新站点先备份并重命名 `.env`；正式站点不要重装 |
 | 返回 404 且提示安装已完成 | `server/storage/app/install.lock` 存在 | 已安装站点正常锁定；重装需先备份并移走 lock |

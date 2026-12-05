@@ -207,6 +207,7 @@ public\
 ├─ index.php               Laravel 前端控制器；未安装时先显示安装引导，避免 500
 ├─ install-notice.php      未安装时的“首次安装”提示页，自动跳转 /install/
 ├─ .htaccess               Apache 伪静态和 Authorization 头处理
+├─ nginx.htaccess           Nginx 前端控制器回退，供小皮/宝塔等面板 include
 ├─ robots.txt              禁止抓取 /install/
 ├─ favicon.ico
 ├─ site\                   官网 CSS / JS

@@ -127,6 +127,14 @@ server {
 
 不需要 Realtime 时删掉 `/v1/realtime` 这段即可，其他 `/v1/*` 请求会直接进入 PHP-FPM。Apache 配置见 `deploy/apache-vhost.conf.example`，同样不需要 Node。
 
+小皮面板、宝塔等面板会自己生成站点配置。如果面板的 `location /` 里 include 了 `public/nginx.htaccess`，确认该文件不是空的；仓库已预置：
+
+```nginx
+try_files $uri $uri/ /index.php?$query_string;
+```
+
+否则静态首页和控制台能打开，但 `/api/auth/login`、`/api/auth/register` 会由 Nginx 直接返回 404。判断方法和完整排查见 [INSTALL.md](INSTALL.md)。
+
 ### 方式 B：Node 代理 + PHP worker（和本机一致）
 
 适合单机小流量，Node 同时处理 HTTP 并发和 WebSocket：
