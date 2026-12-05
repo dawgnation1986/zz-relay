@@ -32,11 +32,14 @@ class ProfitController extends Controller
             ->get()
             ->map(function ($row) use ($prices, $quotaPerCny, $usdRate) {
                 $price = $prices->get($row->model);
+                $costCurrency = strtoupper((string) ($price?->cost_currency ?: 'USD'));
                 $costPrompt = (float) ($price?->cost_prompt_per_m ?? 0);
                 $costCompletion = (float) ($price?->cost_completion_per_m ?? 0);
                 $configured = $costPrompt > 0 || $costCompletion > 0;
                 $revenue = (float) $row->quota / $quotaPerCny;
-                $cost = (($row->prompt_tokens / 1000000) * $costPrompt + ($row->completion_tokens / 1000000) * $costCompletion) * $usdRate;
+                $nativeCost = ($row->prompt_tokens / 1000000) * $costPrompt
+                    + ($row->completion_tokens / 1000000) * $costCompletion;
+                $cost = $costCurrency === 'USD' ? $nativeCost * $usdRate : $nativeCost;
                 $profit = $revenue - $cost;
 
                 return [
@@ -51,6 +54,7 @@ class ProfitController extends Controller
                     'profit_cny' => round($profit, 2),
                     'margin' => $revenue > 0 ? round($profit * 100 / $revenue, 1) : null,
                     'cost_configured' => $configured,
+                    'cost_currency' => $costCurrency,
                     'cost_prompt_per_m' => $costPrompt,
                     'cost_completion_per_m' => $costCompletion,
                 ];

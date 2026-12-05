@@ -46,6 +46,7 @@ class InvoiceReceiptService
 
     private function renderJpeg(InvoiceRequest $invoice, string $font): string
     {
+        $font = $this->gdSafeFontPath($font);
         $image = imagecreatetruecolor(self::WIDTH, self::HEIGHT);
         imageantialias($image, true);
 
@@ -134,7 +135,10 @@ class InvoiceReceiptService
     {
         $rgb = sscanf($color, '#%02x%02x%02x');
         $allocated = imagecolorallocate($image, (int) $rgb[0], (int) $rgb[1], (int) $rgb[2]);
-        imagettftext($image, $size, 0, $x, $y, $allocated, $font, $text);
+        $result = @imagettftext($image, $size, 0, $x, $y, $allocated, $font, $text);
+        if ($result === false) {
+            throw new RuntimeException('电子收据字体加载失败，请确认 public/assets/simhei.ttf 存在且可读');
+        }
     }
 
     /**
@@ -156,8 +160,11 @@ class InvoiceReceiptService
         $line = '';
         foreach ($characters as $character) {
             $candidate = $line.$character;
-            $box = imagettfbbox($size, 0, $font, $candidate);
-            $width = $box === false ? 0 : abs($box[2] - $box[0]);
+            $box = @imagettfbbox($size, 0, $font, $candidate);
+            if ($box === false) {
+                throw new RuntimeException('电子收据字体无法解析，请更换 public/assets/simhei.ttf');
+            }
+            $width = abs($box[2] - $box[0]);
             if ($line !== '' && $width > $maxWidth) {
                 $lines[] = $line;
                 $line = $character;
@@ -191,7 +198,47 @@ class InvoiceReceiptService
             }
         }
 
-        throw new RuntimeException('未找到中文字体，请将 simhei.ttf 放到 storage/fonts 目录后重试');
+        throw new RuntimeException('未找到中文字体，请将 simhei.ttf 放到 public/assets 或 storage/fonts 目录后重试');
+    }
+
+    /**
+     * Windows 下 GD 无法打开包含中文的字体路径，例如 D:\项目\server\public\assets。
+     * 遇到非 ASCII 路径时复制到 ASCII 临时目录再交给 imagettftext。
+     */
+    private function gdSafeFontPath(string $font): string
+    {
+        if (! preg_match('/[^\x20-\x7E]/', $font)) {
+            return $font;
+        }
+
+        $directories = [
+            sys_get_temp_dir(),
+            getenv('WINDIR') ? getenv('WINDIR').'\\Temp' : null,
+            '/tmp',
+        ];
+
+        foreach ($directories as $directory) {
+            if (! $directory || ! is_dir($directory) || ! is_writable($directory)) {
+                continue;
+            }
+            if (preg_match('/[^\x20-\x7E]/', $directory)) {
+                continue;
+            }
+
+            $extension = pathinfo($font, PATHINFO_EXTENSION) ?: 'ttf';
+            $target = rtrim($directory, DIRECTORY_SEPARATOR).DIRECTORY_SEPARATOR
+                .'zz-receipt-font-'.md5($font).'.'.$extension;
+
+            if (! is_file($target) || filesize($target) !== filesize($font)) {
+                if (! @copy($font, $target)) {
+                    continue;
+                }
+            }
+
+            return $target;
+        }
+
+        throw new RuntimeException('电子收据字体路径包含中文，且无法复制到临时目录，请把项目放到纯英文路径后重试');
     }
 
     private function jpegPdf(string $jpeg, int $width, int $height): string

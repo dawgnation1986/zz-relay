@@ -4,11 +4,13 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\Plan;
+use App\Models\User;
 use App\Models\UserSubscription;
 use App\Services\PaymentService;
 use App\Services\SubscriptionService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Str;
 
 class SubscriptionController extends Controller
 {
@@ -107,14 +109,83 @@ class SubscriptionController extends Controller
         ]);
 
         if (array_key_exists('features', $data)) {
-            $features = $data['features'];
-            $data['features'] = is_array($features)
-                ? json_encode(array_values(array_filter($features, 'is_string')), JSON_UNESCAPED_UNICODE)
-                : (string) $features;
+            $data['features'] = $this->normalizeFeatures($data['features']);
         }
 
         $plan->fill($data)->save();
 
         return response()->json(['data' => $plan->fresh()->toApiArray(), 'message' => '套餐已更新']);
+    }
+
+    public function adminStore(Request $request): JsonResponse
+    {
+        $data = $request->validate([
+            'name' => ['required', 'string', 'max:60'],
+            'code' => ['nullable', 'string', 'max:30', 'regex:/^[a-z0-9][a-z0-9_-]*$/', 'unique:plans,code'],
+            'description' => ['nullable', 'string', 'max:255'],
+            'price_cny' => ['required', 'numeric', 'min:0', 'max:1000000'],
+            'quota' => ['required', 'integer', 'min:0'],
+            'duration_days' => ['required', 'integer', 'min:1', 'max:3650'],
+            'features' => ['nullable'],
+            'status' => ['nullable', 'boolean'],
+            'sort' => ['nullable', 'integer', 'min:0'],
+        ]);
+
+        $code = trim((string) ($data['code'] ?? ''));
+        if ($code === '') {
+            do {
+                $code = 'custom-'.Str::lower(Str::random(8));
+            } while (Plan::query()->where('code', $code)->exists());
+        }
+
+        $plan = Plan::query()->create([
+            'code' => $code,
+            'name' => $data['name'],
+            'description' => $data['description'] ?? null,
+            'price_cny' => $data['price_cny'],
+            'quota' => $data['quota'],
+            'duration_days' => $data['duration_days'],
+            'features' => $this->normalizeFeatures($data['features'] ?? []),
+            'status' => $data['status'] ?? true,
+            'sort' => $data['sort'] ?? 0,
+        ]);
+
+        return response()->json(['data' => $plan->toApiArray(), 'message' => '套餐已创建'], 201);
+    }
+
+    public function adminGrant(Request $request, Plan $plan): JsonResponse
+    {
+        $data = $request->validate([
+            'user_id' => ['required', 'integer', 'exists:users,id'],
+            'days' => ['nullable', 'integer', 'min:1', 'max:3650'],
+            'quota' => ['nullable', 'integer', 'min:0'],
+        ]);
+
+        $user = User::query()->findOrFail($data['user_id']);
+        $subscription = $this->subscriptions->grant(
+            $user,
+            $plan,
+            (int) ($data['days'] ?? $plan->duration_days),
+            array_key_exists('quota', $data) ? (int) $data['quota'] : null
+        );
+
+        return response()->json([
+            'data' => $subscription->toApiArray(),
+            'user' => [
+                'id' => $user->id,
+                'username' => $user->username,
+                'quota' => (int) $user->fresh()->quota,
+            ],
+            'message' => '套餐已发放',
+        ], 201);
+    }
+
+    private function normalizeFeatures($features): string
+    {
+        if (is_array($features)) {
+            return json_encode(array_values(array_filter($features, 'is_string')), JSON_UNESCAPED_UNICODE);
+        }
+
+        return (string) $features;
     }
 }
