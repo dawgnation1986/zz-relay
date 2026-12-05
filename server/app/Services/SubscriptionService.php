@@ -30,15 +30,36 @@ class SubscriptionService
         return UserSubscription::query()
             ->where('user_id', $user->id)
             ->where('status', 'active')
+            ->where(fn ($query) => $query->whereNull('starts_at')->orWhere('starts_at', '<=', now()))
             ->where('expires_at', '>', now())
             ->orderByDesc('expires_at')
             ->orderByDesc('id')
             ->first();
     }
 
+    /**
+     * 尚未到生效时间的套餐。付费续费、后台发放都必须基于它继续顺延，
+     * 不能把它当成“当前套餐”，否则会出现套餐显示已生效但余额为 0。
+     */
+    public function queued(User $user): Collection
+    {
+        return UserSubscription::query()
+            ->with('plan')
+            ->where('user_id', $user->id)
+            ->where('status', 'active')
+            ->whereNotNull('starts_at')
+            ->where('starts_at', '>', now())
+            ->where('expires_at', '>', now())
+            ->orderBy('starts_at')
+            ->orderBy('id')
+            ->get();
+    }
+
     public function summary(User $user): array
     {
         $subscription = $this->current($user);
+        $queued = $this->queued($user);
+        $queuedPlans = $this->queuedPayload($queued);
         $reminderDays = max(1, (int) Setting::get('subscription_reminder_days', 7));
         $tokenSummary = $this->tokenGrants->summary($user);
 
@@ -57,6 +78,8 @@ class SubscriptionService
                 'token_balance' => $tokenSummary['balance'],
                 'billing_priority' => $tokenSummary['priority'],
                 'next_token_expires_at' => $tokenSummary['next_expires_at'],
+                'queued_plans' => $queuedPlans,
+                'next_plan' => $queuedPlans[0] ?? null,
                 'card_theme' => 'white',
                 'card_effect' => 'none',
             ];
@@ -80,9 +103,32 @@ class SubscriptionService
             'token_balance' => $tokenSummary['balance'],
             'billing_priority' => $tokenSummary['priority'],
             'next_token_expires_at' => $tokenSummary['next_expires_at'],
+            'queued_plans' => $queuedPlans,
+            'next_plan' => $queuedPlans[0] ?? null,
             'card_theme' => $plan?->card_theme ?: 'white',
             'card_effect' => $plan?->card_effect ?: 'none',
         ];
+    }
+
+    private function queuedPayload(Collection $queued): array
+    {
+        return $queued->map(function (UserSubscription $subscription) {
+            $days = $subscription->starts_at && $subscription->expires_at
+                ? max(0, (int) $subscription->starts_at->diffInDays($subscription->expires_at))
+                : 0;
+
+            return [
+                'id' => $subscription->id,
+                'plan_id' => (int) $subscription->plan_id,
+                'plan_name' => $subscription->plan_name,
+                'starts_at' => $subscription->starts_at?->toDateTimeString(),
+                'expires_at' => $subscription->expires_at?->toDateTimeString(),
+                'days' => $days,
+                'token_quota' => (int) $subscription->token_quota,
+                'card_theme' => $subscription->plan?->card_theme ?: 'white',
+                'card_effect' => $subscription->plan?->card_effect ?: 'none',
+            ];
+        })->values()->all();
     }
 
     /**
@@ -91,12 +137,46 @@ class SubscriptionService
     public function previewChange(User $user, Plan $plan): array
     {
         $current = $this->current($user);
+        $queued = $this->queued($user);
         $price = round((float) $plan->price_cny, 2);
+
+        // 已有待生效套餐时，只允许对同一套餐继续顺延，避免把不同套餐
+        // 混在一条订阅时间线上，造成到期日与发放记录对不上。
+        $queuedSame = $queued->firstWhere('plan_id', (int) $plan->id);
+        if ($queuedSame) {
+            return [
+                'type' => 'renew',
+                'allowed' => true,
+                'queued' => true,
+                'current_plan_name' => $current?->plan_name,
+                'credit_cny' => 0,
+                'payable_cny' => $price,
+                'effective_at' => $queuedSame->expires_at?->toDateTimeString(),
+                'remaining_days' => $queuedSame->daysLeft(),
+                'message' => '该套餐待生效，本次续费将顺延到 '.$queuedSame->expires_at?->toDateTimeString().' 生效',
+            ];
+        }
+
+        if ($queued->isNotEmpty()) {
+            $next = $queued->first();
+            return [
+                'type' => 'blocked',
+                'allowed' => false,
+                'queued' => true,
+                'current_plan_name' => $current?->plan_name,
+                'credit_cny' => 0,
+                'payable_cny' => 0,
+                'effective_at' => $next->starts_at?->toDateTimeString(),
+                'remaining_days' => $next->daysLeft(),
+                'message' => '已有待生效套餐 '.$next->plan_name.'，请等待生效或联系管理员取消后再变更',
+            ];
+        }
 
         if (! $current) {
             return [
                 'type' => 'new',
                 'allowed' => true,
+                'queued' => false,
                 'current_plan_name' => null,
                 'credit_cny' => 0,
                 'payable_cny' => $price,
@@ -113,11 +193,13 @@ class SubscriptionService
             return [
                 'type' => 'renew',
                 'allowed' => true,
+                'queued' => false,
                 'current_plan_name' => $current->plan_name,
                 'credit_cny' => 0,
                 'payable_cny' => $price,
                 'effective_at' => $current->expires_at?->toDateTimeString(),
                 'remaining_days' => $remainingDays,
+                'message' => '续费从当前到期日顺延',
             ];
         }
 
@@ -131,27 +213,32 @@ class SubscriptionService
             return [
                 'type' => 'upgrade',
                 'allowed' => true,
+                'queued' => false,
                 'current_plan_name' => $current->plan_name,
                 'credit_cny' => $credit,
                 'payable_cny' => max(0, round($price - $credit, 2)),
                 'effective_at' => now()->toDateTimeString(),
                 'remaining_days' => $remainingDays,
+                'message' => '升级立即生效，当前套餐剩余价值抵扣',
             ];
         }
 
         return [
             'type' => 'downgrade',
             'allowed' => false,
+            'queued' => false,
             'current_plan_name' => $current->plan_name,
             'credit_cny' => 0,
             'payable_cny' => 0,
             'effective_at' => $current->expires_at?->toDateTimeString(),
             'remaining_days' => $remainingDays,
+            'message' => '当前套餐到期后才能购买更低档套餐',
         ];
     }
 
     /**
-     * 套餐支付成功后生效。升级立即生效；续费从原到期时间顺延；旧 Token 包保留到自己的到期日。
+     * 套餐支付成功后生效。升级立即生效；续费从原到期时间顺延；
+     * 待生效套餐的续费必须继续顺延该套餐，不能误续当前套餐。
      */
     public function activateFromOrder(PaymentOrder $order): ?UserSubscription
     {
@@ -161,53 +248,40 @@ class SubscriptionService
 
         $plan = $order->plan_id ? Plan::query()->find($order->plan_id) : null;
         $days = max(1, (int) ($order->subscription_days ?: $plan?->duration_days ?: 30));
-        $changeType = $order->change_type ?: 'new';
 
-        return DB::transaction(function () use ($order, $plan, $days, $changeType) {
+        return DB::transaction(function () use ($order, $plan, $days) {
             $latest = $this->currentForUpdate($order->user_id);
-
-            if (! $latest && $changeType === 'renew') {
-                $changeType = 'new';
-            }
-
-            if ($changeType === 'upgrade' && $latest) {
-                $latest->forceFill([
-                    'status' => 'superseded',
-                    'superseded_at' => now(),
-                ])->save();
-            }
+            $queuedSame = $this->queuedForUpdate($order->user_id, (int) $order->plan_id);
 
             $legacyPlanOrder = (int) $order->token_quota === 0 && (int) $order->quota > 0;
             $tokenQuota = $legacyPlanOrder
                 ? (int) $order->quota
                 : (int) ($order->token_quota ?: $plan?->token_quota ?: 0);
             $bonusQuota = $legacyPlanOrder ? 0 : (int) $order->quota;
+            $user = User::query()->findOrFail($order->user_id);
 
-            // 续费不新建订阅，直接在原订阅上顺延，新 Token 包从原到期日开始。
-            if ($changeType === 'renew' && $latest) {
-                $start = $latest->expires_at->copy();
-                $expires = $start->copy()->addDays($days);
+            // 同一套餐已经在排队：本次付款继续顺延该队列，不能续到当前套餐上。
+            if ($queuedSame) {
+                return $this->extendSubscription($queuedSame, $days, $tokenQuota, $bonusQuota, 'renew', $order->id);
+            }
 
-                $latest->forceFill([
-                    'expires_at' => $expires,
-                    'token_quota' => (int) $latest->token_quota + $tokenQuota,
-                ])->save();
+            // 当前生效套餐就是同一套餐：从当前到期日顺延。
+            if ($latest && (int) $latest->plan_id === (int) $order->plan_id) {
+                return $this->extendSubscription($latest, $days, $tokenQuota, $bonusQuota, 'renew', $order->id);
+            }
 
-                if ($bonusQuota > 0) {
-                    User::query()->whereKey($latest->user_id)->increment('quota', $bonusQuota);
+            // 有当前套餐但买了不同套餐：按价格/排序判断升级，降级必须等当前套餐到期。
+            if ($latest) {
+                $currentPlan = $latest->plan;
+                $currentPrice = (float) ($currentPlan?->price_cny ?? $latest->price_cny);
+                if (! $plan || ! $this->isHigherPlan($plan, $currentPlan, $currentPrice)) {
+                    throw new \InvalidArgumentException('当前套餐未到期，不能购买更低档套餐');
                 }
 
-                $this->tokenGrants->grant(
-                    User::query()->findOrFail($latest->user_id),
-                    $tokenQuota,
-                    $start,
-                    $expires,
-                    $latest->id,
-                    'renew',
-                    $order->id
-                );
-
-                return $latest->fresh();
+                $latest->forceFill([
+                    'status' => 'superseded',
+                    'superseded_at' => now(),
+                ])->save();
             }
 
             $start = now();
@@ -225,10 +299,8 @@ class SubscriptionService
                 'starts_at' => $start,
                 'expires_at' => $expires,
                 'payment_order_id' => $order->id,
-                'previous_subscription_id' => $changeType === 'upgrade' ? $latest?->id : null,
+                'previous_subscription_id' => $latest?->id,
             ]);
-
-            $user = User::query()->findOrFail($order->user_id);
 
             if ($bonusQuota > 0) {
                 User::query()->whereKey($user->id)->increment('quota', $bonusQuota);
@@ -240,12 +312,47 @@ class SubscriptionService
                 $start,
                 $expires,
                 $subscription->id,
-                $changeType === 'upgrade' ? 'upgrade' : 'plan',
+                $latest ? 'upgrade' : 'plan',
                 $order->id
             );
 
             return $subscription;
         });
+    }
+
+    private function extendSubscription(
+        UserSubscription $subscription,
+        int $days,
+        int $tokenQuota,
+        int $bonusQuota,
+        string $source,
+        ?int $sourceId
+    ): UserSubscription {
+        $start = $subscription->expires_at && $subscription->expires_at->isFuture()
+            ? $subscription->expires_at->copy()
+            : now();
+        $expires = $start->copy()->addDays($days);
+
+        $subscription->forceFill([
+            'expires_at' => $expires,
+            'token_quota' => (int) $subscription->token_quota + $tokenQuota,
+        ])->save();
+
+        if ($bonusQuota > 0) {
+            User::query()->whereKey($subscription->user_id)->increment('quota', $bonusQuota);
+        }
+
+        $this->tokenGrants->grant(
+            User::query()->findOrFail($subscription->user_id),
+            $tokenQuota,
+            $start,
+            $expires,
+            $subscription->id,
+            $source,
+            $sourceId
+        );
+
+        return $subscription->fresh();
     }
 
     /**
@@ -258,7 +365,24 @@ class SubscriptionService
 
         return DB::transaction(function () use ($user, $plan, $days, $tokenQuota) {
             $latest = $this->currentForUpdate($user->id);
+            $queuedSame = $this->queuedForUpdate($user->id, (int) $plan->id);
+            $queuedOther = $this->queuedForUpdate($user->id);
             $changeType = 'new';
+
+            if ($queuedSame) {
+                return $this->extendSubscription(
+                    $queuedSame,
+                    $days,
+                    $tokenQuota,
+                    (int) $plan->quota,
+                    'admin',
+                    null
+                );
+            }
+
+            if ($queuedOther) {
+                throw new \InvalidArgumentException('该用户已有待生效套餐 '.$queuedOther->plan_name.'，请先取消后再发放');
+            }
 
             if ($latest) {
                 $currentPlan = $latest->plan;
@@ -281,29 +405,14 @@ class SubscriptionService
             }
 
             if ($changeType === 'renew' && $latest) {
-                $start = $latest->expires_at->copy();
-                $expires = $start->copy()->addDays($days);
-
-                $latest->forceFill([
-                    'expires_at' => $expires,
-                    'token_quota' => (int) $latest->token_quota + $tokenQuota,
-                ])->save();
-
-                if ((int) $plan->quota > 0) {
-                    User::query()->whereKey($user->id)->increment('quota', (int) $plan->quota);
-                }
-
-                $this->tokenGrants->grant(
-                    $user,
+                return $this->extendSubscription(
+                    $latest,
+                    $days,
                     $tokenQuota,
-                    $start,
-                    $expires,
-                    $latest->id,
+                    (int) $plan->quota,
                     'admin',
                     null
                 );
-
-                return $latest->fresh();
             }
 
             $start = now();
@@ -347,9 +456,25 @@ class SubscriptionService
         return UserSubscription::query()
             ->where('user_id', $userId)
             ->where('status', 'active')
+            ->where(fn ($query) => $query->whereNull('starts_at')->orWhere('starts_at', '<=', now()))
             ->where('expires_at', '>', now())
             ->orderByDesc('expires_at')
             ->orderByDesc('id')
+            ->lockForUpdate()
+            ->first();
+    }
+
+    private function queuedForUpdate(int $userId, ?int $planId = null): ?UserSubscription
+    {
+        return UserSubscription::query()
+            ->where('user_id', $userId)
+            ->where('status', 'active')
+            ->when($planId, fn ($query) => $query->where('plan_id', $planId))
+            ->whereNotNull('starts_at')
+            ->where('starts_at', '>', now())
+            ->where('expires_at', '>', now())
+            ->orderBy('starts_at')
+            ->orderBy('id')
             ->lockForUpdate()
             ->first();
     }

@@ -3330,6 +3330,15 @@ a {
     background: #16a34a;
 }
 
+.plan-badge.queued {
+    background: #d97706;
+}
+
+.plans-current .plans-next {
+    color: #b45309;
+    font-weight: 600;
+}
+
 .plan-head h3 {
     margin: 2px 0 6px;
     font-size: 21px;

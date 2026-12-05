@@ -4,7 +4,10 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\PaymentOrder;
+use App\Models\TokenGrant;
+use App\Models\UserSubscription;
 use App\Services\PaymentService;
+use App\Services\TokenGrantService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
@@ -269,7 +272,34 @@ class PaymentController extends Controller
             }
         }
 
-        return view('payment.return', ['order' => $order]);
+        $planSubscription = null;
+        $planGrant = null;
+
+        if ($order && $order->status === 'delivered' && $order->order_type === 'plan') {
+            $planSubscription = UserSubscription::query()
+                ->where('user_id', $order->user_id)
+                ->where('plan_id', $order->plan_id)
+                ->where('status', 'active')
+                ->where('expires_at', '>', now())
+                ->orderByDesc('expires_at')
+                ->first();
+
+            if ($planSubscription) {
+                app(TokenGrantService::class)->reconcile($planSubscription);
+            }
+
+            $planGrant = TokenGrant::query()
+                ->where('source_id', $order->id)
+                ->whereIn('source', ['plan', 'renew', 'upgrade', 'reconcile'])
+                ->orderByDesc('id')
+                ->first();
+        }
+
+        return view('payment.return', [
+            'order' => $order,
+            'planSubscription' => $planSubscription,
+            'planGrant' => $planGrant,
+        ]);
     }
 
     public function simulate(PaymentOrder $order): JsonResponse
