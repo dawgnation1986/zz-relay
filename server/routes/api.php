@@ -25,6 +25,7 @@ use App\Http\Controllers\Api\SubscriptionController;
 use App\Http\Controllers\Api\TokenController;
 use App\Http\Controllers\Api\UsageController;
 use App\Http\Controllers\Api\UserController;
+use App\Http\Controllers\Api\WalletController;
 use Illuminate\Support\Facades\Route;
 
 Route::get('public/pricing', [PriceController::class, 'publicIndex']);
@@ -74,6 +75,7 @@ Route::middleware('api.auth')->group(function () {
     Route::post('redeem', [CodeController::class, 'redeem']);
     Route::get('points/transactions', [PointsController::class, 'transactions']);
     Route::post('points/convert', [PointsController::class, 'convert']);
+    Route::get('wallet/transactions', [WalletController::class, 'transactions']);
     Route::get('recharge/options', [PaymentController::class, 'options']);
     Route::get('recharge/orders', [PaymentController::class, 'orders']);
     Route::post('recharge/orders', [PaymentController::class, 'create']);

@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\RedemptionCode;
 use App\Models\User;
 use App\Services\PointsService;
+use App\Services\WalletService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -80,7 +81,7 @@ class CodeController extends Controller
         return response()->json(['message' => '兑换码已删除']);
     }
 
-    public function redeem(Request $request, PointsService $points): JsonResponse
+    public function redeem(Request $request, PointsService $points, WalletService $wallet): JsonResponse
     {
         $data = $request->validate([
             'code' => ['required', 'string', 'max:40'],
@@ -107,9 +108,27 @@ class CodeController extends Controller
 
             $rewardType = $code->reward_type ?: 'balance';
             if ($rewardType === 'points') {
-                $points->grant($user, (int) $code->quota, 'redeem', '兑换码 '.$code->code, null);
+                $points->grant(
+                    $user,
+                    (int) $code->quota,
+                    'redeem',
+                    '兑换码 '.$code->code,
+                    null,
+                    'redeem:'.$code->id.':points',
+                    'redemption_code',
+                    $code->id
+                );
             } else {
-                User::query()->whereKey($user->id)->increment('quota', (int) $code->quota);
+                $wallet->credit(
+                    $user,
+                    (int) $code->quota,
+                    'redeem',
+                    'redemption_code',
+                    $code->id,
+                    '兑换码 '.$code->code,
+                    null,
+                    'redeem:'.$code->id.':balance'
+                );
             }
 
             return ['ok' => true, 'quota' => (int) $code->quota, 'reward_type' => $rewardType];
@@ -125,7 +144,7 @@ class CodeController extends Controller
 
         return response()->json([
             'message' => $isPoints
-                ? '兑换成功，获得 '.number_format($result['quota']).' 奇点'
+                ? '兑换成功，获得 '.number_format($result['quota']).' 额度'
                 : '兑换成功，余额增加 '.number_format($result['quota']).' 内部额度',
             'reward_type' => $result['reward_type'] ?? 'balance',
             'points' => (int) $fresh->points,

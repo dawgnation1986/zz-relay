@@ -11,8 +11,10 @@ use App\Models\User;
 use App\Services\InviteService;
 use App\Services\MailConfigService;
 use App\Services\SubscriptionService;
+use App\Services\WalletService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
@@ -55,11 +57,12 @@ class AuthController extends Controller
             'token' => $token,
             'user' => $user->toPublicArray(),
             'quota_per_usd' => Setting::quotaPerUsd(),
+            'quota_per_cny' => max(1, (int) Setting::get('payment_quota_per_cny', 70000)),
             'pricing_mode' => (string) Setting::get('pricing_mode', 'USER'),
         ]);
     }
 
-    public function register(Request $request): JsonResponse
+    public function register(Request $request, WalletService $wallet): JsonResponse
     {
         if ((string) Setting::get('registration_enabled', '1') !== '1') {
             return response()->json(['message' => '当前站点已关闭注册'], 403);
@@ -80,18 +83,36 @@ class AuthController extends Controller
 
         $verification = Str::random(48);
 
-        $user = User::query()->create([
-            'username' => $data['username'],
-            'email' => $data['email'] ?? null,
-            'password' => $data['password'],
-            'role' => 'user',
-            'group' => 'default',
-            'quota' => (int) Setting::get('default_quota', 500000),
-            'status' => true,
-            'invite_code' => InviteService::uniqueCode(),
-            'invited_by' => $inviter?->id,
-            'email_verification_token' => ! empty($data['email']) ? hash('sha256', $verification) : null,
-        ]);
+        $user = DB::transaction(function () use ($data, $inviter, $verification, $wallet) {
+            $user = User::query()->create([
+                'username' => $data['username'],
+                'email' => $data['email'] ?? null,
+                'password' => $data['password'],
+                'role' => 'user',
+                'group' => 'default',
+                'quota' => 0,
+                'status' => true,
+                'invite_code' => InviteService::uniqueCode(),
+                'invited_by' => $inviter?->id,
+                'email_verification_token' => ! empty($data['email']) ? hash('sha256', $verification) : null,
+            ]);
+
+            $defaultQuota = max(0, (int) Setting::get('default_quota', 500000));
+            if ($defaultQuota > 0) {
+                $wallet->credit(
+                    $user,
+                    $defaultQuota,
+                    'signup',
+                    'registration',
+                    null,
+                    '注册赠送余额',
+                    null,
+                    'signup:'.$user->id
+                );
+            }
+
+            return $user;
+        });
 
         try {
             InviteService::grant($user, $inviter);
@@ -110,6 +131,7 @@ class AuthController extends Controller
             'token' => $token,
             'user' => $user->toPublicArray(),
             'quota_per_usd' => Setting::quotaPerUsd(),
+            'quota_per_cny' => max(1, (int) Setting::get('payment_quota_per_cny', 70000)),
             'pricing_mode' => (string) Setting::get('pricing_mode', 'USER'),
         ], 201);
     }

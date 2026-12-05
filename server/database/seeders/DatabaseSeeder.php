@@ -43,7 +43,7 @@ class DatabaseSeeder extends Seeder
             'registration_enabled' => '1',
             'default_quota' => '500000',
             'quota_per_usd' => '500000',
-            'announcement' => '欢迎使用，注册即送 50 万奇点体验额度。',
+            'announcement' => '欢迎使用，注册即送 50 万额度体验。',
             'allow_user_create_token' => '1',
         ];
 

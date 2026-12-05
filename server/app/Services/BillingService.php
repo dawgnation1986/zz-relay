@@ -3,18 +3,21 @@
 namespace App\Services;
 
 use App\Models\ModelPrice;
-use App\Models\PointTransaction;
 use App\Models\RelayLog;
 use App\Models\Setting;
 use App\Models\Token;
 use App\Models\User;
 use App\Models\UserSubscription;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 
 class BillingService
 {
-    public function __construct(private readonly TokenGrantService $tokenGrants)
-    {
+    public function __construct(
+        private readonly TokenGrantService $tokenGrants,
+        private readonly WalletService $wallet,
+        private readonly PointsService $points
+    ) {
     }
 
     public function calculate(ModelPrice $price, int $promptTokens, int $completionTokens): int
@@ -39,7 +42,7 @@ class BillingService
 
         $planBalance = $this->tokenGrants->available($user);
         if ((int) $user->quota <= 0 && $planBalance <= 0 && (int) $user->points <= 0) {
-            return '账户余额、套餐余额和奇点均已用完，请先充值、兑换或购买套餐';
+            return '账户余额、套餐余额和额度均已用完，请先充值、转入或购买套餐';
         }
 
         if (! $token->unlimited && $token->quota_limit !== null && (int) $token->used_quota >= (int) $token->quota_limit) {
@@ -59,11 +62,11 @@ class BillingService
      *   billing_source: string, billing_priority: string
      * }
      */
-    public function charge(User $user, Token $token, int $cost, int $totalTokens = 0): array
+    public function charge(User $user, Token $token, int $cost, int $totalTokens = 0, ?string $idempotencyKey = null): array
     {
         $cost = max(0, $cost);
 
-        return DB::transaction(function () use ($user, $token, $cost) {
+        return DB::transaction(function () use ($user, $token, $cost, $idempotencyKey) {
             $fresh = User::query()->whereKey($user->id)->lockForUpdate()->firstOrFail();
             $priority = ($fresh->billing_priority === 'points') ? 'points' : 'balance';
             $availableQuota = max(0, (int) $fresh->quota);
@@ -109,24 +112,37 @@ class BillingService
 
             $quotaCharged = min($quotaCharged, $availableQuota);
             $pointsCharged = min($pointsCharged, $availablePoints);
+            $idempotencyKey = $idempotencyKey ?: 'consume:'.Str::uuid();
+
+            if ($quotaCharged > 0) {
+                $this->wallet->debit(
+                    $fresh,
+                    $quotaCharged,
+                    'consume',
+                    'api',
+                    $token->id,
+                    'API 调用扣费',
+                    null,
+                    $idempotencyKey.':balance',
+                    ['token_id' => $token->id, 'quota_cost' => $cost]
+                );
+            }
+
+            if ($pointsCharged > 0) {
+                $this->points->spend(
+                    $fresh,
+                    $pointsCharged,
+                    'API 调用扣费',
+                    $idempotencyKey.':points',
+                    $token->id
+                );
+            }
 
             User::query()->whereKey($fresh->id)->update([
-                'quota' => DB::raw('quota - '.(int) $quotaCharged),
-                'points' => DB::raw('points - '.(int) $pointsCharged),
                 'used_quota' => DB::raw('used_quota + '.(int) $cost),
                 'points_used' => DB::raw('points_used + '.(int) $pointsCharged),
                 'token_used' => DB::raw('token_used + '.(int) $planUsed),
             ]);
-
-            if ($pointsCharged > 0) {
-                PointTransaction::query()->create([
-                    'user_id' => $fresh->id,
-                    'type' => 'consume',
-                    'amount' => -1 * $pointsCharged,
-                    'balance_after' => max(0, (int) $availablePoints - $pointsCharged),
-                    'remark' => 'API 调用扣费',
-                ]);
-            }
 
             Token::query()->whereKey($token->id)->update([
                 'used_quota' => DB::raw('used_quota + '.(int) $cost),

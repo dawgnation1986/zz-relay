@@ -6,6 +6,7 @@ use App\Models\TokenGrant;
 use App\Models\User;
 use App\Models\UserSubscription;
 use Carbon\CarbonInterface;
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 
 class TokenGrantService
@@ -48,7 +49,8 @@ class TokenGrantService
         ?CarbonInterface $expiresAt,
         ?int $subscriptionId = null,
         string $source = 'plan',
-        ?int $sourceId = null
+        ?int $sourceId = null,
+        ?string $idempotencyKey = null
     ): ?TokenGrant {
         $amount = max(0, $amount);
 
@@ -56,16 +58,145 @@ class TokenGrantService
             return null;
         }
 
-        return TokenGrant::query()->create([
-            'user_id' => $user->id,
-            'subscription_id' => $subscriptionId,
-            'source' => $source,
-            'source_id' => $sourceId,
-            'amount' => $amount,
-            'remaining' => $amount,
-            'starts_at' => $startsAt,
-            'expires_at' => $expiresAt,
-        ]);
+        if ($idempotencyKey) {
+            $existing = TokenGrant::query()->where('idempotency_key', $idempotencyKey)->first();
+            if ($existing) {
+                if ((int) $existing->user_id !== (int) $user->id) {
+                    throw new \RuntimeException('幂等键已被其他用户占用');
+                }
+
+                return $existing;
+            }
+        }
+
+        try {
+            return TokenGrant::query()->create([
+                'user_id' => $user->id,
+                'subscription_id' => $subscriptionId,
+                'source' => $source,
+                'source_id' => $sourceId,
+                'idempotency_key' => $idempotencyKey,
+                'amount' => $amount,
+                'remaining' => $amount,
+                'starts_at' => $startsAt,
+                'expires_at' => $expiresAt,
+            ]);
+        } catch (QueryException $e) {
+            if ($idempotencyKey) {
+                $existing = TokenGrant::query()->where('idempotency_key', $idempotencyKey)->first();
+                if ($existing) {
+                    return $existing;
+                }
+            }
+
+            throw $e;
+        }
+    }
+
+    /**
+     * 单笔订阅下尚未过期的剩余套餐余额，包含后续周期。升级抵扣用它计算剩余价值。
+     */
+    public function remainingForSubscription(UserSubscription $subscription): int
+    {
+        return (int) TokenGrant::query()
+            ->where('subscription_id', $subscription->id)
+            ->where('remaining', '>', 0)
+            ->where(fn ($query) => $query->whereNull('expires_at')->orWhere('expires_at', '>', now()))
+            ->sum('remaining');
+    }
+
+    /**
+     * 当前已经生效、可立即使用的订阅余额。
+     */
+    public function availableForSubscription(UserSubscription $subscription): int
+    {
+        return (int) TokenGrant::query()
+            ->where('subscription_id', $subscription->id)
+            ->where('remaining', '>', 0)
+            ->where(fn ($query) => $query->whereNull('starts_at')->orWhere('starts_at', '<=', now()))
+            ->where(fn ($query) => $query->whereNull('expires_at')->orWhere('expires_at', '>', now()))
+            ->sum('remaining');
+    }
+
+    /**
+     * 升级或取消时，旧套餐剩余发放作废。作废金额保留在发放台账里，便于对账。
+     */
+    public function forfeitSubscription(UserSubscription $subscription, string $reason): int
+    {
+        return DB::transaction(function () use ($subscription, $reason) {
+            $grants = TokenGrant::query()
+                ->where('subscription_id', $subscription->id)
+                ->where('remaining', '>', 0)
+                ->lockForUpdate()
+                ->get();
+
+            $total = 0;
+            foreach ($grants as $grant) {
+                $remaining = (int) $grant->remaining;
+                $total += $remaining;
+                $grant->forceFill([
+                    'remaining' => 0,
+                    'forfeited_amount' => (int) $grant->forfeited_amount + $remaining,
+                    'forfeited_at' => now(),
+                    'forfeit_reason' => mb_substr($reason, 0, 120),
+                ])->save();
+            }
+
+            return $total;
+        });
+    }
+
+    /**
+     * 用户侧套餐余额明细：本期、下一期与全部发放周期。
+     */
+    public function breakdown(User $user, ?int $subscriptionId = null): array
+    {
+        $query = TokenGrant::query()
+            ->where('user_id', $user->id)
+            ->where('amount', '>', 0)
+            ->when($subscriptionId, fn ($query) => $query->where('subscription_id', $subscriptionId))
+            ->orderBy('starts_at')
+            ->orderBy('id');
+
+        $grants = $query->get();
+        $now = now();
+
+        $periods = $grants->map(function (TokenGrant $grant) use ($now) {
+            $status = 'active';
+            if ($grant->forfeited_at) {
+                $status = 'forfeited';
+            } elseif ($grant->expires_at && $grant->expires_at->isPast()) {
+                $status = 'expired';
+            } elseif ($grant->starts_at && $grant->starts_at->isFuture()) {
+                $status = 'queued';
+            }
+
+            return [
+                'id' => $grant->id,
+                'subscription_id' => $grant->subscription_id,
+                'amount' => (int) $grant->amount,
+                'used' => max(0, (int) $grant->amount - (int) $grant->remaining - (int) $grant->forfeited_amount),
+                'remaining' => (int) $grant->remaining,
+                'forfeited_amount' => (int) $grant->forfeited_amount,
+                'starts_at' => $grant->starts_at?->toDateTimeString(),
+                'expires_at' => $grant->expires_at?->toDateTimeString(),
+                'status' => $status,
+                'forfeit_reason' => $grant->forfeit_reason,
+            ];
+        })->values()->all();
+
+        $current = collect($periods)->first(fn ($item) => $item['status'] === 'active' && $item['remaining'] > 0);
+        $next = collect($periods)->first(fn ($item) => $item['status'] === 'queued' && $item['remaining'] > 0);
+
+        return [
+            'available' => (int) collect($periods)->where('status', 'active')->sum('remaining'),
+            'issued' => (int) collect($periods)->sum('amount'),
+            'used' => (int) collect($periods)->sum('used'),
+            'remaining' => (int) collect($periods)->whereIn('status', ['active', 'queued'])->sum('remaining'),
+            'current' => $current,
+            'next' => $next,
+            'periods' => $periods,
+        ];
     }
 
     /**
@@ -133,7 +264,8 @@ class TokenGrantService
                     $periodEnd->copy(),
                     $subscription->id,
                     'reconcile',
-                    $subscription->payment_order_id
+                    $subscription->payment_order_id,
+                    'reconcile:sub:'.$subscription->id.':start:'.$cursor->getTimestamp()
                 );
 
                 if ($grant) {

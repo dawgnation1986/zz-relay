@@ -14,6 +14,10 @@ use Illuminate\Support\Str;
 
 class PaymentService
 {
+    public function __construct(private readonly WalletService $wallet)
+    {
+    }
+
     private const DEFAULTS = [
         'payment_enabled' => '0',
         'payment_gateway' => 'https://pay.cyru.cn',
@@ -309,7 +313,7 @@ class PaymentService
     {
         $subject = match ($order->order_type ?: 'recharge') {
             'plan' => (($order->plan_name ?: '订阅套餐').' 月付'),
-            'points' => '奇点充值',
+            'points' => '额度充值',
             default => '余额充值',
         };
 
@@ -408,9 +412,31 @@ class PaymentService
                     }
                 } elseif ($orderType === 'points') {
                     $target = User::query()->findOrFail($fresh->user_id);
-                    app(PointsService::class)->grant($target, (int) $fresh->points_amount, 'purchase', '在线购买奇点');
+                    app(PointsService::class)->grant(
+                        $target,
+                        (int) $fresh->points_amount,
+                        'purchase',
+                        '在线购买额度',
+                        null,
+                        'payment:'.$fresh->id.':points',
+                        'payment_order',
+                        $fresh->id,
+                        ['order_no' => $fresh->order_no]
+                    );
                 } else {
-                    User::query()->whereKey($fresh->user_id)->increment('quota', (int) $fresh->quota);
+                    $target = User::query()->findOrFail($fresh->user_id);
+                    $this->wallet->credit(
+                        $target,
+                        (int) $fresh->quota,
+                        'recharge',
+                        'payment_order',
+                        $fresh->id,
+                        '在线充值到账',
+                        null,
+                        'payment:'.$fresh->id.':balance',
+                        ['order_no' => $fresh->order_no, 'currency' => $fresh->currency],
+                        $fresh->currency
+                    );
                 }
 
                 $fresh->forceFill([

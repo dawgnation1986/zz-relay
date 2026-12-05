@@ -12,9 +12,11 @@ use App\Models\RelayLog;
 use App\Models\Token;
 use App\Models\TokenGrant;
 use App\Models\User;
+use App\Models\WalletTransaction;
 use App\Services\InviteService;
 use App\Services\PointsService;
 use App\Services\SubscriptionService;
+use App\Services\WalletService;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -85,7 +87,7 @@ class UserController extends Controller
         ]);
     }
 
-    public function store(Request $request): JsonResponse
+    public function store(Request $request, WalletService $wallet, PointsService $points): JsonResponse
     {
         $data = $request->validate([
             'username' => ['required', 'string', 'min:3', 'max:24', 'regex:/^[A-Za-z0-9_\-]+$/', 'unique:users,username'],
@@ -99,20 +101,52 @@ class UserController extends Controller
             'status' => ['nullable', 'boolean'],
         ]);
 
-        $user = User::query()->create([
-            'username' => $data['username'],
-            'email' => $data['email'] ?? null,
-            'password' => $data['password'],
-            'role' => $data['role'],
-            'group' => $data['group'] ?? 'default',
-            'quota' => (int) ($data['quota'] ?? 0),
-            'points' => (int) ($data['points'] ?? 0),
-            'billing_priority' => in_array(($data['billing_priority'] ?? 'balance'), ['points'], true) ? 'points' : 'balance',
-            'status' => $data['status'] ?? true,
-            'invite_code' => InviteService::uniqueCode(),
-        ]);
+        $user = DB::transaction(function () use ($data, $wallet, $points) {
+            $user = User::query()->create([
+                'username' => $data['username'],
+                'email' => $data['email'] ?? null,
+                'password' => $data['password'],
+                'role' => $data['role'],
+                'group' => $data['group'] ?? 'default',
+                'quota' => 0,
+                'points' => 0,
+                'billing_priority' => in_array(($data['billing_priority'] ?? 'balance'), ['points'], true) ? 'points' : 'balance',
+                'status' => $data['status'] ?? true,
+                'invite_code' => InviteService::uniqueCode(),
+            ]);
 
-        return response()->json(['data' => $user->toPublicArray(), 'message' => '用户已创建'], 201);
+            $operatorId = request()->attributes->get('auth_user')?->id;
+            $initialQuota = (int) ($data['quota'] ?? 0);
+            if ($initialQuota > 0) {
+                $wallet->credit(
+                    $user,
+                    $initialQuota,
+                    'admin',
+                    'admin_user_create',
+                    null,
+                    '创建用户初始余额',
+                    $operatorId,
+                    'user:'.$user->id.':initial_balance'
+                );
+            }
+
+            $initialPoints = (int) ($data['points'] ?? 0);
+            if ($initialPoints > 0) {
+                $points->grant(
+                    $user,
+                    $initialPoints,
+                    'admin',
+                    '创建用户初始额度',
+                    $operatorId,
+                    'user:'.$user->id.':initial_points',
+                    'admin_user_create'
+                );
+            }
+
+            return $user;
+        });
+
+        return response()->json(['data' => $user->fresh()->toPublicArray(), 'message' => '用户已创建'], 201);
     }
 
     public function show(User $user): JsonResponse
@@ -209,6 +243,14 @@ class UserController extends Controller
             ->get()
             ->map->toApiArray();
 
+        $walletTransactions = WalletTransaction::query()
+            ->with('operator')
+            ->where('user_id', $user->id)
+            ->orderByDesc('id')
+            ->limit(50)
+            ->get()
+            ->map->toApiArray();
+
         $tokenGrants = TokenGrant::query()
             ->where('user_id', $user->id)
             ->orderByDesc('id')
@@ -220,11 +262,16 @@ class UserController extends Controller
                 'source' => $grant->source,
                 'amount' => (int) $grant->amount,
                 'remaining' => (int) $grant->remaining,
+                'forfeited_amount' => (int) $grant->forfeited_amount,
+                'forfeit_reason' => $grant->forfeit_reason,
+                'forfeited_at' => $grant->forfeited_at?->toDateTimeString(),
                 'starts_at' => $grant->starts_at?->toDateTimeString(),
                 'expires_at' => $grant->expires_at?->toDateTimeString(),
-                'status' => $grant->expires_at && $grant->expires_at->isPast()
-                    ? 'expired'
-                    : ($grant->starts_at && $grant->starts_at->isFuture() ? 'queued' : 'active'),
+                'status' => $grant->forfeited_at
+                    ? 'forfeited'
+                    : ($grant->expires_at && $grant->expires_at->isPast()
+                        ? 'expired'
+                        : ($grant->starts_at && $grant->starts_at->isFuture() ? 'queued' : 'active')),
                 'created_at' => $grant->created_at?->toDateTimeString(),
             ]);
 
@@ -264,6 +311,7 @@ class UserController extends Controller
                 'subscriptions' => $subscriptions,
                 'token_grants' => $tokenGrants,
                 'point_transactions' => $pointTransactions,
+                'wallet_transactions' => $walletTransactions,
                 'wallet' => [
                     'quota' => (int) $user->quota,
                     'balance' => (int) $user->quota,
@@ -288,7 +336,7 @@ class UserController extends Controller
         return substr($key, 0, 8).'****'.substr($key, -4);
     }
 
-    public function update(Request $request, User $user): JsonResponse
+    public function update(Request $request, User $user, WalletService $wallet, PointsService $points): JsonResponse
     {
         $data = $request->validate([
             'email' => ['nullable', 'email', 'max:120', Rule::unique('users', 'email')->ignore($user->id)],
@@ -311,21 +359,55 @@ class UserController extends Controller
             return response()->json(['message' => '不能禁用自己'], 422);
         }
 
-        foreach (['email', 'password', 'role', 'group', 'quota', 'points'] as $field) {
-            if (array_key_exists($field, $data) && $data[$field] !== null) {
-                $user->{$field} = $data[$field];
+        DB::transaction(function () use ($user, $data, $me, $wallet, $points) {
+            $fresh = User::query()->whereKey($user->id)->lockForUpdate()->firstOrFail();
+
+            foreach (['email', 'password', 'role', 'group'] as $field) {
+                if (array_key_exists($field, $data) && $data[$field] !== null) {
+                    $fresh->{$field} = $data[$field];
+                }
             }
-        }
 
-        if (array_key_exists('billing_priority', $data) && $data['billing_priority'] !== null) {
-            $user->billing_priority = $data['billing_priority'] === 'points' ? 'points' : 'balance';
-        }
+            if (array_key_exists('billing_priority', $data) && $data['billing_priority'] !== null) {
+                $fresh->billing_priority = $data['billing_priority'] === 'points' ? 'points' : 'balance';
+            }
 
-        if (array_key_exists('status', $data) && $data['status'] !== null) {
-            $user->status = filter_var($data['status'], FILTER_VALIDATE_BOOLEAN);
-        }
+            if (array_key_exists('status', $data) && $data['status'] !== null) {
+                $fresh->status = filter_var($data['status'], FILTER_VALIDATE_BOOLEAN);
+            }
 
-        $user->save();
+            $fresh->save();
+
+            if (array_key_exists('quota', $data) && $data['quota'] !== null) {
+                $target = max(0, (int) $data['quota']);
+                $delta = $target - (int) $fresh->quota;
+                if ($delta !== 0) {
+                    $wallet->adjust(
+                        $fresh,
+                        $delta,
+                        'admin_user_update',
+                        '后台编辑用户余额',
+                        $me->id
+                    );
+                }
+            }
+
+            if (array_key_exists('points', $data) && $data['points'] !== null) {
+                $target = max(0, (int) $data['points']);
+                $delta = $target - (int) $fresh->points;
+                if ($delta !== 0) {
+                    $points->grant(
+                        $fresh,
+                        $delta,
+                        'admin',
+                        '后台编辑用户额度',
+                        $me->id,
+                        null,
+                        'admin_user_update'
+                    );
+                }
+            }
+        });
 
         return response()->json(['data' => $user->fresh()->toPublicArray(), 'message' => '用户已更新']);
     }
@@ -347,19 +429,28 @@ class UserController extends Controller
         return response()->json(['message' => '用户已删除']);
     }
 
-    public function adjustQuota(Request $request, User $user): JsonResponse
+    public function adjustQuota(Request $request, User $user, WalletService $wallet): JsonResponse
     {
         $data = $request->validate([
             'delta' => ['required', 'integer'],
         ]);
 
-        $quota = max(0, (int) $user->quota + (int) $data['delta']);
-        $user->forceFill(['quota' => $quota])->save();
+        try {
+            $wallet->adjust(
+                $user,
+                (int) $data['delta'],
+                'admin_quota',
+                '后台调整内部额度',
+                $request->attributes->get('auth_user')->id
+            );
+        } catch (\InvalidArgumentException $e) {
+            return response()->json(['message' => $e->getMessage()], 422);
+        }
 
         return response()->json(['data' => $user->fresh()->toPublicArray(), 'message' => '额度已调整']);
     }
 
-    public function adjustBalance(Request $request, User $user): JsonResponse
+    public function adjustBalance(Request $request, User $user, WalletService $wallet): JsonResponse
     {
         $data = $request->validate([
             'amount' => ['required', 'numeric', 'min:-1000000', 'max:1000000'],
@@ -372,18 +463,28 @@ class UserController extends Controller
             ? max(1, (int) Setting::quotaPerUsd())
             : max(1, (int) Setting::get('payment_quota_per_cny', 70000));
         $delta = (int) round((float) $data['amount'] * $rate);
-        $quota = (int) $user->quota + $delta;
 
-        if ($quota < 0) {
-            return response()->json(['message' => '扣减后余额不能为负数'], 422);
+        try {
+            $wallet->adjust(
+                $user,
+                $delta,
+                'admin_balance',
+                $data['remark'] ?? '后台调整账户余额',
+                $request->attributes->get('auth_user')->id,
+                null,
+                ['input_amount' => (float) $data['amount'], 'input_currency' => $currency, 'rate' => $rate],
+                $currency
+            );
+        } catch (\InvalidArgumentException $e) {
+            return response()->json(['message' => $e->getMessage()], 422);
         }
 
-        $user->forceFill(['quota' => $quota])->save();
+        $fresh = $user->fresh();
 
         return response()->json([
-            'data' => array_merge($user->fresh()->toPublicArray(), [
+            'data' => array_merge($fresh->toPublicArray(), [
                 'wallet' => [
-                    'quota' => (int) $user->fresh()->quota,
+                    'quota' => (int) $fresh->quota,
                     'quota_per_usd' => Setting::quotaPerUsd(),
                     'quota_per_cny' => max(1, (int) Setting::get('payment_quota_per_cny', 70000)),
                 ],
@@ -393,7 +494,7 @@ class UserController extends Controller
                 'currency' => $currency,
                 'amount' => (float) $data['amount'],
                 'delta_quota' => $delta,
-                'quota' => $quota,
+                'quota' => (int) $fresh->quota,
             ],
         ]);
     }
@@ -413,7 +514,7 @@ class UserController extends Controller
 
         return response()->json([
             'data' => $user->fresh()->toPublicArray(),
-            'message' => '奇点已调整',
+            'message' => '额度已调整',
         ]);
     }
 
@@ -462,13 +563,13 @@ class UserController extends Controller
         }
 
         DB::transaction(function () use ($subscription) {
+            app(\App\Services\TokenGrantService::class)->forfeitSubscription($subscription, 'subscription_cancelled');
+
             $subscription->forceFill([
                 'status' => 'cancelled',
                 'expires_at' => now(),
                 'superseded_at' => now(),
             ])->save();
-
-            $subscription->tokenGrants()->update(['remaining' => 0]);
         });
 
         return response()->json(['message' => '订阅已取消']);

@@ -10,3 +10,4 @@ Artisan::command('inspire', function () {
 
 Schedule::command('channels:health')->everyTenMinutes()->withoutOverlapping();
 Schedule::command('subscriptions:remind')->dailyAt('09:00')->withoutOverlapping();
+Schedule::command('subscriptions:reconcile --audit')->dailyAt('03:10')->withoutOverlapping();
