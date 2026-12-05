@@ -59,6 +59,21 @@
         return Number(n || 0).toLocaleString('en-US');
     }
 
+    const LOCAL_HOSTS = ['127.0.0.1', 'localhost', '::1', '[::1]'];
+
+    /**
+     * 原版本地开发时，PHP worker 使用 18081-18086。
+     * 用户从 worker 端口打开控制台时，接入地址应回到公开的 8000。
+     */
+    function publicWebOrigin() {
+        if (!LOCAL_HOSTS.includes(location.hostname)) return location.origin;
+        const port = Number(location.port || (location.protocol === 'https:' ? 443 : 80));
+        if (port >= 18081 && port <= 18086) {
+            return location.protocol + '//' + location.hostname + ':8000';
+        }
+        return location.origin;
+    }
+
     function formatAmount(prefix, value) {
         const number = Number(value || 0);
         if (number === 0) return prefix + '0';
@@ -755,7 +770,7 @@
             let chart = null;
             const isAdmin = computed(() => state.user && state.user.role === 'admin');
             const adminView = computed(() => siteMode && isAdmin.value);
-            const baseUrl = computed(() => location.origin + '/v1');
+            const baseUrl = computed(() => publicWebOrigin() + '/v1');
 
             function balanceText(value, currency) {
                 const num = Number(value || 0);
@@ -2968,7 +2983,7 @@
             const summary = reactive({ model_count: 0, provider_count: 0, calls_total: 0, token_count: 0 });
             const search = ref('');
             const type = ref('all');
-            const baseUrl = location.origin + '/v1';
+            const baseUrl = publicWebOrigin() + '/v1';
 
             const typeLabels = { chat: '对话', embedding: '向量', image: '图像' };
             const typeClasses = { chat: 'catalog-type-chat', embedding: 'catalog-type-embedding', image: 'catalog-type-image' };
@@ -5758,7 +5773,7 @@ export ANTHROPIC_AUTH_TOKEN=sk-你的令牌</pre>
             </div>
         </div>`,
         setup() {
-            const origin = location.origin;
+            const origin = publicWebOrigin();
             const baseUrl = origin + '/v1';
             const lang = ref('curl');
 
