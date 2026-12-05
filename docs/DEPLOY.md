@@ -1,21 +1,43 @@
 # 云服务器部署
 
-当前项目没有网页安装器。首次访问只会打开官网，不会自动创建数据库或管理员；部署需要在服务器上执行一次初始化命令。这样避免把写 `.env`、建库、建管理员这种高权限操作暴露在公网。
+项目支持两种首次初始化方式：共享虚拟主机优先用网页安装器（`server/public/install/`，不需要 SSH 或 Composer 命令），有 SSH 的服务器也可以用 CLI。网页安装器只在没有 `storage/app/install.lock` 时可用，安装完成后自动锁定。
 
 ## 一、环境
 
-- PHP 8.2+：`pdo_sqlite`、`curl`、`mbstring`、`openssl`、`fileinfo`
+- PHP 8.2+：`pdo_sqlite` 或 `pdo_mysql`、`curl`、`mbstring`、`openssl`、`fileinfo`、`session`、`json`
+- GD 图像库：可选；后台“自动生成电子收据”需要
 - Node.js 18+：仅 `start.bat` 本地并发启动和 Realtime WebSocket 转发需要；生产环境普通 HTTP 中转可以不用
 - Nginx 或 Apache（推荐 Nginx）
-- 可写目录：`server/storage`、`server/bootstrap/cache`、`server/database`
+- 可写目录：`server/storage`、`server/bootstrap/cache`、`server/database`、`server/public/invoices`
+- 部署包已内置 `server/vendor`；源码包需要自行执行 `composer install`
 
-## 二、上传与初始化
+## 二、上传与初始化（二选一）
 
-把整个项目上传到服务器，例如 `/var/www/zhongzhuan`。
+把整个项目上传到服务器，例如 `/var/www/zhongzhuan`，并确保网站根目录指向 `server/public`。
+
+### 方式 A：网页安装器（共享虚拟主机，推荐）
+
+1. 浏览器打开 `https://你的域名/install/`。Apache 会读取目录内的 `.htaccess`；Nginx 需要 `index index.php;`，并保证 `/install/` 能正常执行 PHP。
+2. 部署包已预置 `server/storage/app/install.key`，用主机文件管理器打开并复制其中的随机字符串。源码包没有这个文件时，手动新建 `server/storage/app/install.key`，内容填一段随机字符串。
+3. 填写站点名称、站点地址、数据库类型和管理员账号：
+   - SQLite：自动使用 `server/database/relay.sqlite`，适合单机或小流量。
+   - MySQL / MariaDB：填主机、端口、空数据库名、用户名和密码；安装器会先测试连接，库里有表会拒绝覆盖。
+4. 提交后安装器在当前 PHP 进程内执行 `migrate --force --seed`，创建管理员，写入站点名称，并生成 `server/storage/app/install.lock`。
+5. 安装成功后进入 `/_admin/` 后台；安装密钥会失效并尝试自动删除。
+
+安装器的安全限制：
+
+- `server/.env` 已存在且没有 `server/storage/app/install.in-progress` 时返回 403，避免覆盖已有站点。
+- 目标数据库已有表且不是上一次未完成安装时，拒绝覆盖。
+- 安装失败会保留 `install.in-progress`，可以刷新页面继续重试；成功后不要删除 `install.lock`，否则安装器会重新暴露。
+- 部分主机不允许 PHP 删除文件，页面会提示手动删除 `install.key` 和 `install.in-progress`；`install.key` 即使残留也已被覆盖失效。
+- 安装完成后可以删除整个 `server/public/install/` 目录，进一步减少入口；以后要重装再从部署包恢复。
+
+### 方式 B：CLI（有 SSH 的服务器）
 
 ```bash
 cd /var/www/zhongzhuan/server
-composer install --no-dev --optimize-autoloader
+composer install --no-dev --optimize-autoloader   # 部署包已有 vendor，可跳过
 cp .env.example .env
 php artisan key:generate
 ```
@@ -29,7 +51,7 @@ APP_URL=https://你的域名
 
 DB_CONNECTION=sqlite
 DB_DATABASE=/var/www/zhongzhuan/server/database/relay.sqlite
-DB_JOURNAL_MODE=WAL
+DB_JOURNAL_MODE=MEMORY
 DB_SYNCHRONOUS=NORMAL
 
 MAIL_MAILER=smtp
@@ -59,7 +81,7 @@ chown -R www-data:www-data storage bootstrap/cache database
 chmod -R ug+rw storage bootstrap/cache database
 ```
 
-默认管理员是 `admin / admin123456`，登录后立刻修改。
+CLI 初始化后的默认管理员是 `admin / admin123456`，登录后立刻修改。网页安装器则使用你在安装表单里填写的管理员账号，不会保留默认密码。
 
 ## 三、启动方式
 
@@ -138,24 +160,24 @@ WantedBy=multi-user.target
 
 ### 方式 C：共享虚拟主机（不推荐正式运营）
 
-Laravel 本身可以跑在 Apache + PHP 的共享虚拟主机上，但这类主机通常缺少 SSH、Composer、cron 和自定义缓冲配置，API 中转站会遇到明显限制。至少要同时满足：
+Laravel 本身可以跑在 Apache + PHP 的共享虚拟主机上，网页安装器也已经覆盖“没有 SSH/Composer”的初始化场景。但这类主机通常缺少 cron 和自定义缓冲配置，API 中转站会遇到明显限制。至少要同时满足：
 
 - 能把网站根目录指向 `server/public`，不能把 `.env`、`server/storage` 暴露到公网
-- PHP 8.2+，并启用 `pdo_sqlite`、`curl`、`mbstring`、`openssl`、`fileinfo` 等扩展
+- PHP 8.2+，并启用 `pdo_sqlite` 或 `pdo_mysql`、`curl`、`mbstring`、`openssl`、`fileinfo` 等扩展
 - 支持 `mod_rewrite`，`server/public/.htaccess` 已自带 Laravel 伪静态
-- `server/storage`、`server/bootstrap/cache`、`server/database` 可写
-- 有 SSH/Composer，或把本地 `vendor` 一起上传；能执行 `php artisan migrate --force`
+- `server/storage`、`server/bootstrap/cache`、`server/database`、`server/public/invoices` 可写
+- 用网页安装器完成初始化，或上传本地 `vendor` 后执行 `php artisan migrate --force`
 - 有 cron，至少能定时执行 `php artisan schedule:run` 或 `php artisan channels:health`
 - 支持关闭 FastCGI/PHP 输出缓冲；否则 SSE 流式输出会变成一次性返回
 - 普通共享主机通常不支持 WebSocket，`/v1/realtime` 不可用；不接 Realtime 时不影响普通文本/图片中转
 - SQLite 在共享主机上并发和文件锁不稳定，正式使用建议切换 MySQL
 
-如果主机不能设置 `server/public` 为根目录，或者没有 CLI/cron，建议直接换轻量云服务器/VPS，不要用共享虚拟主机硬部署。
+如果主机不能设置 `server/public` 为根目录，或者没有 cron，建议直接换轻量云服务器/VPS，不要用共享虚拟主机硬部署。
 
 ## 四、从旧服务器迁移
 
 1. 旧服务器后台「系统设置 → 配置导入导出」点击「导出全部配置」。
-2. 新服务器完成上面的环境、`.env`、`migrate` 初始化。
+2. 新服务器通过 `/install/` 网页安装器或 CLI 完成环境、`.env` 和数据库初始化。
 3. 新服务器后台导入刚才的 JSON，渠道、模型价格、站点信息、账号与登录、OAuth、SMTP 邮件和支付配置会一起恢复。
 4. 到「支付管理」把异步回调地址改成 `https://你的域名/api/pay/notify`，同步返回地址改成 `https://你的域名/pay/return`。
 5. 用测试金额下一个订单，确认能打开收银台；支付回调必须在公网可访问。
@@ -173,6 +195,10 @@ Laravel 本身可以跑在 Apache + PHP 的共享虚拟主机上，但这类主�
 
 ## 六、常见问题
 
+- **`/install/` 返回 404**：确认网站根目录指向 `server/public`，目录 `server/public/install/index.php` 存在；Nginx 的 `index` 要包含 `index.php`，Apache 要允许 `.htaccess`。
+- **`/install/` 返回 403 或提示安装器已锁定**：服务器上已有 `server/.env`，且没有 `install.in-progress`。全新部署请先备份并重命名 `.env`；已安装站点请直接进后台。
+- **安装提示数据库已经有表**：换一个空库，或先备份并清空目标库；安装器不会覆盖已有业务数据。
+- **安装成功但 `install.key` 还在**：部分主机不允许 PHP 删除文件。密钥内容已经被覆盖为 `installed`，不会再被接受；按页面提示手动删除即可。
 - **后台一直转圈**：确认没有用单进程 `php -S`；生产用 PHP-FPM，或按方式 B 启动 Node 代理。
 - **收银台提示商户不存在**：PID 填错，或密钥不是该商户的「用户密钥」。
 - **支付成功不到账**：先看 `server/storage/logs/payment.log` 的 `notify` 记录，再检查签名、金额和回调地址是否公网可达。

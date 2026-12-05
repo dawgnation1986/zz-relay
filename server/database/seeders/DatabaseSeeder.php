@@ -16,17 +16,24 @@ class DatabaseSeeder extends Seeder
 
     private function seedUsers(): void
     {
-        if (! User::query()->where('username', 'admin')->exists()) {
-            User::query()->create([
-                'username' => 'admin',
-                'email' => 'admin@example.com',
-                'password' => 'admin123456',
-                'role' => 'admin',
-                'quota' => 50000000,
-                'status' => true,
-                'invite_code' => 'ADMIN001',
-            ]);
+        if (User::query()->where('role', 'admin')->exists()) {
+            return;
         }
+
+        $inviteCode = 'ADMIN001';
+        while (User::query()->where('invite_code', $inviteCode)->exists()) {
+            $inviteCode = 'ADMIN'.strtoupper(bin2hex(random_bytes(3)));
+        }
+
+        User::query()->create([
+            'username' => 'admin',
+            'email' => 'admin@example.com',
+            'password' => 'admin123456',
+            'role' => 'admin',
+            'quota' => 50000000,
+            'status' => true,
+            'invite_code' => $inviteCode,
+        ]);
     }
 
     private function seedSettings(): void

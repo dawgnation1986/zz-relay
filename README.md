@@ -12,8 +12,9 @@
 | 模型广场 | <http://127.0.0.1:8000/models> | 访客可见：已上线模型、参数、提供商、历史调用量 |
 | 用户控制台 | <http://127.0.0.1:8000/console/> | 所有用户（包括管理员）：仪表盘、模型广场、用量统计、令牌、日志、账单、发票、邀请、公告、兑换、个人中心 |
 | 站点后台 | <http://127.0.0.1:8000/_admin/> | 仅管理员：渠道、模型与价格、用户、兑换码、支付、发票、公告、邀请记录、系统设置、全站日志 |
+| 网页安装器 | <http://127.0.0.1:8000/install/> | 仅首次部署：不需要 SSH，凭 `storage/app/install.key` 初始化数据库和管理员 |
 
-默认管理员：`admin` / `admin123456`，登录站点后台后请立刻修改密码。
+本地现有数据库默认管理员：`admin` / `admin123456`，登录站点后台后请立刻修改密码。全新部署如果使用 `/install/` 网页安装器，管理员账号和密码由安装表单决定，不会保留这个默认密码。
 
 > `/console/` 永远是用户后台，管理员登录也只多一个「管理员」身份标识和「站点后台」入口，不会出现渠道、用户管理等站点菜单。`/_admin/` 是独立站点后台，不再包含「令牌管理」「接入文档」「个人中心」这类用户功能。旧地址 `/admin/` 会自动跳转到 `/_admin/`。
 
@@ -86,6 +87,9 @@ D:\ZhongZhuan
 │     ├─ site\                 官网样式与脚本（含模型广场样式）
 │     ├─ console\              用户控制台入口
 │     ├─ _admin\               站点后台入口
+│     ├─ install\              首次安装向导（无需命令行）
+│     ├─ invoices\             用户发票电子票据
+│     ├─ assets\               站点 Logo 与电子收据中文字体
 │     ├─ admin\                控制台 SPA 与旧入口跳转
 │     └─ vendor\               本地化的 Vue / Element Plus / ECharts
 ├─ deploy\                     Nginx / Apache 配置示例
@@ -159,7 +163,7 @@ export ANTHROPIC_AUTH_TOKEN=sk-你的Key
 
 ## 生产部署
 
-- 云服务器部署步骤见 `docs/DEPLOY.md`：环境、`.env`、migrate、Nginx、Node 可选代理和支付回调检查都在里面。业务全部由 PHP 执行，Nginx/Apache + PHP-FPM 不需要 Node。
+- 云服务器部署步骤见 `docs/DEPLOY.md`：共享虚拟主机优先用 `/install/` 网页安装器，有 SSH 也可以用 CLI；Nginx、Node 可选代理和支付回调检查都在里面。业务全部由 PHP 执行，Nginx/Apache + PHP-FPM 不需要 Node。
 - Web 根目录必须指向 `server/public`，不要指向项目根目录
 - Nginx / Apache 配置参考 `deploy/` 目录，关键是关闭 `fastcgi_buffering` / `gzip`，并把超时调到 600 秒，否则流式输出会被缓冲成一次性返回
 - PHP 建议关闭 `output_buffering`，`max_execution_time=0`
@@ -177,7 +181,7 @@ DB_PASSWORD=你的密码
 
 切换后执行 `php artisan migrate --seed`（在 `server` 目录，用 PHP 8.2 执行）。
 
-> 当前 `.env` 里 `DB_JOURNAL_MODE=MEMORY` 是为了绕开本机文件保护对 SQLite journal 的拦截。正常服务器建议改成 `WAL` 或切 MySQL。
+> 当前 `.env` 与网页安装器都用 `DB_JOURNAL_MODE=MEMORY`，避免部分主机对 SQLite journal 文件的写入限制。主机文件锁正常时可以改成 `WAL` 提升并发，或直接切 MySQL。
 
 > 项目自带 `server/storage/cacert.pem`，`config/relay.php` 的 `cacert` 会自动传给所有 PHP cURL 请求。若部署到其他机器，保留这个文件即可；也可以用系统的 `curl.cainfo` 替代。
 
