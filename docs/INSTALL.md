@@ -25,6 +25,8 @@ Linux 示例：
 
 不要指向 `D:\ZhongZhuan` 或 `D:\ZhongZhuan\server`，否则 `.env`、`storage`、`vendor` 可能被公网访问，Laravel 路由也不会正常工作。
 
+如果共享虚拟主机面板不允许把根目录指向 `server/public`，或者无法开启 `fileinfo`，先阅读 [共享虚拟主机部署](SHARED_HOSTING.md)。不要把固定根目录的测试包直接当成生产部署。
+
 Nginx 站点还必须配置 Laravel 的前端控制器回退。项目已经预置：
 
 ```text

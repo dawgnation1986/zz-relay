@@ -23,6 +23,7 @@
 - [源码结构](docs/PROJECT_STRUCTURE.md)：根目录、`server`、`public`、`app`、`config`、`database`、`storage` 等逐项说明。
 - [安装与初始化](docs/INSTALL.md)：网页安装器、CLI 初始化、MySQL 建库、404/403 排查。
 - [部署说明](docs/DEPLOY.md)：Nginx / Apache、PHP-FPM、Node 可选代理和支付上线检查。
+- [共享虚拟主机部署](docs/SHARED_HOSTING.md)：固定运行目录、Nginx / Apache 伪静态、fileinfo 缺失导致的 500 排查与测试绕过。
 - [接口文档](docs/API.md)：中转接口和管理 API。
 
 ## 功能
