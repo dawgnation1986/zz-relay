@@ -107,13 +107,13 @@ class RelayEngine
             $estimated = $transformed['estimated'];
             $cost = $this->billing->calculate($price, (int) $usage['prompt_tokens'], (int) $usage['completion_tokens']);
 
-            if ($cost > 0) {
-                $this->billing->charge($token->user, $token, $cost);
-            }
+            $billing = $this->chargeUsage($token, $cost, $usage);
 
-            $this->writeLog($request, $token, $channel, $model, $usage, $cost, $estimated, false, $start, 200);
+            $this->writeLog($request, $token, $channel, $model, $usage, $cost, $billing, $estimated, false, $start, 200);
 
-            return response()->json($json, 200, [], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+            $json = $this->attachBilling($json, $usage, $billing);
+
+            return response()->json($json, 200, $this->billingHeaders($billing), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
         }
 
         $this->writeFailureLog($request, $token, $model, $lastError, $lastStatus, $start);
@@ -201,16 +201,54 @@ class RelayEngine
 
             $cost = $this->billing->calculate($price, (int) $usage['prompt_tokens'], (int) $usage['completion_tokens']);
 
-            if ($cost > 0) {
-                $this->billing->charge($token->user, $token, $cost);
-            }
+            $billing = $this->chargeUsage($token, $cost, $usage);
 
-            $this->writeLog($request, $token, $usedChannel, $model, $usage, $cost, $estimated, true, $start, 200);
-        }, 200, [
+            $this->writeLog($request, $token, $usedChannel, $model, $usage, $cost, $billing, $estimated, true, $start, 200);
+
+            if ($endpoint !== 'messages') {
+                $this->writeSse(json_encode([
+                    'id' => $ctx['id'] ?? 'chatcmpl-stream',
+                    'object' => 'chat.completion.chunk',
+                    'created' => $ctx['created'] ?? time(),
+                    'model' => $model,
+                    'choices' => [],
+                    'usage' => array_merge([
+                        'prompt_tokens' => (int) ($usage['prompt_tokens'] ?? 0),
+                        'context_tokens' => (int) ($usage['context_tokens'] ?? $usage['prompt_tokens'] ?? 0),
+                        'cached_tokens' => (int) ($usage['cached_tokens'] ?? 0),
+                        'cache_creation_tokens' => (int) ($usage['cache_creation_tokens'] ?? 0),
+                        'completion_tokens' => (int) ($usage['completion_tokens'] ?? 0),
+                        'total_tokens' => (int) ($usage['total_tokens'] ?? 0),
+                    ], $this->billingUsage($billing)),
+                    'billing' => [
+                        'quota_cost' => (int) ($billing['quota_cost'] ?? 0),
+                        'quota_charged' => (int) ($billing['quota_charged'] ?? 0),
+                        'quota_remaining' => (int) ($billing['quota_remaining'] ?? 0),
+                        'token_quota_used' => (int) ($billing['token_used'] ?? 0),
+                        'token_quota_remaining' => (int) ($billing['token_remaining'] ?? 0),
+                        'points_charged' => (int) ($billing['points_charged'] ?? 0),
+                        'points_remaining' => (int) ($billing['points_remaining'] ?? 0),
+                        'source' => (string) ($billing['billing_source'] ?? 'balance'),
+                        'priority' => (string) ($billing['billing_priority'] ?? 'balance'),
+                    ],
+                ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
+                $this->writeSse('[DONE]');
+            }
+        }, 200, array_merge([
             'Content-Type' => 'text/event-stream; charset=utf-8',
             'Cache-Control' => 'no-cache, no-transform',
             'X-Accel-Buffering' => 'no',
-        ]);
+        ], $this->billingHeaders([
+            'quota_cost' => 0,
+            'quota_charged' => 0,
+            'quota_remaining' => (int) optional($token->user)->quota,
+            'token_used' => 0,
+            'token_remaining' => $this->billing->availableTokens($token->user),
+            'points_charged' => 0,
+            'points_remaining' => (int) optional($token->user)->points,
+            'billing_source' => 'stream',
+            'billing_priority' => optional($token->user)->billing_priority === 'points' ? 'points' : 'balance',
+        ])));
 
         $lease = $request->attributes->get('relay_rate_lease');
         $callback = $stream->getCallback();
@@ -292,7 +330,14 @@ class RelayEngine
             'id' => 'chatcmpl-'.bin2hex(random_bytes(8)),
             'created' => time(),
             'model' => $model,
-            'usage' => ['prompt_tokens' => 0, 'completion_tokens' => 0, 'total_tokens' => 0],
+            'usage' => [
+                'prompt_tokens' => 0,
+                'context_tokens' => 0,
+                'cached_tokens' => 0,
+                'cache_creation_tokens' => 0,
+                'completion_tokens' => 0,
+                'total_tokens' => 0,
+            ],
             'text' => '',
             'reasoning' => '',
             'finish' => null,
@@ -380,10 +425,6 @@ class RelayEngine
                     }
 
                     if ($chunk === '[DONE]') {
-                        if ($endpoint !== 'messages') {
-                            $this->writeSse('[DONE]');
-                            $sent = true;
-                        }
                         $done = true;
                         continue;
                     }
@@ -440,17 +481,12 @@ class RelayEngine
             foreach (AnthropicAdapter::translateStreamEvent(['type' => 'message_stop'], $ctx) as $chunk) {
                 $this->writeSse(json_encode($chunk, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
             }
-            $this->writeSse('[DONE]');
             $done = true;
         }
 
         if ($adapter === 'gemini' && $endpoint === 'chat') {
             $this->writeSse(json_encode(GeminiAdapter::finalChunk($ctx), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
             $sent = true;
-        }
-
-        if ($endpoint !== 'messages' && ! $done) {
-            $this->writeSse('[DONE]');
         }
 
         return ['ok' => true, 'error' => '', 'status' => $status, 'estimated' => false];
@@ -460,9 +496,13 @@ class RelayEngine
     {
         if ($endpoint === 'messages') {
             if (($event['type'] ?? '') === 'message_start') {
+                $cacheRead = (int) ($event['message']['usage']['cache_read_input_tokens'] ?? 0);
+                $cacheCreation = (int) ($event['message']['usage']['cache_creation_input_tokens'] ?? 0);
                 $ctx['usage']['prompt_tokens'] = (int) ($event['message']['usage']['input_tokens'] ?? 0)
-                    + (int) ($event['message']['usage']['cache_creation_input_tokens'] ?? 0)
-                    + (int) ($event['message']['usage']['cache_read_input_tokens'] ?? 0);
+                    + $cacheCreation + $cacheRead;
+                $ctx['usage']['context_tokens'] = $ctx['usage']['prompt_tokens'];
+                $ctx['usage']['cached_tokens'] = $cacheRead;
+                $ctx['usage']['cache_creation_tokens'] = $cacheCreation;
             } elseif (($event['type'] ?? '') === 'content_block_delta') {
                 $ctx['text'] .= (string) ($event['delta']['text'] ?? '');
             } elseif (($event['type'] ?? '') === 'message_delta') {
@@ -484,7 +524,6 @@ class RelayEngine
             }
 
             if (($event['type'] ?? '') === 'message_stop') {
-                $this->writeSse('[DONE]');
                 $done = true;
             }
 
@@ -501,8 +540,13 @@ class RelayEngine
         }
 
         if (isset($event['usage']) && is_array($event['usage'])) {
+            $prompt = (int) ($event['usage']['prompt_tokens'] ?? 0);
+            $cached = (int) ($event['usage']['prompt_tokens_details']['cached_tokens'] ?? $event['usage']['cached_tokens'] ?? 0);
             $ctx['usage'] = [
-                'prompt_tokens' => (int) ($event['usage']['prompt_tokens'] ?? 0),
+                'prompt_tokens' => $prompt,
+                'context_tokens' => $prompt,
+                'cached_tokens' => $cached,
+                'cache_creation_tokens' => (int) ($event['usage']['cache_creation_input_tokens'] ?? 0),
                 'completion_tokens' => (int) ($event['usage']['completion_tokens'] ?? 0),
                 'total_tokens' => (int) ($event['usage']['total_tokens'] ?? 0),
             ];
@@ -565,6 +609,9 @@ class RelayEngine
 
         $usage = [
             'prompt_tokens' => (int) ($body['usage']['prompt_tokens'] ?? 0),
+            'context_tokens' => (int) ($body['usage']['context_tokens'] ?? 0),
+            'cached_tokens' => (int) ($body['usage']['prompt_tokens_details']['cached_tokens'] ?? $body['usage']['cached_tokens'] ?? 0),
+            'cache_creation_tokens' => (int) ($body['usage']['cache_creation_input_tokens'] ?? 0),
             'completion_tokens' => (int) ($body['usage']['completion_tokens'] ?? 0),
             'total_tokens' => (int) ($body['usage']['total_tokens'] ?? 0),
         ];
@@ -574,6 +621,10 @@ class RelayEngine
         if ($usage['prompt_tokens'] === 0) {
             $usage['prompt_tokens'] = TokenCounter::estimatePrompt($payload);
             $estimated = true;
+        }
+
+        if ($usage['context_tokens'] === 0) {
+            $usage['context_tokens'] = $usage['prompt_tokens'];
         }
 
         if ($usage['completion_tokens'] === 0 && $endpoint === 'chat') {
@@ -684,7 +735,7 @@ class RelayEngine
         flush();
     }
 
-    private function writeLog(Request $request, Token $token, Channel $channel, string $model, array $usage, int $cost, bool $estimated, bool $stream, float $start, int $status): void
+    private function writeLog(Request $request, Token $token, Channel $channel, string $model, array $usage, int $cost, array $billing, bool $estimated, bool $stream, float $start, int $status): void
     {
         $this->billing->log([
             'user_id' => $token->user_id,
@@ -692,9 +743,16 @@ class RelayEngine
             'channel_id' => $channel->id,
             'model' => $model,
             'prompt_tokens' => (int) ($usage['prompt_tokens'] ?? 0),
+            'context_tokens' => (int) ($usage['context_tokens'] ?? $usage['prompt_tokens'] ?? 0),
+            'cached_tokens' => (int) ($usage['cached_tokens'] ?? 0),
+            'cache_creation_tokens' => (int) ($usage['cache_creation_tokens'] ?? 0),
             'completion_tokens' => (int) ($usage['completion_tokens'] ?? 0),
             'total_tokens' => (int) ($usage['total_tokens'] ?? 0),
             'quota' => $cost,
+            'quota_charged' => (int) ($billing['quota_charged'] ?? 0),
+            'points_charged' => (int) ($billing['points_charged'] ?? 0),
+            'token_quota' => (int) ($billing['token_used'] ?? 0),
+            'billing_source' => (string) ($billing['billing_source'] ?? 'balance'),
             'amount' => $this->billing->amount($cost),
             'latency_ms' => (int) ((microtime(true) - $start) * 1000),
             'is_stream' => $stream,
@@ -713,9 +771,15 @@ class RelayEngine
             'channel_id' => null,
             'model' => $model,
             'prompt_tokens' => 0,
+            'context_tokens' => 0,
+            'cached_tokens' => 0,
+            'cache_creation_tokens' => 0,
             'completion_tokens' => 0,
             'total_tokens' => 0,
             'quota' => 0,
+            'points_charged' => 0,
+            'token_quota' => 0,
+            'billing_source' => 'none',
             'amount' => 0,
             'latency_ms' => (int) ((microtime(true) - $start) * 1000),
             'is_stream' => $request->input('stream', false),
@@ -724,6 +788,100 @@ class RelayEngine
             'error' => mb_substr($error, 0, 1000),
             'ip' => $request->ip(),
         ]);
+    }
+
+    private function chargeUsage(Token $token, int $cost, array $usage): array
+    {
+        $totalTokens = (int) ($usage['total_tokens'] ?? 0);
+
+        if ($cost <= 0) {
+            return [
+                'quota_cost' => 0,
+                'quota_charged' => 0,
+                'quota_remaining' => (int) optional($token->user)->quota,
+                'token_used' => 0,
+                'token_remaining' => $this->billing->availableTokens($token->user),
+                'points_charged' => 0,
+                'points_remaining' => (int) optional($token->user)->points,
+                'billing_source' => 'none',
+                'billing_priority' => optional($token->user)->billing_priority === 'points' ? 'points' : 'balance',
+            ];
+        }
+
+        return $this->billing->charge($token->user, $token, $cost, $totalTokens);
+    }
+
+    private function attachBilling(array $json, array $usage, array $billing): array
+    {
+        $contextTokens = (int) ($usage['context_tokens'] ?? $usage['prompt_tokens'] ?? 0);
+        $cachedTokens = (int) ($usage['cached_tokens'] ?? 0);
+
+        if (! isset($json['usage']) || ! is_array($json['usage'])) {
+            $json['usage'] = [];
+        }
+
+        $json['usage'] = array_merge($json['usage'], [
+            'context_tokens' => $contextTokens,
+            'cached_tokens' => $cachedTokens,
+            'cache_creation_tokens' => (int) ($usage['cache_creation_tokens'] ?? 0),
+            'quota_cost' => (int) ($billing['quota_cost'] ?? 0),
+            'quota_charged' => (int) ($billing['quota_charged'] ?? 0),
+            'quota_remaining' => (int) ($billing['quota_remaining'] ?? 0),
+            'token_quota_used' => (int) ($billing['token_used'] ?? 0),
+            'token_quota_remaining' => (int) ($billing['token_remaining'] ?? 0),
+            'points_charged' => (int) ($billing['points_charged'] ?? 0),
+            'points_remaining' => (int) ($billing['points_remaining'] ?? 0),
+            'billing_source' => (string) ($billing['billing_source'] ?? 'balance'),
+            'billing_priority' => (string) ($billing['billing_priority'] ?? 'balance'),
+        ]);
+
+        if ($cachedTokens > 0) {
+            $json['usage']['prompt_tokens_details'] = array_merge(
+                is_array($json['usage']['prompt_tokens_details'] ?? null) ? $json['usage']['prompt_tokens_details'] : [],
+                ['cached_tokens' => $cachedTokens]
+            );
+        }
+
+        $json['billing'] = [
+            'quota_cost' => (int) ($billing['quota_cost'] ?? 0),
+            'quota_charged' => (int) ($billing['quota_charged'] ?? 0),
+            'quota_remaining' => (int) ($billing['quota_remaining'] ?? 0),
+            'token_quota_used' => (int) ($billing['token_used'] ?? 0),
+            'token_quota_remaining' => (int) ($billing['token_remaining'] ?? 0),
+            'source' => (string) ($billing['billing_source'] ?? 'quota'),
+            'priority' => (string) ($billing['billing_priority'] ?? 'balance'),
+        ];
+
+        return $json;
+    }
+
+    private function billingHeaders(array $billing): array
+    {
+        return [
+            'X-Quota-Cost' => (string) (int) ($billing['quota_cost'] ?? 0),
+            'X-Quota-Remaining' => (string) (int) ($billing['quota_remaining'] ?? 0),
+            'X-Token-Quota-Used' => (string) (int) ($billing['token_used'] ?? 0),
+            'X-Token-Quota-Remaining' => (string) (int) ($billing['token_remaining'] ?? 0),
+            'X-Points-Charged' => (string) (int) ($billing['points_charged'] ?? 0),
+            'X-Points-Remaining' => (string) (int) ($billing['points_remaining'] ?? 0),
+            'X-Billing-Source' => (string) ($billing['billing_source'] ?? 'balance'),
+            'X-Billing-Priority' => (string) ($billing['billing_priority'] ?? 'balance'),
+        ];
+    }
+
+    private function billingUsage(array $billing): array
+    {
+        return [
+            'quota_cost' => (int) ($billing['quota_cost'] ?? 0),
+            'quota_charged' => (int) ($billing['quota_charged'] ?? 0),
+            'quota_remaining' => (int) ($billing['quota_remaining'] ?? 0),
+            'token_quota_used' => (int) ($billing['token_used'] ?? 0),
+            'token_quota_remaining' => (int) ($billing['token_remaining'] ?? 0),
+            'points_charged' => (int) ($billing['points_charged'] ?? 0),
+            'points_remaining' => (int) ($billing['points_remaining'] ?? 0),
+            'billing_source' => (string) ($billing['billing_source'] ?? 'balance'),
+            'billing_priority' => (string) ($billing['billing_priority'] ?? 'balance'),
+        ];
     }
 
     private function error(string $message, string $type, int $status): JsonResponse

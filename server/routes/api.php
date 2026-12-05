@@ -16,6 +16,7 @@ use App\Http\Controllers\Api\ModelCatalogController;
 use App\Http\Controllers\Api\ModelController;
 use App\Http\Controllers\Api\OAuthController;
 use App\Http\Controllers\Api\PaymentController;
+use App\Http\Controllers\Api\PointsController;
 use App\Http\Controllers\Api\PriceController;
 use App\Http\Controllers\Api\ProfitController;
 use App\Http\Controllers\Api\RealtimeController;
@@ -48,6 +49,7 @@ Route::middleware('api.auth')->group(function () {
     Route::get('me', [AuthController::class, 'me']);
     Route::post('logout', [AuthController::class, 'logout']);
     Route::post('password', [AuthController::class, 'changePassword']);
+    Route::put('me/billing-priority', [AuthController::class, 'updateBillingPriority']);
     Route::post('auth/email/resend', [AuthController::class, 'resendVerification'])->middleware('throttle:3,1');
 
     Route::get('dashboard', [DashboardController::class, 'user']);
@@ -70,6 +72,8 @@ Route::middleware('api.auth')->group(function () {
     Route::apiResource('tokens', TokenController::class)->only(['index', 'store', 'update', 'destroy']);
     Route::get('logs', [LogController::class, 'index']);
     Route::post('redeem', [CodeController::class, 'redeem']);
+    Route::get('points/transactions', [PointsController::class, 'transactions']);
+    Route::post('points/convert', [PointsController::class, 'convert']);
     Route::get('recharge/options', [PaymentController::class, 'options']);
     Route::get('recharge/orders', [PaymentController::class, 'orders']);
     Route::post('recharge/orders', [PaymentController::class, 'create']);
@@ -91,6 +95,12 @@ Route::middleware('api.auth')->group(function () {
         Route::get('users/export', [UserController::class, 'export']);
         Route::apiResource('users', UserController::class)->only(['index', 'show', 'store', 'update', 'destroy']);
         Route::post('users/{user}/quota', [UserController::class, 'adjustQuota']);
+        Route::post('users/{user}/balance', [UserController::class, 'adjustBalance']);
+        Route::post('users/{user}/points', [UserController::class, 'adjustPoints']);
+        Route::post('users/{user}/subscription', [UserController::class, 'grantSubscription']);
+        Route::post('users/{user}/subscription/{subscription}/cancel', [UserController::class, 'cancelSubscription']);
+        Route::post('users/{user}/subscription/{subscription}/extend', [UserController::class, 'extendSubscription']);
+        Route::post('users/{user}/password', [UserController::class, 'resetPassword']);
 
         Route::get('providers', [ChannelController::class, 'providers']);
         Route::post('channels/probe', [ChannelController::class, 'probe']);

@@ -17,14 +17,16 @@ class UsageController extends Controller
         $start = Carbon::today()->subDays(29);
         $base = RelayLog::query()->where('user_id', $user->id);
 
-        $total = (clone $base)->selectRaw('COUNT(*) as requests, COALESCE(SUM(quota),0) as quota, COALESCE(SUM(total_tokens),0) as tokens')->first();
-        $today = (clone $base)->where('created_at', '>=', Carbon::today())->selectRaw('COUNT(*) as requests, COALESCE(SUM(quota),0) as quota, COALESCE(SUM(total_tokens),0) as tokens')->first();
-        $week = (clone $base)->where('created_at', '>=', Carbon::today()->subDays(6))->selectRaw('COUNT(*) as requests, COALESCE(SUM(quota),0) as quota, COALESCE(SUM(total_tokens),0) as tokens')->first();
-        $month = (clone $base)->where('created_at', '>=', $start)->selectRaw('COUNT(*) as requests, COALESCE(SUM(quota),0) as quota, COALESCE(SUM(total_tokens),0) as tokens')->first();
+        $aggregate = 'COUNT(*) as requests, COALESCE(SUM(quota),0) as quota, COALESCE(SUM(total_tokens),0) as tokens, COALESCE(SUM(context_tokens),0) as context_tokens, COALESCE(SUM(cached_tokens),0) as cached_tokens, COALESCE(SUM(cache_creation_tokens),0) as cache_creation_tokens, COALESCE(SUM(token_quota),0) as token_quota, COALESCE(SUM(quota_charged),0) as quota_charged, COALESCE(SUM(points_charged),0) as points_charged';
+
+        $total = (clone $base)->selectRaw($aggregate)->first();
+        $today = (clone $base)->where('created_at', '>=', Carbon::today())->selectRaw($aggregate)->first();
+        $week = (clone $base)->where('created_at', '>=', Carbon::today()->subDays(6))->selectRaw($aggregate)->first();
+        $month = (clone $base)->where('created_at', '>=', $start)->selectRaw($aggregate)->first();
 
         $seriesRows = (clone $base)
             ->where('created_at', '>=', $start)
-            ->selectRaw('DATE(created_at) as d, COUNT(*) as requests, COALESCE(SUM(quota),0) as quota, COALESCE(SUM(total_tokens),0) as tokens')
+            ->selectRaw('DATE(created_at) as d, '.$aggregate)
             ->groupBy('d')
             ->get()
             ->keyBy('d');
@@ -38,12 +40,17 @@ class UsageController extends Controller
                 'requests' => (int) ($row->requests ?? 0),
                 'quota' => (int) ($row->quota ?? 0),
                 'tokens' => (int) ($row->tokens ?? 0),
+                'context_tokens' => (int) ($row->context_tokens ?? 0),
+                'cached_tokens' => (int) ($row->cached_tokens ?? 0),
+                'cache_creation_tokens' => (int) ($row->cache_creation_tokens ?? 0),
+                'token_quota' => (int) ($row->token_quota ?? 0),
+                'quota_charged' => (int) ($row->quota_charged ?? 0),
             ];
         }
 
         $models = (clone $base)
             ->where('created_at', '>=', $start)
-            ->selectRaw('model, COUNT(*) as requests, COALESCE(SUM(total_tokens),0) as tokens, COALESCE(SUM(quota),0) as quota, MAX(created_at) as last_called_at')
+            ->selectRaw('model, COUNT(*) as requests, COALESCE(SUM(total_tokens),0) as tokens, COALESCE(SUM(quota),0) as quota, COALESCE(SUM(quota_charged),0) as quota_charged, COALESCE(SUM(cached_tokens),0) as cached_tokens, MAX(created_at) as last_called_at')
             ->groupBy('model')
             ->orderByDesc('requests')
             ->limit(20)
@@ -53,6 +60,8 @@ class UsageController extends Controller
                 'requests' => (int) $row->requests,
                 'tokens' => (int) $row->tokens,
                 'quota' => (int) $row->quota,
+                'quota_charged' => (int) $row->quota_charged,
+                'cached_tokens' => (int) $row->cached_tokens,
                 'last_called_at' => (string) $row->last_called_at,
             ]);
 
@@ -67,15 +76,24 @@ class UsageController extends Controller
                 'total_requests' => (int) ($total->requests ?? 0),
                 'total_tokens' => (int) ($total->tokens ?? 0),
                 'total_quota' => (int) ($total->quota ?? 0),
+                'total_quota_charged' => (int) ($total->quota_charged ?? 0),
+                'total_points_charged' => (int) ($total->points_charged ?? 0),
+                'total_context_tokens' => (int) ($total->context_tokens ?? 0),
+                'total_cached_tokens' => (int) ($total->cached_tokens ?? 0),
+                'total_cache_creation_tokens' => (int) ($total->cache_creation_tokens ?? 0),
+                'total_token_quota' => (int) ($total->token_quota ?? 0),
                 'today_requests' => (int) ($today->requests ?? 0),
                 'today_tokens' => (int) ($today->tokens ?? 0),
                 'today_quota' => (int) ($today->quota ?? 0),
+                'today_quota_charged' => (int) ($today->quota_charged ?? 0),
                 'week_requests' => (int) ($week->requests ?? 0),
                 'week_tokens' => (int) ($week->tokens ?? 0),
                 'week_quota' => (int) ($week->quota ?? 0),
+                'week_quota_charged' => (int) ($week->quota_charged ?? 0),
                 'month_requests' => $monthTotal,
                 'month_tokens' => (int) ($month->tokens ?? 0),
                 'month_quota' => (int) ($month->quota ?? 0),
+                'month_quota_charged' => (int) ($month->quota_charged ?? 0),
                 'month_success_rate' => $monthTotal > 0 ? round($monthSuccess * 100 / $monthTotal, 1) : 100,
                 'token_count' => Token::query()->where('user_id', $user->id)->count(),
             ],
@@ -113,18 +131,20 @@ class UsageController extends Controller
         $start = $days ? Carbon::today()->subDays($days - 1) : null;
         $chartStart = $start ?: Carbon::today()->subDays(29);
 
-        $all = (clone $base)->selectRaw('COUNT(*) as requests, COALESCE(SUM(prompt_tokens),0) as prompt_tokens, COALESCE(SUM(completion_tokens),0) as completion_tokens, COALESCE(SUM(total_tokens),0) as tokens, COALESCE(SUM(quota),0) as quota')->first();
-        $today = (clone $base)->where('created_at', '>=', Carbon::today())->selectRaw('COUNT(*) as requests, COALESCE(SUM(prompt_tokens),0) as prompt_tokens, COALESCE(SUM(completion_tokens),0) as completion_tokens, COALESCE(SUM(total_tokens),0) as tokens, COALESCE(SUM(quota),0) as quota')->first();
+        $aggregate = 'COUNT(*) as requests, COALESCE(SUM(prompt_tokens),0) as prompt_tokens, COALESCE(SUM(completion_tokens),0) as completion_tokens, COALESCE(SUM(context_tokens),0) as context_tokens, COALESCE(SUM(cached_tokens),0) as cached_tokens, COALESCE(SUM(cache_creation_tokens),0) as cache_creation_tokens, COALESCE(SUM(total_tokens),0) as tokens, COALESCE(SUM(token_quota),0) as token_quota, COALESCE(SUM(quota),0) as quota, COALESCE(SUM(quota_charged),0) as quota_charged';
+
+        $all = (clone $base)->selectRaw($aggregate)->first();
+        $today = (clone $base)->where('created_at', '>=', Carbon::today())->selectRaw($aggregate)->first();
 
         $periodQuery = clone $base;
         if ($start) {
             $periodQuery->where('created_at', '>=', $start);
         }
-        $period = (clone $periodQuery)->selectRaw('COUNT(*) as requests, COALESCE(SUM(prompt_tokens),0) as prompt_tokens, COALESCE(SUM(completion_tokens),0) as completion_tokens, COALESCE(SUM(total_tokens),0) as tokens, COALESCE(SUM(quota),0) as quota')->first();
+        $period = (clone $periodQuery)->selectRaw($aggregate)->first();
 
         $seriesRows = (clone $base)
             ->where('created_at', '>=', $chartStart)
-            ->selectRaw('DATE(created_at) as d, COUNT(*) as requests, COALESCE(SUM(prompt_tokens),0) as prompt_tokens, COALESCE(SUM(completion_tokens),0) as completion_tokens, COALESCE(SUM(total_tokens),0) as tokens, COALESCE(SUM(quota),0) as quota')
+            ->selectRaw('DATE(created_at) as d, '.$aggregate)
             ->groupBy('d')
             ->get()
             ->keyBy('d');
@@ -139,8 +159,13 @@ class UsageController extends Controller
                 'requests' => (int) ($row->requests ?? 0),
                 'prompt_tokens' => (int) ($row->prompt_tokens ?? 0),
                 'completion_tokens' => (int) ($row->completion_tokens ?? 0),
+                'context_tokens' => (int) ($row->context_tokens ?? 0),
+                'cached_tokens' => (int) ($row->cached_tokens ?? 0),
+                'cache_creation_tokens' => (int) ($row->cache_creation_tokens ?? 0),
                 'tokens' => (int) ($row->tokens ?? 0),
+                'token_quota' => (int) ($row->token_quota ?? 0),
                 'quota' => (int) ($row->quota ?? 0),
+                'quota_charged' => (int) ($row->quota_charged ?? 0),
             ];
         }
 
@@ -149,7 +174,7 @@ class UsageController extends Controller
             $modelQuery->where('model', 'like', '%'.$model.'%');
         }
         $models = $modelQuery
-            ->selectRaw('model, COUNT(*) as requests, COALESCE(SUM(prompt_tokens),0) as prompt_tokens, COALESCE(SUM(completion_tokens),0) as completion_tokens, COALESCE(SUM(total_tokens),0) as tokens, COALESCE(SUM(quota),0) as quota, MAX(created_at) as last_called_at')
+            ->selectRaw('model, COUNT(*) as requests, COALESCE(SUM(prompt_tokens),0) as prompt_tokens, COALESCE(SUM(completion_tokens),0) as completion_tokens, COALESCE(SUM(context_tokens),0) as context_tokens, COALESCE(SUM(cached_tokens),0) as cached_tokens, COALESCE(SUM(cache_creation_tokens),0) as cache_creation_tokens, COALESCE(SUM(total_tokens),0) as tokens, COALESCE(SUM(token_quota),0) as token_quota, COALESCE(SUM(quota),0) as quota, COALESCE(SUM(quota_charged),0) as quota_charged, COALESCE(SUM(points_charged),0) as points_charged, MAX(created_at) as last_called_at')
             ->groupBy('model')
             ->orderByDesc('tokens')
             ->limit(100)
@@ -159,8 +184,14 @@ class UsageController extends Controller
                 'requests' => (int) $row->requests,
                 'prompt_tokens' => (int) $row->prompt_tokens,
                 'completion_tokens' => (int) $row->completion_tokens,
+                'context_tokens' => (int) $row->context_tokens,
+                'cached_tokens' => (int) $row->cached_tokens,
+                'cache_creation_tokens' => (int) $row->cache_creation_tokens,
                 'tokens' => (int) $row->tokens,
+                'token_quota' => (int) $row->token_quota,
                 'quota' => (int) $row->quota,
+                'quota_charged' => (int) $row->quota_charged,
+                'points_charged' => (int) $row->points_charged,
                 'last_called_at' => (string) $row->last_called_at,
             ]);
 
@@ -184,18 +215,34 @@ class UsageController extends Controller
                 'total_requests' => (int) ($all->requests ?? 0),
                 'total_prompt_tokens' => (int) ($all->prompt_tokens ?? 0),
                 'total_completion_tokens' => (int) ($all->completion_tokens ?? 0),
+                'total_context_tokens' => (int) ($all->context_tokens ?? 0),
+                'total_cached_tokens' => (int) ($all->cached_tokens ?? 0),
+                'total_cache_creation_tokens' => (int) ($all->cache_creation_tokens ?? 0),
                 'total_tokens' => (int) ($all->tokens ?? 0),
+                'total_token_quota' => (int) ($all->token_quota ?? 0),
                 'total_quota' => (int) ($all->quota ?? 0),
+                'total_quota_charged' => (int) ($all->quota_charged ?? 0),
+                'total_points_charged' => (int) ($all->points_charged ?? 0),
                 'today_requests' => (int) ($today->requests ?? 0),
                 'today_prompt_tokens' => (int) ($today->prompt_tokens ?? 0),
                 'today_completion_tokens' => (int) ($today->completion_tokens ?? 0),
+                'today_context_tokens' => (int) ($today->context_tokens ?? 0),
+                'today_cached_tokens' => (int) ($today->cached_tokens ?? 0),
+                'today_cache_creation_tokens' => (int) ($today->cache_creation_tokens ?? 0),
                 'today_tokens' => (int) ($today->tokens ?? 0),
+                'today_token_quota' => (int) ($today->token_quota ?? 0),
                 'today_quota' => (int) ($today->quota ?? 0),
+                'today_quota_charged' => (int) ($today->quota_charged ?? 0),
                 'period_requests' => (int) ($period->requests ?? 0),
                 'period_prompt_tokens' => (int) ($period->prompt_tokens ?? 0),
                 'period_completion_tokens' => (int) ($period->completion_tokens ?? 0),
+                'period_context_tokens' => (int) ($period->context_tokens ?? 0),
+                'period_cached_tokens' => (int) ($period->cached_tokens ?? 0),
+                'period_cache_creation_tokens' => (int) ($period->cache_creation_tokens ?? 0),
                 'period_tokens' => (int) ($period->tokens ?? 0),
+                'period_token_quota' => (int) ($period->token_quota ?? 0),
                 'period_quota' => (int) ($period->quota ?? 0),
+                'period_quota_charged' => (int) ($period->quota_charged ?? 0),
             ],
             'series' => $series,
             'models' => $models,

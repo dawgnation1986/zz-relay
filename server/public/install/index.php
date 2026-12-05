@@ -149,7 +149,7 @@ function renderHeader(string $title): void
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex,nofollow">
-<title><?= e($title) ?> - 奇点</title>
+<title><?= e($title) ?> - ZZ 中转站</title>
 <style>
 :root{--ink:#0f172a;--muted:#64748b;--line:#dbe6f5;--blue:#2563eb;--bg:#f4f7fb;--green:#15803d;--red:#b91c1c}
 *{box-sizing:border-box}
@@ -206,7 +206,7 @@ pre{background:#0f172a;color:#dbeafe;padding:14px;border-radius:10px;overflow:au
 <body>
 <div class="top">
   <div class="top-inner">
-    <div class="brand"><span class="mark"><?php if (is_file(dirname(__DIR__).'/assets/logo-mark.png')): ?><img src="../assets/logo-mark.png" alt="奇点"><?php else: ?>Z<?php endif; ?></span><span>奇点<small>首次安装向导</small></span></div>
+    <div class="brand"><span class="mark"><?php if (is_file(dirname(__DIR__).'/assets/logo-mark.png')): ?><img src="../assets/logo-mark.png" alt="ZZ 中转站"><?php else: ?>Z<?php endif; ?></span><span>ZZ 中转站<small>首次安装向导</small></span></div>
     <div class="top-meta">不需要命令行<br>安装完成后自动锁定</div>
   </div>
 </div>
@@ -218,7 +218,7 @@ function renderFooter(): void
 {
     ?>
 </div>
-<div class="footer">奇点 安装向导 · 安装完成后请删除或保留锁定文件，不要重复运行</div>
+<div class="footer">ZZ 中转站 安装向导 · 安装完成后请删除或保留锁定文件，不要重复运行</div>
 </body>
 </html>
 <?php
@@ -299,7 +299,7 @@ $success = null;
 
 $old = [
     'install_key' => '',
-    'site_name' => post('site_name', '奇点'),
+    'site_name' => post('site_name', 'ZZ 中转站'),
     'site_url' => post('site_url', suggestedUrl()),
     'db_driver' => post('db_driver', 'sqlite'),
     'db_host' => post('db_host', '127.0.0.1'),
@@ -504,7 +504,7 @@ if ($isPost) {
             ];
         } catch (Throwable $exception) {
             $errors[] = '安装失败：'.$exception->getMessage();
-            error_log('[奇点 installer] '.$exception->getMessage());
+            error_log('[ZZ 中转站 installer] '.$exception->getMessage());
         }
     }
 }

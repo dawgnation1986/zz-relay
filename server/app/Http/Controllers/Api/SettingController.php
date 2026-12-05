@@ -13,7 +13,7 @@ use Illuminate\Support\Facades\Mail;
 class SettingController extends Controller
 {
     private const DEFAULTS = [
-        'site_name' => '奇点',
+        'site_name' => 'ZZ 中转站',
         'registration_enabled' => '1',
         'email_verification_required' => '0',
         'default_quota' => '500000',
@@ -166,7 +166,7 @@ class SettingController extends Controller
 
         try {
             MailConfigService::apply();
-            $siteName = (string) Setting::get('site_name', '奇点');
+            $siteName = (string) Setting::get('site_name', 'ZZ 中转站');
             Mail::raw("这是一封来自 {$siteName} 的 SMTP 测试邮件。\n\n发送时间：".now()->toDateTimeString(), function ($message) use ($data, $siteName) {
                 $message->to($data['email'])->subject($siteName.' SMTP 测试');
             });

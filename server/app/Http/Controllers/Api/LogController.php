@@ -72,7 +72,7 @@ class LogController extends Controller
         return response()->streamDownload(function () use ($query) {
             $out = fopen('php://output', 'w');
             fwrite($out, "\xEF\xBB\xBF");
-            fputcsv($out, ['时间', '用户', '模型', '渠道', '令牌', '输入 Token', '输出 Token', '总 Token', '消耗额度', '耗时 ms', '状态', '流式', '错误']);
+            fputcsv($out, ['时间', '用户', '模型', '渠道', '令牌', '上下文 Token', '输入 Token', '缓存命中 Token', '缓存写入 Token', '输出 Token', '总 Token', '套餐 Token 消耗', '扣费来源', '调用价值 (奇点)', '实扣奇点', '耗时 ms', '状态', '流式', '错误']);
             $query->with(['user', 'channel', 'token'])->orderByDesc('id')->chunk(300, function ($logs) use ($out) {
                 foreach ($logs as $log) {
                     fputcsv($out, [
@@ -81,10 +81,16 @@ class LogController extends Controller
                         $log->model,
                         $log->channel?->name,
                         $log->token?->name,
+                        $log->context_tokens,
                         $log->prompt_tokens,
+                        $log->cached_tokens,
+                        $log->cache_creation_tokens,
                         $log->completion_tokens,
                         $log->total_tokens,
+                        $log->token_quota,
+                        $log->billing_source,
                         $log->quota,
+                        $log->quota_charged,
                         $log->latency_ms,
                         $log->status < 400 ? '成功' : '失败',
                         $log->is_stream ? 'SSE' : '否',

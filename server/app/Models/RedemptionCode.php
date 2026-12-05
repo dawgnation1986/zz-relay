@@ -6,7 +6,7 @@ use Illuminate\Database\Eloquent\Model;
 
 class RedemptionCode extends Model
 {
-    protected $fillable = ['code', 'quota', 'status', 'used_by', 'used_at', 'created_by'];
+    protected $fillable = ['code', 'quota', 'reward_type', 'status', 'used_by', 'used_at', 'created_by'];
 
     protected function casts(): array
     {
@@ -28,6 +28,8 @@ class RedemptionCode extends Model
             'id' => $this->id,
             'code' => $this->code,
             'quota' => $this->quota,
+            'amount' => $this->quota,
+            'reward_type' => $this->reward_type ?: 'balance',
             'status' => $this->status,
             'used_by' => $this->used_by,
             'username' => $this->relationLoaded('user') ? $this->user?->username : null,

@@ -18,9 +18,23 @@
         <h1>找不到这笔订单</h1>
         <p>请回到控制台重新发起充值。</p>
     @elseif ($order->status === 'delivered')
-        <h1>支付成功，额度已到账</h1>
+        <h1>支付成功</h1>
         <p>订单号：{{ $order->order_no }}</p>
-        <p>到账额度：{{ number_format((int) $order->quota) }}</p>
+        @if (($order->order_type ?: 'recharge') === 'plan')
+            <p>套餐：{{ $order->plan_name ?: '订阅套餐' }}</p>
+            <p>套餐余额：{{ number_format((int) $order->token_quota) }}，已发放至套餐余额</p>
+            <p>有效期：{{ (int) $order->subscription_days }} 天</p>
+        @elseif (($order->order_type ?: 'recharge') === 'points')
+            <p>到账奇点：{{ number_format((int) $order->points_amount) }}</p>
+            <p>奇点可用于按奇点优先扣费，不能反向兑换余额。</p>
+        @else
+            @if (($order->currency ?: 'CNY') === 'USD')
+                <p>到账余额：${{ number_format((int) $order->quota / max(1, (int) \App\Models\Setting::quotaPerUsd()), 2) }} USD</p>
+            @else
+                <p>到账余额：¥{{ number_format((int) $order->quota / max(1, (int) \App\Models\Setting::get('payment_quota_per_cny', 70000)), 2) }}</p>
+            @endif
+            <p>余额已计入账户，可在仪表盘查看。</p>
+        @endif
     @elseif ($order->status === 'paid')
         <h1>支付成功，正在入账</h1>
         <p>请稍等几秒后回到控制台刷新余额。</p>

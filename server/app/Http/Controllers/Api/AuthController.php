@@ -131,11 +131,18 @@ class AuthController extends Controller
             'quota_per_cny' => max(1, (int) Setting::get('payment_quota_per_cny', 70000)),
             'usd_cny_rate' => (float) Setting::get('payment_usd_rate', 7.2),
             'pricing_mode' => (string) Setting::get('pricing_mode', 'USER'),
-            'site_name' => Setting::get('site_name', '奇点'),
+            'site_name' => Setting::get('site_name', 'ZZ 中转站'),
             'announcement' => Setting::get('announcement', ''),
             'announcement_unread' => $announcementUnread,
             'pending_invoices' => $pendingInvoices,
             'subscription' => app(SubscriptionService::class)->summary($user),
+            'wallet' => [
+                'balance' => (int) $user->quota,
+                'points' => (int) $user->points,
+                'plan_balance' => $user->tokenBalance(),
+                'balance_cny' => round((int) $user->quota / max(1, (int) Setting::get('payment_quota_per_cny', 70000)), 2),
+                'balance_usd' => round((int) $user->quota / max(1, Setting::quotaPerUsd()), 2),
+            ],
         ]);
     }
 
@@ -166,6 +173,22 @@ class AuthController extends Controller
         $user->forceFill(['password' => $data['new_password']])->save();
 
         return response()->json(['message' => '密码已更新']);
+    }
+
+    public function updateBillingPriority(Request $request): JsonResponse
+    {
+        $data = $request->validate([
+            'billing_priority' => ['required', 'in:balance,points,token,quota'],
+        ]);
+
+        $user = $request->attributes->get('auth_user');
+        $priority = in_array($data['billing_priority'], ['points'], true) ? 'points' : 'balance';
+        $user->forceFill(['billing_priority' => $priority])->save();
+
+        return response()->json([
+            'message' => '扣费顺序已更新',
+            'user' => $user->fresh()->toPublicArray(),
+        ]);
     }
 
     public function forgotPassword(Request $request): JsonResponse

@@ -44,22 +44,26 @@ class PaymentController extends Controller
             'amount' => ['required', 'numeric', 'min:0.01', 'max:1000000'],
             'pay_type' => ['nullable', 'in:alipay,wxpay,qqpay,bank'],
             'currency' => ['nullable', 'in:CNY,USD'],
+            'wallet' => ['nullable', 'in:balance,points'],
         ]);
 
         try {
-            $order = $this->payment->createOrder($request->user(), (float) $data['amount'], $data['pay_type'] ?? null, $data['currency'] ?? null);
+            $order = $this->payment->createOrder($request->user(), (float) $data['amount'], $data['pay_type'] ?? null, $data['currency'] ?? null, $data['wallet'] ?? 'balance');
         } catch (\InvalidArgumentException $e) {
             return response()->json(['message' => $e->getMessage()], 422);
         }
 
         return response()->json([
             'data' => [
+                'id' => $order->id,
                 'order_no' => $order->order_no,
                 'amount' => (float) $order->amount,
                 'currency' => $order->currency,
                 'pay_amount' => (float) $order->pay_amount,
                 'exchange_rate' => (float) $order->exchange_rate,
                 'quota' => $order->quota,
+                'points_amount' => (int) $order->points_amount,
+                'order_type' => $order->order_type,
                 'status' => $order->status,
                 'pay_url' => $this->payment->checkoutUrl($order),
             ],
@@ -128,7 +132,7 @@ class PaymentController extends Controller
                         $order->user?->username,
                         $order->currency ?: 'CNY',
                         number_format((float) $order->amount, 2, '.', ''),
-                        number_format((float) ($order->pay_amount ?: $order->amount), 2, '.', ''),
+                        number_format($order->payableAmount(), 2, '.', ''),
                         $order->quota,
                         $status,
                         $method,
@@ -182,7 +186,7 @@ class PaymentController extends Controller
             'currencies.*' => ['in:CNY,USD'],
             'usd_rate' => ['required', 'numeric', 'min:0.01', 'max:100'],
             'quota_per_cny' => ['required', 'integer', 'min:1'],
-            'min' => ['required', 'numeric', 'min:0.01'],
+            'min' => ['required', 'numeric', 'min:1'],
             'max' => ['required', 'numeric', 'min:0.01'],
             'shop_name' => ['nullable', 'string', 'max:80'],
             'notify_url' => ['nullable', 'string', 'max:255'],
@@ -274,7 +278,7 @@ class PaymentController extends Controller
             return response()->json(['message' => '订单已到账', 'data' => $order->toAdminArray()]);
         }
 
-        $result = $this->payment->markPaid($order->order_no, [], (float) ($order->pay_amount ?: $order->amount), true, true);
+        $result = $this->payment->markPaid($order->order_no, [], $order->payableAmount(), true, true);
         if (! $result['ok']) {
             return response()->json(['message' => '补单失败：'.$result['code']], 422);
         }

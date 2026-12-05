@@ -261,9 +261,13 @@ class GeminiAdapter
     {
         $prompt = (int) ($metadata['promptTokenCount'] ?? 0);
         $completion = (int) ($metadata['candidatesTokenCount'] ?? 0);
+        $cached = (int) ($metadata['cachedContentTokenCount'] ?? 0);
 
         return [
             'prompt_tokens' => $prompt,
+            'context_tokens' => $prompt,
+            'cached_tokens' => $cached,
+            'cache_creation_tokens' => 0,
             'completion_tokens' => $completion,
             'total_tokens' => (int) ($metadata['totalTokenCount'] ?? ($prompt + $completion)),
         ];

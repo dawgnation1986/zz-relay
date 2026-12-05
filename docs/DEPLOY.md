@@ -152,7 +152,7 @@ systemd 示例：
 
 ```ini
 [Unit]
-Description=奇点
+Description=ZZ 中转站
 After=network.target
 
 [Service]

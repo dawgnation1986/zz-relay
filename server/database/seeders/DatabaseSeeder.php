@@ -39,11 +39,11 @@ class DatabaseSeeder extends Seeder
     private function seedSettings(): void
     {
         $defaults = [
-            'site_name' => '奇点',
+            'site_name' => 'ZZ 中转站',
             'registration_enabled' => '1',
             'default_quota' => '500000',
             'quota_per_usd' => '500000',
-            'announcement' => '欢迎使用，注册即送 1 美元体验余额。',
+            'announcement' => '欢迎使用，注册即送 50 万奇点体验额度。',
             'allow_user_create_token' => '1',
         ];
 

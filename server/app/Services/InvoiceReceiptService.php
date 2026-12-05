@@ -59,7 +59,7 @@ class InvoiceReceiptService
         imagefilledellipse($image, 1080, 60, 260, 260, imagecolorallocate($image, 30, 41, 59));
         imagefilledellipse($image, 1170, 210, 150, 150, imagecolorallocate($image, 37, 99, 235));
 
-        $siteName = (string) Setting::get('site_name', '奇点');
+        $siteName = (string) Setting::get('site_name', 'ZZ 中转站');
         $this->text($image, 80, 100, 30, $font, '#ffffff', $siteName);
         $this->text($image, 80, 170, 52, $font, '#ffffff', '电子收据');
         $this->text($image, 80, 212, 16, $font, '#94a3b8', 'ELECTRONIC RECEIPT');

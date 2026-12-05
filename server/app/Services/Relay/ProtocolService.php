@@ -107,13 +107,27 @@ class ProtocolService
 
             $usage = $this->usage($result['body'], $json);
             $cost = $price ? $this->billing->calculate($price, $usage['prompt_tokens'], $usage['completion_tokens']) : 0;
-            if ($cost > 0) {
-                $this->billing->charge($token->user, $token, $cost);
-            }
+            $billing = $cost > 0
+                ? $this->billing->charge($token->user, $token, $cost, (int) $usage['total_tokens'])
+                : [
+                    'quota_cost' => 0, 'quota_charged' => 0, 'quota_remaining' => (int) $token->user->quota,
+                    'token_used' => 0, 'token_remaining' => $this->billing->availableTokens($token->user),
+                    'points_charged' => 0, 'points_remaining' => (int) $token->user->points,
+                    'billing_source' => 'none', 'billing_priority' => $token->user->billing_priority === 'points' ? 'points' : 'balance',
+                ];
 
-            $this->writeLog($request, $token, $channel, $model, $usage, $cost, false, $start, $result['status']);
+            $this->writeLog($request, $token, $channel, $model, $usage, $cost, $billing, false, $start, $result['status']);
 
-            return $this->rawResponse($result, $result['status']);
+            return $this->rawResponse($result, $result['status'])->withHeaders([
+                'X-Quota-Cost' => (string) (int) $billing['quota_cost'],
+                'X-Quota-Remaining' => (string) (int) $billing['quota_remaining'],
+                'X-Token-Quota-Used' => (string) (int) $billing['token_used'],
+                'X-Token-Quota-Remaining' => (string) (int) $billing['token_remaining'],
+                'X-Points-Charged' => (string) (int) ($billing['points_charged'] ?? 0),
+                'X-Points-Remaining' => (string) (int) ($billing['points_remaining'] ?? 0),
+                'X-Billing-Source' => (string) $billing['billing_source'],
+                'X-Billing-Priority' => (string) $billing['billing_priority'],
+            ]);
         }
 
         $this->writeFailureLog($request, $token, $model ?: $endpoint, $lastError, $lastStatus, $start);
@@ -355,6 +369,8 @@ class ProtocolService
             $usage = is_array($body['usage'] ?? null) ? $body['usage'] : [];
             $prompt = (int) ($usage['prompt_tokens'] ?? $usage['input_tokens'] ?? $usage['total_tokens'] ?? 0);
             $completion = (int) ($usage['completion_tokens'] ?? $usage['output_tokens'] ?? 0);
+            $cached = (int) ($usage['prompt_tokens_details']['cached_tokens'] ?? $usage['cached_tokens'] ?? $usage['cache_read_input_tokens'] ?? 0);
+            $cacheCreation = (int) ($usage['cache_creation_input_tokens'] ?? 0);
         }
 
         if ($prompt === 0) {
@@ -363,6 +379,9 @@ class ProtocolService
 
         return [
             'prompt_tokens' => $prompt,
+            'context_tokens' => $prompt,
+            'cached_tokens' => $cached ?? 0,
+            'cache_creation_tokens' => $cacheCreation ?? 0,
             'completion_tokens' => $completion,
             'total_tokens' => $prompt + $completion,
         ];
@@ -383,7 +402,7 @@ class ProtocolService
         return $text !== '' ? mb_substr($text, 0, 300) : '上游返回 HTTP '.$status;
     }
 
-    private function writeLog(Request $request, Token $token, Channel $channel, string $model, array $usage, int $cost, bool $estimated, float $start, int $status): void
+    private function writeLog(Request $request, Token $token, Channel $channel, string $model, array $usage, int $cost, array $billing, bool $estimated, float $start, int $status): void
     {
         $this->billing->log([
             'user_id' => $token->user_id,
@@ -391,9 +410,16 @@ class ProtocolService
             'channel_id' => $channel->id,
             'model' => $model,
             'prompt_tokens' => (int) ($usage['prompt_tokens'] ?? 0),
+            'context_tokens' => (int) ($usage['context_tokens'] ?? $usage['prompt_tokens'] ?? 0),
+            'cached_tokens' => (int) ($usage['cached_tokens'] ?? 0),
+            'cache_creation_tokens' => (int) ($usage['cache_creation_tokens'] ?? 0),
             'completion_tokens' => (int) ($usage['completion_tokens'] ?? 0),
             'total_tokens' => (int) ($usage['total_tokens'] ?? 0),
             'quota' => $cost,
+            'quota_charged' => (int) ($billing['quota_charged'] ?? 0),
+            'points_charged' => (int) ($billing['points_charged'] ?? 0),
+            'token_quota' => (int) ($billing['token_used'] ?? 0),
+            'billing_source' => (string) ($billing['billing_source'] ?? 'balance'),
             'amount' => $this->billing->amount($cost),
             'latency_ms' => (int) ((microtime(true) - $start) * 1000),
             'is_stream' => false,
@@ -412,9 +438,15 @@ class ProtocolService
             'channel_id' => null,
             'model' => $model,
             'prompt_tokens' => 0,
+            'context_tokens' => 0,
+            'cached_tokens' => 0,
+            'cache_creation_tokens' => 0,
             'completion_tokens' => 0,
             'total_tokens' => 0,
             'quota' => 0,
+            'points_charged' => 0,
+            'token_quota' => 0,
+            'billing_source' => 'none',
             'amount' => 0,
             'latency_ms' => (int) ((microtime(true) - $start) * 1000),
             'is_stream' => false,

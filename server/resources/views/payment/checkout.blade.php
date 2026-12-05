@@ -21,7 +21,13 @@
     @if (($order->currency ?: 'CNY') === 'USD')
         <p>充值金额：${{ number_format((float) $order->amount, 2) }} USD，按 1 USD = {{ number_format((float) ($order->exchange_rate ?: 7.2), 4) }} CNY 折算</p>
     @endif
-    <p>到账额度：{{ number_format((int) $order->quota) }}</p>
+    @if (($order->order_type ?: 'recharge') === 'plan')
+        <p>套餐：{{ $order->plan_name ?: '订阅套餐' }}，套餐余额 {{ number_format((int) $order->token_quota) }}</p>
+    @elseif (($order->order_type ?: 'recharge') === 'points')
+        <p>到账奇点：{{ number_format((int) $order->points_amount) }}</p>
+    @else
+        <p>到账余额：¥{{ number_format((int) $order->quota / max(1, (int) \App\Models\Setting::get('payment_quota_per_cny', 70000)), 2) }}</p>
+    @endif
     <form id="payForm" method="post" action="{{ $action }}">
         @foreach ($params as $key => $value)
             <input type="hidden" name="{{ $key }}" value="{{ $value }}">

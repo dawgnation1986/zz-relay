@@ -3,19 +3,19 @@
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>奇点 - 一个 Key 调用所有主流大模型</title>
+    <title>ZZ 中转站 - 一个 Key 调用所有主流大模型</title>
     <meta name="description" content="统一的 AI 模型 API 中转服务，兼容 OpenAI、Anthropic、Gemini 协议，多渠道自动容灾，按量计费。">
     <link rel="icon" href="/assets/logo-mark-64.png" type="image/png">
-    <link rel="stylesheet" href="/site/site.css?v=20261205b">
+    <link rel="stylesheet" href="/site/site.css?v=20261206c">
 </head>
 <body>
 
 <header class="site-nav" id="siteNav">
     <div class="container nav-row">
         <a class="brand" href="/" aria-label="返回首页">
-            <span class="brand-mark">奇</span>
+            <span class="brand-mark">Z</span>
             <span class="brand-text">
-                <strong id="brandName">奇点</strong>
+                <strong id="brandName">ZZ 中转站</strong>
                 <small>AI API Relay</small>
             </span>
         </a>
@@ -64,7 +64,7 @@
                 <ul class="hero-points">
                     <li>
                         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>
-                        注册即送 1 美元额度
+                        注册即送 1 美元余额
                     </li>
                     <li>
                         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>
@@ -114,7 +114,7 @@
             <div class="section-head reveal">
                 <span class="eyebrow">产品能力</span>
                 <h2>把复杂的模型接入，收进一个接口</h2>
-                <p>渠道、协议、计费、额度都在后台统一管理，业务侧只面对一套 OpenAI 风格的 API。</p>
+                <p>渠道、协议、计费、余额都在后台统一管理，业务侧只面对一套 OpenAI 风格的 API。</p>
             </div>
 
             <div class="feature-grid">
@@ -162,8 +162,8 @@
                     <span class="feature-icon">
                         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="6" width="18" height="13" rx="2.5"/><path d="M3 10h18M7 15h3"/></svg>
                     </span>
-                    <h3>额度与充值</h3>
-                    <p>管理员可直接调整额度，也可以用兑换码充值，不依赖第三方支付即可先跑起来。</p>
+                    <h3>余额与充值</h3>
+                    <p>管理员可直接调整账户余额，也可以用兑换码充值，不依赖第三方支付即可先跑起来。</p>
                 </article>
             </div>
         </div>
@@ -232,7 +232,7 @@
                         <span class="step-num">1</span>
                         <div>
                             <h3>注册并登录控制台</h3>
-                            <p>注册后自动获得体验额度，无需绑定支付方式。</p>
+                            <p>注册后自动获得体验余额，无需绑定支付方式。</p>
                         </div>
                     </div>
                     <div class="step">
@@ -294,6 +294,69 @@
             </div>
         </div>
     </section>
+
+    <section class="section" id="responses">
+        <div class="container">
+            <div class="section-head reveal">
+                <span class="eyebrow">返回结果</span>
+                <h2>看懂每一次 API 响应</h2>
+                <p>成功时返回标准 OpenAI 结构；失败时统一返回可读的 <code>error.message</code>，不会再出现转义 JSON。</p>
+            </div>
+
+            <div class="response-grid">
+                <article class="response-card is-ok reveal">
+                    <span class="response-code">200</span>
+                    <h3>调用成功</h3>
+                    <p>返回 <code>choices</code>、<code>usage</code> 等标准字段。流式请求以 SSE 逐块返回，最后一帧带 <code>[DONE]</code>。</p>
+                </article>
+                <article class="response-card reveal">
+                    <span class="response-code">400</span>
+                    <h3>请求参数有误</h3>
+                    <p>模型名、消息格式、图片参数或温度值不合法。按 <code>error.message</code> 修正请求体后重试。</p>
+                </article>
+                <article class="response-card reveal">
+                    <span class="response-code">401</span>
+                    <h3>鉴权失败</h3>
+                    <p>令牌缺失、已停用或已删除。检查 <code>Authorization: Bearer sk-...</code> 是否完整。</p>
+                </article>
+                <article class="response-card reveal">
+                    <span class="response-code">402</span>
+                    <h3>余额不足</h3>
+                    <p>账户余额、套餐余额和奇点都已用完。充值余额或购买套餐后即可恢复调用。</p>
+                </article>
+                <article class="response-card reveal">
+                    <span class="response-code">429</span>
+                    <h3>触发限流</h3>
+                    <p>超过令牌的每分钟请求数或并发限制。降低频率，或等待响应头中的重置时间。</p>
+                </article>
+                <article class="response-card reveal">
+                    <span class="response-code">5xx</span>
+                    <h3>上游异常</h3>
+                    <p>渠道超时或返回异常。系统会按渠道顺序自动重试；仍失败时请稍后再试或联系管理员。</p>
+                </article>
+            </div>
+
+            <div class="response-example reveal">
+                <div class="response-example-head">
+                    <b>错误响应示例</b>
+                    <span>HTTP 402 · application/json</span>
+                </div>
+                <pre><code>{
+  "error": {
+    "message": "账户余额、套餐余额和奇点均已用完，请先充值、兑换或购买套餐",
+    "type": "insufficient_quota",
+    "code": "insufficient_quota"
+  }
+}</code></pre>
+            </div>
+
+            <div class="response-note reveal">
+                <span>扣费顺序：余额优先时套餐余额 → 账户余额 → 奇点；奇点优先时奇点 → 套餐余额 → 账户余额。</span>
+                <span>响应头 <code>X-Billing-Source</code> 会标明本次实际扣费来源，<code>X-Points-Charged</code> 为本次扣除奇点。</span>
+            </div>
+        </div>
+    </section>
+
     <section class="section section-soft" id="faq">
         <div class="container">
             <div class="section-head reveal">
@@ -327,7 +390,7 @@
         <div class="container">
             <div class="cta-panel reveal">
                 <div>
-                    <h2>现在注册，领取 1 美元体验额度</h2>
+                    <h2>现在注册，领取 1 美元体验余额</h2>
                     <p>先跑通一次请求，再决定要不要接入生产环境。</p>
                 </div>
                 <div class="cta-actions">
@@ -343,8 +406,8 @@
     <div class="container footer-grid">
         <div class="footer-brand">
             <a class="brand" href="/">
-                <span class="brand-mark">奇</span>
-                <span class="brand-text"><strong class="footer-name">奇点</strong><small>AI API Relay</small></span>
+                <span class="brand-mark">Z</span>
+                <span class="brand-text"><strong class="footer-name">ZZ 中转站</strong><small>AI API Relay</small></span>
             </a>
             <p>统一的 AI 模型 API 中转服务，兼容 OpenAI、Anthropic 与 Gemini 协议。</p>
         </div>
@@ -365,11 +428,11 @@
             <h4>账户</h4>
             <a href="/console/#/login">登录</a>
             <a href="/console/#/register">注册</a>
-            <a href="/console/#/redeem">兑换额度</a>
+            <a href="/console/#/redeem">兑换余额</a>
         </div>
     </div>
     <div class="container footer-bottom">
-        <span>© <span id="year">2026</span> 奇点</span>
+        <span>© <span id="year">2026</span> ZZ 中转站</span>
         <span>Laravel · Vue 3 · Element Plus</span>
     </div>
 </footer>

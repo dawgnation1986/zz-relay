@@ -28,12 +28,12 @@ class DashboardController extends Controller
 
         $base = RelayLog::query()->where('user_id', $user->id);
 
-        $totals = (clone $base)->selectRaw('COUNT(*) as requests, COALESCE(SUM(quota),0) as quota, COALESCE(SUM(total_tokens),0) as tokens')->first();
-        $today = (clone $base)->where('created_at', '>=', Carbon::today())->selectRaw('COUNT(*) as requests, COALESCE(SUM(quota),0) as quota, COALESCE(SUM(total_tokens),0) as tokens')->first();
+        $totals = (clone $base)->selectRaw('COUNT(*) as requests, COALESCE(SUM(quota),0) as quota, COALESCE(SUM(quota_charged),0) as quota_charged, COALESCE(SUM(token_quota),0) as token_quota, COALESCE(SUM(points_charged),0) as points_charged, COALESCE(SUM(total_tokens),0) as tokens')->first();
+        $today = (clone $base)->where('created_at', '>=', Carbon::today())->selectRaw('COUNT(*) as requests, COALESCE(SUM(quota),0) as quota, COALESCE(SUM(quota_charged),0) as quota_charged, COALESCE(SUM(token_quota),0) as token_quota, COALESCE(SUM(points_charged),0) as points_charged, COALESCE(SUM(total_tokens),0) as tokens')->first();
 
         $seriesRows = (clone $base)
             ->where('created_at', '>=', $start)
-            ->selectRaw('DATE(created_at) as d, COUNT(*) as requests, COALESCE(SUM(quota),0) as quota, COALESCE(SUM(total_tokens),0) as tokens')
+            ->selectRaw('DATE(created_at) as d, COUNT(*) as requests, COALESCE(SUM(quota),0) as quota, COALESCE(SUM(quota_charged),0) as quota_charged, COALESCE(SUM(token_quota),0) as token_quota, COALESCE(SUM(points_charged),0) as points_charged, COALESCE(SUM(total_tokens),0) as tokens')
             ->groupBy('d')
             ->get()
             ->keyBy('d');
@@ -47,18 +47,21 @@ class DashboardController extends Controller
                 'date' => $date,
                 'requests' => (int) ($row->requests ?? 0),
                 'quota' => (int) ($row->quota ?? 0),
+                'quota_charged' => (int) ($row->quota_charged ?? 0),
+                'token_quota' => (int) ($row->token_quota ?? 0),
+                'points_charged' => (int) ($row->points_charged ?? 0),
                 'tokens' => (int) ($row->tokens ?? 0),
             ];
         }
 
         $models = (clone $base)
             ->where('created_at', '>=', $start)
-            ->selectRaw('model, COUNT(*) as requests, COALESCE(SUM(quota),0) as quota')
+            ->selectRaw('model, COUNT(*) as requests, COALESCE(SUM(quota),0) as quota, COALESCE(SUM(quota_charged),0) as quota_charged')
             ->groupBy('model')
             ->orderByDesc('requests')
             ->limit(8)
             ->get()
-            ->map(fn ($row) => ['model' => $row->model, 'requests' => (int) $row->requests, 'quota' => (int) $row->quota]);
+            ->map(fn ($row) => ['model' => $row->model, 'requests' => (int) $row->requests, 'quota' => (int) $row->quota, 'quota_charged' => (int) $row->quota_charged]);
 
         $recent = (clone $base)->orderByDesc('id')->limit(10)->get()->map->toApiArray();
 
@@ -66,10 +69,16 @@ class DashboardController extends Controller
             'user' => $user->toPublicArray(),
             'total_requests' => (int) ($totals->requests ?? 0),
             'total_quota' => (int) ($totals->quota ?? 0),
+            'total_quota_charged' => (int) ($totals->quota_charged ?? 0),
+            'total_token_quota' => (int) ($totals->token_quota ?? 0),
+            'total_points_charged' => (int) ($totals->points_charged ?? 0),
             'total_tokens' => (int) ($totals->tokens ?? 0),
             'today' => [
                 'requests' => (int) ($today->requests ?? 0),
                 'quota' => (int) ($today->quota ?? 0),
+                'quota_charged' => (int) ($today->quota_charged ?? 0),
+                'token_quota' => (int) ($today->token_quota ?? 0),
+                'points_charged' => (int) ($today->points_charged ?? 0),
                 'tokens' => (int) ($today->tokens ?? 0),
             ],
             'series' => $series,
@@ -77,6 +86,13 @@ class DashboardController extends Controller
             'recent' => $recent,
             'token_count' => Token::query()->where('user_id', $user->id)->count(),
             'quota_per_usd' => Setting::quotaPerUsd(),
+            'quota_per_cny' => max(1, (int) Setting::get('payment_quota_per_cny', 70000)),
+            'wallet' => [
+                'balance' => (int) $user->quota,
+                'points' => (int) $user->points,
+                'plan_balance' => $user->tokenBalance(),
+                'billing_priority' => $user->billing_priority === 'points' ? 'points' : 'balance',
+            ],
         ]);
     }
 
@@ -85,12 +101,12 @@ class DashboardController extends Controller
         $start = Carbon::today()->subDays(6);
         $base = RelayLog::query();
 
-        $totals = (clone $base)->selectRaw('COUNT(*) as requests, COALESCE(SUM(quota),0) as quota, COALESCE(SUM(total_tokens),0) as tokens')->first();
-        $today = (clone $base)->where('created_at', '>=', Carbon::today())->selectRaw('COUNT(*) as requests, COALESCE(SUM(quota),0) as quota, COALESCE(SUM(total_tokens),0) as tokens')->first();
+        $totals = (clone $base)->selectRaw('COUNT(*) as requests, COALESCE(SUM(quota),0) as quota, COALESCE(SUM(quota_charged),0) as quota_charged, COALESCE(SUM(token_quota),0) as token_quota, COALESCE(SUM(points_charged),0) as points_charged, COALESCE(SUM(total_tokens),0) as tokens')->first();
+        $today = (clone $base)->where('created_at', '>=', Carbon::today())->selectRaw('COUNT(*) as requests, COALESCE(SUM(quota),0) as quota, COALESCE(SUM(quota_charged),0) as quota_charged, COALESCE(SUM(token_quota),0) as token_quota, COALESCE(SUM(points_charged),0) as points_charged, COALESCE(SUM(total_tokens),0) as tokens')->first();
 
         $seriesRows = (clone $base)
             ->where('created_at', '>=', $start)
-            ->selectRaw('DATE(created_at) as d, COUNT(*) as requests, COALESCE(SUM(quota),0) as quota, COALESCE(SUM(total_tokens),0) as tokens')
+            ->selectRaw('DATE(created_at) as d, COUNT(*) as requests, COALESCE(SUM(quota),0) as quota, COALESCE(SUM(quota_charged),0) as quota_charged, COALESCE(SUM(token_quota),0) as token_quota, COALESCE(SUM(points_charged),0) as points_charged, COALESCE(SUM(total_tokens),0) as tokens')
             ->groupBy('d')
             ->get()
             ->keyBy('d');
@@ -104,18 +120,21 @@ class DashboardController extends Controller
                 'date' => $date,
                 'requests' => (int) ($row->requests ?? 0),
                 'quota' => (int) ($row->quota ?? 0),
+                'quota_charged' => (int) ($row->quota_charged ?? 0),
+                'token_quota' => (int) ($row->token_quota ?? 0),
+                'points_charged' => (int) ($row->points_charged ?? 0),
                 'tokens' => (int) ($row->tokens ?? 0),
             ];
         }
 
         $models = (clone $base)
             ->where('created_at', '>=', $start)
-            ->selectRaw('model, COUNT(*) as requests, COALESCE(SUM(quota),0) as quota')
+            ->selectRaw('model, COUNT(*) as requests, COALESCE(SUM(quota),0) as quota, COALESCE(SUM(quota_charged),0) as quota_charged')
             ->groupBy('model')
             ->orderByDesc('requests')
             ->limit(8)
             ->get()
-            ->map(fn ($row) => ['model' => $row->model, 'requests' => (int) $row->requests, 'quota' => (int) $row->quota]);
+            ->map(fn ($row) => ['model' => $row->model, 'requests' => (int) $row->requests, 'quota' => (int) $row->quota, 'quota_charged' => (int) $row->quota_charged]);
 
         $channelRows = (clone $base)
             ->where('created_at', '>=', $start)
@@ -273,10 +292,16 @@ class DashboardController extends Controller
             'errors' => $siteReport['errors'],
             'total_requests' => (int) ($totals->requests ?? 0),
             'total_quota' => (int) ($totals->quota ?? 0),
+            'total_quota_charged' => (int) ($totals->quota_charged ?? 0),
+            'total_token_quota' => (int) ($totals->token_quota ?? 0),
+            'total_points_charged' => (int) ($totals->points_charged ?? 0),
             'total_tokens' => (int) ($totals->tokens ?? 0),
             'today' => [
                 'requests' => (int) ($today->requests ?? 0),
                 'quota' => (int) ($today->quota ?? 0),
+                'quota_charged' => (int) ($today->quota_charged ?? 0),
+                'token_quota' => (int) ($today->token_quota ?? 0),
+                'points_charged' => (int) ($today->points_charged ?? 0),
                 'tokens' => (int) ($today->tokens ?? 0),
             ],
             'today_revenue' => $todayRevenue,

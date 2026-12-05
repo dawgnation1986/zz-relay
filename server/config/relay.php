@@ -1,7 +1,7 @@
 <?php
 
 return [
-    'name' => env('APP_NAME', '奇点'),
+    'name' => env('APP_NAME', 'ZZ 中转站'),
 
     // 1 美元对应的额度单位。默认 500000，即 1 token 倍率 1 = 1 quota = 1/500000 美元。
     'quota_per_usd' => (int) env('RELAY_QUOTA_PER_USD', 500000),

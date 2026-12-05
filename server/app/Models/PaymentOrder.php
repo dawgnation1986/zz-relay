@@ -8,8 +8,9 @@ use Illuminate\Support\Str;
 class PaymentOrder extends Model
 {
     protected $fillable = [
-        'order_no', 'user_id', 'amount', 'currency', 'pay_amount', 'exchange_rate', 'quota', 'status', 'pay_type',
-        'order_type', 'plan_id', 'plan_name', 'subscription_days',
+        'order_no', 'user_id', 'amount', 'currency', 'pay_amount', 'credit_cny', 'exchange_rate',
+        'quota', 'points_amount', 'token_quota', 'status', 'pay_type', 'order_type', 'change_type',
+        'plan_id', 'plan_name', 'subscription_days',
         'trade_no', 'pay_token', 'notify_raw', 'paid_at', 'delivered_at',
     ];
 
@@ -18,8 +19,11 @@ class PaymentOrder extends Model
         return [
             'amount' => 'decimal:2',
             'pay_amount' => 'decimal:2',
+            'credit_cny' => 'decimal:2',
             'exchange_rate' => 'decimal:6',
             'quota' => 'integer',
+            'points_amount' => 'integer',
+            'token_quota' => 'integer',
             'subscription_days' => 'integer',
             'paid_at' => 'datetime',
             'delivered_at' => 'datetime',
@@ -46,6 +50,11 @@ class PaymentOrder extends Model
         return 'ZZ'.date('YmdHis').strtoupper(Str::random(6));
     }
 
+    public function payableAmount(): float
+    {
+        return $this->pay_amount !== null ? (float) $this->pay_amount : (float) $this->amount;
+    }
+
     public function toAdminArray(): array
     {
         return [
@@ -54,10 +63,14 @@ class PaymentOrder extends Model
             'username' => $this->relationLoaded('user') ? $this->user?->username : null,
             'amount' => (float) $this->amount,
             'currency' => $this->currency ?: 'CNY',
-            'pay_amount' => (float) ($this->pay_amount ?: $this->amount),
+            'pay_amount' => $this->payableAmount(),
+            'credit_cny' => (float) $this->credit_cny,
             'exchange_rate' => (float) ($this->exchange_rate ?: 1),
             'quota' => $this->quota,
+            'points_amount' => (int) $this->points_amount,
+            'token_quota' => $this->token_quota,
             'order_type' => $this->order_type ?: 'recharge',
+            'change_type' => $this->change_type ?: 'new',
             'plan_id' => $this->plan_id,
             'plan_name' => $this->plan_name,
             'subscription_days' => $this->subscription_days,
