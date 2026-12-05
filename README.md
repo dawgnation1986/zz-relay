@@ -176,6 +176,40 @@ export ANTHROPIC_AUTH_TOKEN=sk-你的Key
 - 云服务器部署步骤见 `docs/DEPLOY.md`：共享虚拟主机优先用 `/install/` 网页安装器，有 SSH 也可以用 CLI；Nginx、Node 可选代理和支付回调检查都在里面。业务全部由 PHP 执行，Nginx/Apache + PHP-FPM 不需要 Node。
 - Web 根目录必须指向 `server/public`，不要指向项目根目录
 - Nginx / Apache 配置参考 `deploy/` 目录，关键是关闭 `fastcgi_buffering` / `gzip`，并把超时调到 600 秒，否则流式输出会被缓冲成一次性返回
+
+共享虚拟主机不能把根目录指向 `server/public` 时，按实际运行目录补伪静态；规则目标都是该目录下的 `index.php`：
+
+```nginx
+location / {
+    try_files $uri $uri/ /index.php?$query_string;
+}
+```
+
+Apache 使用：
+
+```apache
+RewriteEngine On
+RewriteCond %{REQUEST_FILENAME} !-f
+RewriteCond %{REQUEST_FILENAME} !-d
+RewriteRule ^ index.php [L]
+```
+
+如果面板有“默认文档”，在 `fileinfo` 无法开启的测试环境里按下面顺序填，让静态首页优先，避免首页走 `response()->file()` 触发 500：
+
+```text
+index.html
+index.php
+versions.php
+index.htm
+default.php
+default.htm
+default.html
+```
+
+Nginx 对应配置是 `index index.html index.php;`。
+
+`index.php` 不能删除，API、安装器和后台路由还要使用它。正式环境开启 `fileinfo` 后，应恢复 `index.php` 优先，或直接把根目录指向 `server/public`。完整说明见 [共享虚拟主机部署](docs/SHARED_HOSTING.md)。
+
 - PHP 建议关闭 `output_buffering`，`max_execution_time=0`
 - 正式环境请把 `.env` 里的 `APP_DEBUG` 改为 `false`，并修改默认账号密码
 - 数据库默认 SQLite，适合单机小流量；并发较高时建议切换 MySQL：
