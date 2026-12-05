@@ -844,6 +844,7 @@
                         { label: '启用渠道', value: fmt(data.channel_count), sub: '当前可用上游', icon: 'Connection' },
                         { label: 'API 总余额', value: data.balance_summary && data.balance_summary.known_count ? balanceText(data.balance_summary.total, data.balance_summary.currency) : '未填写', sub: data.balance_summary && data.balance_summary.known_count ? ('低余额 ' + fmt(data.balance_summary.low_count) + ' / 已过期 ' + fmt(data.balance_summary.expired_count) + ' · 点击查看') : '尚未填写渠道余额 · 点击去填写', icon: 'Wallet', to: '/balances' },
                         { label: '今日请求', value: fmt(data.today.requests), sub: '今日 Token ' + fmt(data.today.tokens), icon: 'DataLine' },
+                        { label: '总 Token 消耗', value: fmt(data.total_tokens), sub: '累计请求 ' + fmt(data.total_requests), icon: 'TrendCharts' },
                         { label: '今日消耗', value: usd(data.today.quota), sub: '累计 ' + usd(data.total_quota), icon: 'Wallet' },
                         { label: '今日收入', value: '¥' + Number(data.today_revenue || 0).toFixed(2), sub: '已到账 ' + fmt(data.today_orders) + ' 笔', icon: 'Coin' },
                         { label: '待处理订单', value: fmt(data.pending_orders), sub: '待支付充值订单', icon: 'Ticket' },
@@ -858,7 +859,7 @@
                     { label: '账户余额', value: state.user ? usd(state.user.quota) : '-', sub: '可用额度 ' + fmt(state.user ? state.user.quota : 0), icon: 'Wallet' },
                     { label: '今日请求', value: fmt(data.today.requests), sub: '今日 Token ' + fmt(data.today.tokens), icon: 'DataLine' },
                     { label: '今日消耗', value: usd(data.today.quota), sub: '累计消耗 ' + usd(data.total_quota), icon: 'Coin' },
-                    { label: '累计 Token', value: fmt(data.total_tokens), sub: '累计请求 ' + fmt(data.total_requests), icon: 'TrendCharts' },
+                    { label: '总 Token 消耗', value: fmt(data.total_tokens), sub: '累计请求 ' + fmt(data.total_requests), icon: 'TrendCharts' },
                 ];
             });
 
