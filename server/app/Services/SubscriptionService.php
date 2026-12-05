@@ -96,4 +96,41 @@ class SubscriptionService
             ]);
         });
     }
+
+    /**
+     * 管理员直接发放套餐：立即增加额度，并创建或顺延订阅，不生成支付订单。
+     */
+    public function grant(User $user, Plan $plan, int $days, ?int $quota = null): UserSubscription
+    {
+        $days = max(1, min(3650, $days));
+        $quota = max(0, (int) ($quota ?? $plan->quota));
+
+        return DB::transaction(function () use ($user, $plan, $days, $quota) {
+            if ($quota > 0) {
+                User::query()->whereKey($user->id)->increment('quota', $quota);
+            }
+
+            $latest = UserSubscription::query()
+                ->where('user_id', $user->id)
+                ->orderByDesc('expires_at')
+                ->orderByDesc('id')
+                ->lockForUpdate()
+                ->first();
+
+            $start = $latest && $latest->expires_at && $latest->expires_at->isFuture()
+                ? $latest->expires_at->copy()
+                : now();
+
+            return UserSubscription::query()->create([
+                'user_id' => $user->id,
+                'plan_id' => $plan->id,
+                'plan_name' => $plan->name,
+                'price_cny' => 0,
+                'quota' => $quota,
+                'starts_at' => $start,
+                'expires_at' => $start->copy()->addDays($days),
+                'payment_order_id' => null,
+            ]);
+        });
+    }
 }

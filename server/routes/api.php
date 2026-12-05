@@ -134,6 +134,8 @@ Route::middleware('api.auth')->group(function () {
         Route::get('payment/summary', [PaymentController::class, 'adminSummary']);
         Route::post('payment/orders/{order}/simulate', [PaymentController::class, 'simulate']);
         Route::get('plans', [SubscriptionController::class, 'adminIndex']);
+        Route::post('plans', [SubscriptionController::class, 'adminStore']);
         Route::put('plans/{plan}', [SubscriptionController::class, 'adminUpdate']);
+        Route::post('plans/{plan}/grant', [SubscriptionController::class, 'adminGrant']);
     });
 });

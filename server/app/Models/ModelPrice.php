@@ -10,7 +10,7 @@ class ModelPrice extends Model
         'model', 'type', 'prompt_ratio', 'completion_ratio',
         'fixed_quota', 'enabled', 'remark',
         'context_window', 'max_output', 'supports_tools', 'supports_vision', 'supports_reasoning',
-        'cost_prompt_per_m', 'cost_completion_per_m',
+        'cost_prompt_per_m', 'cost_completion_per_m', 'cost_currency',
     ];
 
     protected function casts(): array
@@ -67,6 +67,7 @@ class ModelPrice extends Model
         return array_merge($this->toApiArray(), [
             'cost_prompt_per_m' => (float) $this->cost_prompt_per_m,
             'cost_completion_per_m' => (float) $this->cost_completion_per_m,
+            'cost_currency' => strtoupper((string) ($this->cost_currency ?: 'USD')),
         ]);
     }
 }

@@ -122,6 +122,46 @@
     }
 
     /**
+     * 人民币计价的金额（套餐、利润、实收）按当前显示币种换算。
+     */
+    function moneyFromCny(value) {
+        const amount = Number(value || 0);
+        if (state.displayCurrency === 'USD') {
+            return formatAmount('$', amount / (state.usdCnyRate || 7.2));
+        }
+
+        return formatAmount('¥', amount);
+    }
+
+    function amountFromCny(value) {
+        const amount = Number(value || 0);
+        const display = state.displayCurrency === 'USD' ? amount / (state.usdCnyRate || 7.2) : amount;
+
+        return display.toFixed(2).replace(/\.00$/, '');
+    }
+
+    function currencySymbol() {
+        return state.displayCurrency === 'USD' ? '$' : '¥';
+    }
+
+    /**
+     * 上游成本按模型自己的成本币种理解，再换算到当前显示币种。
+     */
+    function costToDisplay(value, currency) {
+        const amount = Number(value || 0);
+        const rate = state.usdCnyRate || 7.2;
+        if (String(currency || 'USD').toUpperCase() === 'USD') {
+            return state.displayCurrency === 'USD' ? amount : amount * rate;
+        }
+
+        return state.displayCurrency === 'USD' ? amount / rate : amount;
+    }
+
+    function moneyFromCost(value, currency) {
+        return formatAmount(currencySymbol(), costToDisplay(value, currency));
+    }
+
+    /**
      * 管理员可以把计费币种固定为 CNY / USD，也可以设为 USER 允许用户自选。
      * 固定模式只覆盖当前展示，不覆盖用户本地偏好；恢复 USER 后仍沿用上次选择。
      */
@@ -204,7 +244,7 @@
         }
     }
 
-    const common = () => ({ state, fmt, usd, cny, moneyFromUsd, setDisplayCurrency, applyPricingMode, dt, copyText, errMsg, go, siteMode });
+    const common = () => ({ state, fmt, usd, cny, moneyFromUsd, moneyFromCny, amountFromCny, currencySymbol, costToDisplay, moneyFromCost, setDisplayCurrency, applyPricingMode, dt, copyText, errMsg, go, siteMode });
 
     /* ================= 登录 ================= */
 
@@ -695,7 +735,7 @@
                         <el-table-column prop="order_no" label="订单号" min-width="170" show-overflow-tooltip />
                         <el-table-column prop="username" label="用户" width="90" />
                         <el-table-column label="金额" width="90" align="right">
-                            <template #default="{ row }">¥{{ Number(row.amount).toFixed(2) }}</template>
+                            <template #default="{ row }">{{ (row.currency === 'USD' ? '$' : '¥') + Number(row.amount).toFixed(2) }}</template>
                         </el-table-column>
                         <el-table-column label="状态" width="90">
                             <template #default="{ row }"><el-tag :type="paymentStatusType(row.status)" size="small">{{ paymentStatusText(row.status) }}</el-tag></template>
@@ -819,7 +859,7 @@
                         { label: 'API 总余额', value: data.balance_summary && data.balance_summary.known_count ? balanceText(data.balance_summary.total, data.balance_summary.currency) : '未填写', sub: data.balance_summary && data.balance_summary.known_count ? ('低余额 ' + fmt(data.balance_summary.low_count) + ' / 已过期 ' + fmt(data.balance_summary.expired_count) + ' · 点击查看') : '尚未填写渠道余额 · 点击去填写', icon: 'Wallet', to: '/balances' },
                         { label: '今日请求', value: fmt(data.today.requests), sub: '今日 Token ' + fmt(data.today.tokens), icon: 'DataLine' },
                         { label: '今日消耗', value: usd(data.today.quota), sub: '累计 ' + usd(data.total_quota), icon: 'Wallet' },
-                        { label: '今日收入', value: '¥' + Number(data.today_revenue || 0).toFixed(2), sub: '已到账 ' + fmt(data.today_orders) + ' 笔', icon: 'Coin' },
+                        { label: '今日收入', value: moneyFromCny(Number(data.today_revenue || 0)), sub: '已到账 ' + fmt(data.today_orders) + ' 笔', icon: 'Coin' },
                         { label: '待处理订单', value: fmt(data.pending_orders), sub: '待支付充值订单', icon: 'Ticket' },
                         { label: '调用成功率', value: Number(data.success_rate || 0).toFixed(1) + '%', sub: '近 7 天', icon: 'CircleCheck' },
                         { label: '今日新增用户', value: fmt(data.new_users_today), sub: '注册用户', icon: 'UserFilled' },
@@ -2266,7 +2306,7 @@
                         <el-table :data="detail.orders || []" size="small" empty-text="暂无充值订单">
                             <el-table-column prop="order_no" label="订单号" min-width="170" show-overflow-tooltip />
                             <el-table-column label="金额" width="90" align="right">
-                                <template #default="{ row }">¥{{ Number(row.amount).toFixed(2) }}</template>
+                                <template #default="{ row }">{{ (row.currency === 'USD' ? '$' : '¥') + Number(row.amount).toFixed(2) }}</template>
                             </el-table-column>
                             <el-table-column label="到账额度" width="110" align="right">
                                 <template #default="{ row }">{{ usd(row.quota) }}</template>
@@ -2675,6 +2715,7 @@
             </div>
 
             <div class="panel">
+                <div class="panel-title"><span>模型价格</span><span class="muted">售价与上游成本均按当前显示币种展示</span></div>
                 <el-table :data="rows" v-loading="loading" empty-text="还没有配置模型与价格">
                     <el-table-column prop="model" label="模型" min-width="210" show-overflow-tooltip />
                     <el-table-column label="类型" width="86">
@@ -2698,9 +2739,9 @@
                     <el-table-column label="固定额度" width="94" align="right">
                         <template #default="{ row }">{{ row.fixed_quota > 0 ? usd(row.fixed_quota) + ' / 次' : '-' }}</template>
                     </el-table-column>
-                    <el-table-column label="上游成本 / 1M" width="150" align="right">
+                    <el-table-column label="上游成本 / 1M" width="170" align="right">
                         <template #default="{ row }">
-                            <span v-if="row.cost_prompt_per_m || row.cost_completion_per_m">{{ '$' + Number(row.cost_prompt_per_m || 0).toFixed(2) + ' / $' + Number(row.cost_completion_per_m || 0).toFixed(2) }}</span>
+                            <span v-if="row.cost_prompt_per_m || row.cost_completion_per_m">{{ moneyFromCost(row.cost_prompt_per_m, row.cost_currency) + ' / ' + moneyFromCost(row.cost_completion_per_m, row.cost_currency) }}<span class="muted" style="margin-left:4px">{{ row.cost_currency }}</span></span>
                             <span v-else class="muted">未配置</span>
                         </template>
                     </el-table-column>
@@ -2756,14 +2797,21 @@
                         <div class="hint">大于 0 时按次固定扣费，适合图片模型；约 {{ usd(form.fixed_quota) }} / 次。</div>
                     </el-form-item>
                     <el-divider content-position="left">上游成本（用于成本利润页）</el-divider>
+                    <el-form-item label="成本币种">
+                        <el-select v-model="form.cost_currency" style="width: 220px">
+                            <el-option label="人民币 CNY" value="CNY" />
+                            <el-option label="美元 USD" value="USD" />
+                        </el-select>
+                        <span class="form-tip">按上游报价选择，利润页统一换算为当前显示币种</span>
+                    </el-form-item>
                     <div class="form-grid">
                         <el-form-item label="输入成本">
-                            <el-input-number v-model="form.cost_prompt_per_m" :min="0" :step="0.1" :precision="4" style="width: 100%" />
-                            <div class="hint">美元 / 100 万输入 tokens</div>
+                            <el-input-number v-model="form.cost_prompt_per_m" :min="0" :step="0.1" :precision="form.cost_currency === 'CNY' ? 6 : 4" style="width: 100%" />
+                            <div class="hint">{{ form.cost_currency === 'CNY' ? '元' : '美元' }} / 100 万输入 tokens</div>
                         </el-form-item>
                         <el-form-item label="输出成本">
-                            <el-input-number v-model="form.cost_completion_per_m" :min="0" :step="0.1" :precision="4" style="width: 100%" />
-                            <div class="hint">美元 / 100 万输出 tokens</div>
+                            <el-input-number v-model="form.cost_completion_per_m" :min="0" :step="0.1" :precision="form.cost_currency === 'CNY' ? 6 : 4" style="width: 100%" />
+                            <div class="hint">{{ form.cost_currency === 'CNY' ? '元' : '美元' }} / 100 万输出 tokens</div>
                         </el-form-item>
                     </div>
                     <div class="form-grid">
@@ -2823,6 +2871,7 @@
                 supports_reasoning: false,
                 cost_prompt_per_m: 0,
                 cost_completion_per_m: 0,
+                cost_currency: 'CNY',
             });
 
             const typeLabel = (type) => ({ chat: '对话', embedding: '向量', image: '图片' }[type] || type);
@@ -2847,7 +2896,7 @@
 
             function openCreate() {
                 editing.value = null;
-                Object.assign(form, { model: '', type: 'chat', prompt_ratio: 1, completion_ratio: 1, fixed_quota: 0, enabled: true, remark: '', context_window: 32768, max_output: 4096, supports_tools: true, supports_vision: false, supports_reasoning: false, cost_prompt_per_m: 0, cost_completion_per_m: 0 });
+                Object.assign(form, { model: '', type: 'chat', prompt_ratio: 1, completion_ratio: 1, fixed_quota: 0, enabled: true, remark: '', context_window: 32768, max_output: 4096, supports_tools: true, supports_vision: false, supports_reasoning: false, cost_prompt_per_m: 0, cost_completion_per_m: 0, cost_currency: state.displayCurrency || 'CNY' });
                 dialog.value = true;
             }
 
@@ -2868,6 +2917,7 @@
                     supports_reasoning: !!row.supports_reasoning,
                     cost_prompt_per_m: Number(row.cost_prompt_per_m || 0),
                     cost_completion_per_m: Number(row.cost_completion_per_m || 0),
+                    cost_currency: row.cost_currency || 'USD',
                 });
                 dialog.value = true;
             }
@@ -3309,8 +3359,8 @@
                         <p>{{ plan.description || '按月订阅' }}</p>
                     </div>
                     <div class="plan-price">
-                        <span class="plan-currency">¥</span>
-                        <span class="plan-amount">{{ Number(plan.price_cny).toFixed(2).replace(/\.00$/, '') }}</span>
+                        <span class="plan-currency">{{ currencySymbol() }}</span>
+                        <span class="plan-amount">{{ amountFromCny(plan.price_cny) }}</span>
                         <span class="plan-period">/ {{ plan.duration_days }} 天</span>
                     </div>
                     <div class="plan-quota">
@@ -3324,7 +3374,7 @@
                     <el-button class="plan-buy" :type="plan.code === 'pro' ? 'primary' : 'default'" :disabled="!payment.enabled" :loading="buying === plan.id" @click="buy(plan)">
                         {{ subscription.plan_name === plan.name && subscription.active ? '续费 ' + plan.duration_days + ' 天' : '购买套餐' }}
                     </el-button>
-                    <div class="plan-foot">到期不自动续费</div>
+                    <div class="plan-foot">到期不自动续费<span v-if="state.displayCurrency === 'USD'">，支付按人民币结算</span></div>
                 </article>
                 <div v-if="!loading && !plans.length" class="panel"><el-empty description="管理员还没有配置套餐" /></div>
             </div>
@@ -3359,7 +3409,11 @@
             async function buy(plan) {
                 if (!payment.enabled) return ElMessage.warning('站点尚未开启在线支付');
                 try {
-                    await ElMessageBox.confirm('确认购买 ' + plan.name + ' 套餐，支付 ¥' + Number(plan.price_cny).toFixed(2) + '？', '购买确认', { type: 'warning' });
+                    const displayAmount = moneyFromCny(plan.price_cny);
+                    const actualAmount = state.displayCurrency === 'USD'
+                        ? displayAmount + '（实际支付 ¥' + Number(plan.price_cny).toFixed(2) + '）'
+                        : displayAmount;
+                    await ElMessageBox.confirm('确认购买 ' + plan.name + ' 套餐，支付 ' + actualAmount + '？', '购买确认', { type: 'warning' });
                 } catch (e) {
                     return;
                 }
@@ -3393,9 +3447,12 @@
                 <div>
                     <span class="catalog-eyebrow">套餐管理</span>
                     <h2>月付套餐</h2>
-                    <p>管理 Lite、Pro、Plus、Max 的价格、额度和有效期。套餐为一次性购买，不自动续费。</p>
+                    <p>管理 Lite、Pro、Plus、Max，也可以新增自定义套餐。套餐为一次性购买，不自动续费。</p>
                 </div>
-                <el-button :loading="loading" @click="load">刷新</el-button>
+                <div class="usage-head-actions">
+                    <el-button type="primary" @click="openCreate">新增套餐</el-button>
+                    <el-button :loading="loading" @click="load">刷新</el-button>
+                </div>
             </div>
 
             <div class="stat-grid plans-admin-stats">
@@ -3405,16 +3462,21 @@
             </div>
 
             <div class="panel">
-                <div class="panel-title"><span>套餐列表</span><span class="muted">金额单位：人民币</span></div>
+                <div class="panel-title"><span>套餐列表</span><span class="muted">价格按人民币存储，按当前币种展示</span></div>
                 <el-table :data="plans" v-loading="loading" empty-text="暂无套餐">
-                    <el-table-column prop="code" label="标识" width="100" />
+                    <el-table-column prop="code" label="标识" width="110" />
                     <el-table-column prop="name" label="套餐名" width="120" />
-                    <el-table-column label="价格" width="110" align="right"><template #default="{ row }">¥{{ Number(row.price_cny).toFixed(2) }}</template></el-table-column>
+                    <el-table-column label="价格" width="110" align="right"><template #default="{ row }">{{ moneyFromCny(row.price_cny) }}</template></el-table-column>
                     <el-table-column label="额度" width="140" align="right"><template #default="{ row }">{{ fmt(row.quota) }}</template></el-table-column>
                     <el-table-column label="有效期" width="100" align="right"><template #default="{ row }">{{ row.duration_days }} 天</template></el-table-column>
                     <el-table-column prop="description" label="说明" min-width="200" show-overflow-tooltip />
                     <el-table-column label="状态" width="90" align="center"><template #default="{ row }"><el-tag :type="row.status ? 'success' : 'info'" size="small">{{ row.status ? '上架' : '下架' }}</el-tag></template></el-table-column>
-                    <el-table-column label="操作" width="100" align="center"><template #default="{ row }"><el-button link type="primary" @click="openEdit(row)">编辑</el-button></template></el-table-column>
+                    <el-table-column label="操作" width="170" align="center">
+                        <template #default="{ row }">
+                            <el-button link type="primary" @click="openGrant(row)">发放</el-button>
+                            <el-button link type="primary" @click="openEdit(row)">编辑</el-button>
+                        </template>
+                    </el-table-column>
                 </el-table>
             </div>
 
@@ -3428,14 +3490,18 @@
                 </el-table>
             </div>
 
-            <el-dialog v-model="dialog" :title="'编辑 ' + (form.name || '套餐')" width="520px">
+            <el-dialog v-model="dialog" :title="editing ? '编辑套餐' : '新增套餐'" width="520px">
                 <el-form label-width="100px">
                     <el-form-item label="套餐名"><el-input v-model="form.name" maxlength="60" /></el-form-item>
+                    <el-form-item label="标识">
+                        <el-input v-model="form.code" maxlength="30" :disabled="!!editing" placeholder="小写字母、数字、-、_，留空自动生成" />
+                    </el-form-item>
                     <el-form-item label="说明"><el-input v-model="form.description" maxlength="255" /></el-form-item>
                     <div class="form-grid">
-                        <el-form-item label="价格 / 元"><el-input-number v-model="form.price_cny" :min="0" :precision="2" :step="10" style="width: 100%" /></el-form-item>
+                        <el-form-item label="价格 / 人民币"><el-input-number v-model="form.price_cny" :min="0" :precision="2" :step="10" style="width: 100%" /></el-form-item>
                         <el-form-item label="有效期 / 天"><el-input-number v-model="form.duration_days" :min="1" :max="3650" style="width: 100%" /></el-form-item>
                     </div>
+                    <div class="hint" style="margin: -6px 0 14px">套餐价格固定以人民币存储，其他页面按当前显示币种换算。</div>
                     <el-form-item label="额度"><el-input-number v-model="form.quota" :min="0" :step="500000" style="width: 100%" /></el-form-item>
                     <el-form-item label="权益"><el-input v-model="form.featuresText" type="textarea" :rows="3" placeholder="每行一条权益" /></el-form-item>
                     <div class="form-grid">
@@ -3448,6 +3514,25 @@
                     <el-button type="primary" :loading="saving" @click="save">保存</el-button>
                 </template>
             </el-dialog>
+
+            <el-dialog v-model="grantDialog" :title="'发放套餐' + (grantPlan ? ' · ' + grantPlan.name : '')" width="560px">
+                <el-form label-width="88px">
+                    <el-form-item label="用户">
+                        <el-select v-model="grantForm.user_id" filterable remote :remote-method="searchUsers" :loading="userLoading" placeholder="搜索用户名或邮箱" style="width: 100%">
+                            <el-option v-for="user in userOptions" :key="user.id" :label="user.username + (user.email ? ' · ' + user.email : '')" :value="user.id" />
+                        </el-select>
+                    </el-form-item>
+                    <div class="form-grid">
+                        <el-form-item label="有效天数"><el-input-number v-model="grantForm.days" :min="1" :max="3650" style="width: 100%" /></el-form-item>
+                        <el-form-item label="增加额度"><el-input-number v-model="grantForm.quota" :min="0" :step="500000" style="width: 100%" /></el-form-item>
+                    </div>
+                    <div class="hint">发放后立即增加用户额度，并创建或顺延订阅，不生成支付订单。已有未到期套餐时从原到期日顺延。</div>
+                </el-form>
+                <template #footer>
+                    <el-button @click="grantDialog = false">取消</el-button>
+                    <el-button type="primary" :loading="grantSaving" @click="submitGrant">确认发放</el-button>
+                </template>
+            </el-dialog>
         </div>`,
         setup() {
             const loading = ref(false);
@@ -3456,8 +3541,14 @@
             const plans = ref([]);
             const expiring = ref([]);
             const editing = ref(null);
+            const grantDialog = ref(false);
+            const grantPlan = ref(null);
+            const grantSaving = ref(false);
+            const userLoading = ref(false);
+            const userOptions = ref([]);
+            const grantForm = reactive({ user_id: null, days: 30, quota: 0 });
             const summary = reactive({ plan_count: 0, active_subscribers: 0, expiring_7d: 0 });
-            const form = reactive({ name: '', description: '', price_cny: 0, quota: 0, duration_days: 30, featuresText: '', sort: 0, status: true });
+            const form = reactive({ code: '', name: '', description: '', price_cny: 0, quota: 0, duration_days: 30, featuresText: '', sort: 0, status: true });
 
             async function load() {
                 loading.value = true;
@@ -3473,9 +3564,16 @@
                 }
             }
 
+            function openCreate() {
+                editing.value = null;
+                Object.assign(form, { code: '', name: '', description: '', price_cny: 0, quota: 0, duration_days: 30, featuresText: '', sort: 0, status: true });
+                dialog.value = true;
+            }
+
             function openEdit(row) {
                 editing.value = row.id;
                 Object.assign(form, {
+                    code: row.code,
                     name: row.name,
                     description: row.description || '',
                     price_cny: Number(row.price_cny || 0),
@@ -3489,9 +3587,10 @@
             }
 
             async function save() {
+                if (!form.name.trim()) return ElMessage.warning('请填写套餐名');
                 saving.value = true;
                 try {
-                    await api.put('/admin/plans/' + editing.value, {
+                    const payload = {
                         name: form.name,
                         description: form.description,
                         price_cny: form.price_cny,
@@ -3500,8 +3599,14 @@
                         features: form.featuresText.split('\n').map((line) => line.trim()).filter(Boolean),
                         sort: form.sort,
                         status: form.status,
-                    });
-                    ElMessage.success('套餐已保存');
+                    };
+                    if (editing.value) {
+                        await api.put('/admin/plans/' + editing.value, payload);
+                    } else {
+                        payload.code = form.code.trim();
+                        await api.post('/admin/plans', payload);
+                    }
+                    ElMessage.success(editing.value ? '套餐已保存' : '套餐已创建');
                     dialog.value = false;
                     await load();
                 } catch (e) {
@@ -3511,9 +3616,53 @@
                 }
             }
 
+            async function loadUsers(search = '') {
+                userLoading.value = true;
+                try {
+                    const { data } = await api.get('/admin/users', { params: { search: search || undefined, per_page: 50 } });
+                    userOptions.value = data.data || [];
+                } catch (e) {
+                    ElMessage.error(errMsg(e, '用户加载失败'));
+                } finally {
+                    userLoading.value = false;
+                }
+            }
+
+            function searchUsers(query) {
+                loadUsers(query);
+            }
+
+            function openGrant(row) {
+                grantPlan.value = row;
+                grantForm.user_id = null;
+                grantForm.days = Number(row.duration_days || 30);
+                grantForm.quota = Number(row.quota || 0);
+                grantDialog.value = true;
+                loadUsers();
+            }
+
+            async function submitGrant() {
+                if (!grantForm.user_id) return ElMessage.warning('请选择用户');
+                grantSaving.value = true;
+                try {
+                    await api.post('/admin/plans/' + grantPlan.value.id + '/grant', {
+                        user_id: grantForm.user_id,
+                        days: grantForm.days,
+                        quota: grantForm.quota,
+                    });
+                    ElMessage.success('套餐已发放');
+                    grantDialog.value = false;
+                    await load();
+                } catch (e) {
+                    ElMessage.error(errMsg(e, '套餐发放失败'));
+                } finally {
+                    grantSaving.value = false;
+                }
+            }
+
             onMounted(load);
 
-            return { ...common(), loading, saving, dialog, plans, expiring, summary, form, openEdit, save, load };
+            return { ...common(), loading, saving, dialog, editing, plans, expiring, summary, form, openCreate, openEdit, save, load, grantDialog, grantPlan, grantSaving, userLoading, userOptions, grantForm, searchUsers, openGrant, submitGrant };
         },
     };
 
@@ -3526,7 +3675,7 @@
                 <div>
                     <span class="catalog-eyebrow">成本利润</span>
                     <h2>模型毛利与站点收入</h2>
-                    <p>收入按额度售价折算；上游成本按模型配置的美元成本计算。实收金额来自已到账支付订单。</p>
+                    <p>收入按额度售价折算；上游成本按模型配置的成本币种计算，汇总时换算为当前显示币种。实收金额来自已到账支付订单。</p>
                 </div>
                 <div class="usage-head-actions">
                     <el-radio-group v-model="range" size="small" @change="load">
@@ -3541,10 +3690,10 @@
             <el-alert v-if="summary.unconfigured_models" :title="'有 ' + summary.unconfigured_models + ' 个模型未配置上游成本，成本与毛利会被低估。请到模型价格页补充成本。'" type="warning" :closable="false" show-icon style="margin-bottom: 16px" />
 
             <div class="stat-grid">
-                <div class="stat-card"><div class="stat-icon"><el-icon><Coin /></el-icon></div><div class="stat-main"><div class="label">额度折算收入</div><div class="value">¥{{ money(summary.revenue_cny) }}</div><div class="sub">按 {{ fmt(rate.quota_per_cny) }} 额度 = ¥1</div></div></div>
-                <div class="stat-card"><div class="stat-icon"><el-icon><Wallet /></el-icon></div><div class="stat-main"><div class="label">实收金额</div><div class="value">¥{{ money(summary.cash_received_cny) }}</div><div class="sub">已到账支付订单</div></div></div>
-                <div class="stat-card"><div class="stat-icon"><el-icon><Connection /></el-icon></div><div class="stat-main"><div class="label">上游成本</div><div class="value">¥{{ money(summary.cost_cny) }}</div><div class="sub">按模型成本配置估算</div></div></div>
-                <div class="stat-card"><div class="stat-icon"><el-icon><TrendCharts /></el-icon></div><div class="stat-main"><div class="label">毛利 / 毛利率</div><div class="value">¥{{ money(summary.profit_cny) }}</div><div class="sub">毛利率 {{ summary.margin === null ? '—' : Number(summary.margin).toFixed(1) + '%' }}</div></div></div>
+                <div class="stat-card"><div class="stat-icon"><el-icon><Coin /></el-icon></div><div class="stat-main"><div class="label">额度折算收入</div><div class="value">{{ moneyFromCny(summary.revenue_cny) }}</div><div class="sub">按 {{ fmt(rate.quota_per_cny) }} 额度 = 1 元折算</div></div></div>
+                <div class="stat-card"><div class="stat-icon"><el-icon><Wallet /></el-icon></div><div class="stat-main"><div class="label">实收金额</div><div class="value">{{ moneyFromCny(summary.cash_received_cny) }}</div><div class="sub">已到账支付订单</div></div></div>
+                <div class="stat-card"><div class="stat-icon"><el-icon><Connection /></el-icon></div><div class="stat-main"><div class="label">上游成本</div><div class="value">{{ moneyFromCny(summary.cost_cny) }}</div><div class="sub">按模型成本配置估算</div></div></div>
+                <div class="stat-card"><div class="stat-icon"><el-icon><TrendCharts /></el-icon></div><div class="stat-main"><div class="label">毛利 / 毛利率</div><div class="value">{{ moneyFromCny(summary.profit_cny) }}</div><div class="sub">毛利率 {{ summary.margin === null ? '—' : Number(summary.margin).toFixed(1) + '%' }}</div></div></div>
             </div>
 
             <div class="panel">
@@ -3553,15 +3702,15 @@
                     <el-table-column prop="model" label="模型" min-width="180" show-overflow-tooltip />
                     <el-table-column label="请求" width="80" align="right"><template #default="{ row }">{{ fmt(row.requests) }}</template></el-table-column>
                     <el-table-column label="总 Token" width="110" align="right"><template #default="{ row }">{{ fmt(row.tokens) }}</template></el-table-column>
-                    <el-table-column label="收入" width="100" align="right"><template #default="{ row }">¥{{ money(row.revenue_cny) }}</template></el-table-column>
-                    <el-table-column label="成本" width="100" align="right"><template #default="{ row }">¥{{ money(row.cost_cny) }}</template></el-table-column>
-                    <el-table-column label="毛利" width="100" align="right"><template #default="{ row }"><b>¥{{ money(row.profit_cny) }}</b></template></el-table-column>
+                    <el-table-column label="收入" width="100" align="right"><template #default="{ row }">{{ moneyFromCny(row.revenue_cny) }}</template></el-table-column>
+                    <el-table-column label="成本" width="100" align="right"><template #default="{ row }">{{ moneyFromCny(row.cost_cny) }}</template></el-table-column>
+                    <el-table-column label="毛利" width="100" align="right"><template #default="{ row }"><b>{{ moneyFromCny(row.profit_cny) }}</b></template></el-table-column>
                     <el-table-column label="毛利率" width="90" align="right"><template #default="{ row }">{{ row.margin === null ? '—' : Number(row.margin).toFixed(1) + '%' }}</template></el-table-column>
                     <el-table-column label="成本配置" width="105" align="center">
                         <template #default="{ row }"><el-tag :type="row.cost_configured ? 'success' : 'warning'" size="small">{{ row.cost_configured ? '已配置' : '未配置' }}</el-tag></template>
                     </el-table-column>
-                    <el-table-column label="成本 / 1M" width="150" align="right">
-                        <template #default="{ row }">{{ row.cost_configured ? '$' + Number(row.cost_prompt_per_m).toFixed(2) + ' / $' + Number(row.cost_completion_per_m).toFixed(2) : '—' }}</template>
+                    <el-table-column label="成本 / 1M" width="170" align="right">
+                        <template #default="{ row }">{{ row.cost_configured ? moneyFromCost(row.cost_prompt_per_m, row.cost_currency) + ' / ' + moneyFromCost(row.cost_completion_per_m, row.cost_currency) + '（' + row.cost_currency + '）' : '—' }}</template>
                     </el-table-column>
                 </el-table>
             </div>

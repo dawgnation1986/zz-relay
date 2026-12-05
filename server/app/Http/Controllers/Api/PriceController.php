@@ -71,6 +71,7 @@ class PriceController extends Controller
             'supports_reasoning' => ['nullable', 'boolean'],
             'cost_prompt_per_m' => ['nullable', 'numeric', 'min:0'],
             'cost_completion_per_m' => ['nullable', 'numeric', 'min:0'],
+            'cost_currency' => ['nullable', 'in:CNY,USD'],
         ]);
 
         $price = ModelPrice::query()->create([
@@ -88,6 +89,7 @@ class PriceController extends Controller
             'supports_reasoning' => $data['supports_reasoning'] ?? false,
             'cost_prompt_per_m' => $data['cost_prompt_per_m'] ?? 0,
             'cost_completion_per_m' => $data['cost_completion_per_m'] ?? 0,
+            'cost_currency' => strtoupper((string) ($data['cost_currency'] ?? 'CNY')),
         ]);
 
         return response()->json(['data' => $price->toAdminArray(), 'message' => '模型价格已添加'], 201);
@@ -110,6 +112,7 @@ class PriceController extends Controller
             'supports_reasoning' => ['nullable', 'boolean'],
             'cost_prompt_per_m' => ['nullable', 'numeric', 'min:0'],
             'cost_completion_per_m' => ['nullable', 'numeric', 'min:0'],
+            'cost_currency' => ['nullable', 'in:CNY,USD'],
         ]);
 
         $price->fill($data)->save();
