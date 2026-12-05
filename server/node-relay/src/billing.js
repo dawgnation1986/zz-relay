@@ -1,6 +1,23 @@
 import crypto from 'node:crypto';
 import { asBool, asInt, nowDb, truncate } from './util.js';
 
+function normalizeBillingOrder(value, legacy) {
+  const allowed = ['plan', 'balance', 'points'];
+  let list = Array.isArray(value) ? value : String(value || '').split(',');
+  list = list.map((item) => String(item || '').trim()).filter((item) => allowed.includes(item));
+  list = [...new Set(list)];
+
+  if (!list.length) {
+    list = legacy === 'points' ? ['points', 'plan', 'balance'] : ['plan', 'balance', 'points'];
+  }
+
+  for (const source of allowed) {
+    if (!list.includes(source)) list.push(source);
+  }
+
+  return list.slice(0, 3);
+}
+
 export class BillingService {
   constructor(db, config) {
     this.db = db;
@@ -83,7 +100,7 @@ export class BillingService {
    * 余额 / 套餐余额 / 额度三钱包扣费。1 额度 = 1 内部计量单位。
    * 余额优先：套餐余额 -> 账户余额 -> 额度；额度优先：额度 -> 套餐余额 -> 账户余额。
    *
-   * @returns {Promise<{quota_cost:number,quota_charged:number,quota_remaining:number,points_charged:number,points_remaining:number,token_used:number,token_remaining:number,billing_source:string,billing_priority:string}>}
+   * @returns {Promise<{quota_cost:number,quota_charged:number,quota_remaining:number,points_charged:number,points_remaining:number,token_used:number,token_remaining:number,billing_source:string,billing_priority:string,billing_order:string[]}>}
    */
   async charge(token, user, cost, _totalTokens = 0, idempotencyKey = null) {
     const quotaCost = Math.max(0, asInt(cost, 0));
@@ -99,6 +116,7 @@ export class BillingService {
         token_remaining: await this.availableTokens(user?.id),
         billing_source: 'none',
         billing_priority: user?.billing_priority === 'points' ? 'points' : 'balance',
+        billing_order: normalizeBillingOrder(user?.billing_order, user?.billing_priority),
       };
     }
 
@@ -106,7 +124,7 @@ export class BillingService {
       const now = nowDb(this.config.timezone);
       const lock = this.db.dialect === 'sqlite' ? '' : ' FOR UPDATE';
       const fresh = await tx.get(
-        `SELECT id, quota, points, billing_priority FROM users WHERE id = ? LIMIT 1${lock}`,
+        `SELECT id, quota, points, billing_priority, billing_order FROM users WHERE id = ? LIMIT 1${lock}`,
         [user.id],
       );
 
@@ -114,7 +132,7 @@ export class BillingService {
         throw new Error('账号不存在');
       }
 
-      const priority = fresh.billing_priority === 'points' ? 'points' : 'balance';
+      const order = normalizeBillingOrder(fresh.billing_order, fresh.billing_priority);
       const availableQuota = Math.max(0, asInt(fresh.quota, 0));
       const availablePoints = Math.max(0, asInt(fresh.points, 0));
       const grants = await tx.all(
@@ -134,18 +152,22 @@ export class BillingService {
       let quotaCharged = 0;
       let pointsCharged = 0;
 
-      if (priority === 'points') {
-        pointsCharged = Math.min(availablePoints, remaining);
-        remaining -= pointsCharged;
-        planUsed = Math.min(availablePlan, remaining);
-        remaining -= planUsed;
-        quotaCharged = Math.min(availableQuota, remaining);
-      } else {
-        planUsed = Math.min(availablePlan, remaining);
-        remaining -= planUsed;
-        quotaCharged = Math.min(availableQuota, remaining);
-        remaining -= quotaCharged;
-        pointsCharged = Math.min(availablePoints, remaining);
+      for (const source of order) {
+        if (remaining <= 0) break;
+
+        if (source === 'points') {
+          const take = Math.min(availablePoints, remaining);
+          pointsCharged += take;
+          remaining -= take;
+        } else if (source === 'plan') {
+          const take = Math.min(availablePlan, remaining);
+          planUsed += take;
+          remaining -= take;
+        } else {
+          const take = Math.min(availableQuota, remaining);
+          quotaCharged += take;
+          remaining -= take;
+        }
       }
 
       let left = planUsed;
@@ -170,14 +192,26 @@ export class BillingService {
         }
       }
 
-      // 并发下套餐余额可能少扣，缺口优先用账户余额补，再补额度。
+      // 并发下套餐余额可能少扣；按用户顺序继续补扣套餐之后的来源。
       if (actualPlanUsed < planUsed) {
         let short = planUsed - actualPlanUsed;
-        const quotaAdd = Math.min(Math.max(0, availableQuota - quotaCharged), short);
-        quotaCharged += quotaAdd;
-        short -= quotaAdd;
-        pointsCharged += Math.min(Math.max(0, availablePoints - pointsCharged), short);
         planUsed = actualPlanUsed;
+        const planIndex = order.indexOf('plan');
+        const afterPlan = planIndex >= 0 ? order.slice(planIndex + 1) : [];
+        const fallback = planIndex >= 0 ? [...afterPlan, ...order.slice(0, planIndex)] : order;
+
+        for (const source of fallback) {
+          if (short <= 0) break;
+          if (source === 'balance') {
+            const add = Math.min(short, Math.max(0, availableQuota - quotaCharged));
+            quotaCharged += add;
+            short -= add;
+          } else if (source === 'points') {
+            const add = Math.min(short, Math.max(0, availablePoints - pointsCharged));
+            pointsCharged += add;
+            short -= add;
+          }
+        }
       }
 
       quotaCharged = Math.min(quotaCharged, availableQuota);
@@ -258,7 +292,8 @@ export class BillingService {
         token_used: planUsed,
         token_remaining: Math.max(0, availablePlan - actualPlanUsed),
         billing_source: sources.length === 0 ? 'none' : (sources.length === 1 ? sources[0] : 'mixed'),
-        billing_priority: priority,
+        billing_priority: order[0] === 'points' ? 'points' : 'balance',
+        billing_order: order,
       };
     });
   }

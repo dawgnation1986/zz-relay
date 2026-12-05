@@ -436,6 +436,7 @@ export class Relay {
       token_remaining: await this.billing.availableTokens(user.id),
       billing_source: 'none',
       billing_priority: user.billing_priority === 'points' ? 'points' : 'balance',
+      billing_order: String(user.billing_order || 'plan,balance,points').split(','),
     };
 
     if (cost > 0) {
@@ -498,6 +499,7 @@ export class Relay {
       token_quota_remaining: asInt(billing.token_remaining, 0),
       billing_source: billing.billing_source || 'none',
       billing_priority: billing.billing_priority || 'balance',
+      billing_order: billing.billing_order || String(user.billing_order || 'plan,balance,points').split(','),
     });
 
     if (cachedTokens > 0) {
@@ -517,6 +519,7 @@ export class Relay {
       token_quota_remaining: asInt(billing.token_remaining, 0),
       source: billing.billing_source || 'none',
       priority: billing.billing_priority || 'balance',
+      order: billing.billing_order || String(user.billing_order || 'plan,balance,points').split(','),
     };
 
     return body;
@@ -532,6 +535,7 @@ export class Relay {
       'X-Points-Remaining': String(asInt(billing.points_remaining, 0)),
       'X-Billing-Source': billing.billing_source || 'none',
       'X-Billing-Priority': billing.billing_priority || 'balance',
+      'X-Billing-Order': (billing.billing_order || []).join ? billing.billing_order.join(',') : 'plan,balance,points',
     };
   }
 
@@ -558,6 +562,7 @@ export class Relay {
         token_quota_remaining: asInt(billing.token_remaining, 0),
         billing_source: billing.billing_source || 'none',
         billing_priority: billing.billing_priority || 'balance',
+        billing_order: billing.billing_order || [],
       },
       billing: {
         quota_cost: asInt(billing.quota_cost, 0),
@@ -569,6 +574,7 @@ export class Relay {
         token_quota_remaining: asInt(billing.token_remaining, 0),
         source: billing.billing_source || 'none',
         priority: billing.billing_priority || 'balance',
+        order: billing.billing_order || [],
       },
     };
   }

@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Models\ModelPrice;
 use App\Models\RelayLog;
 use App\Models\Token;
 use Illuminate\Http\JsonResponse;
@@ -131,7 +132,7 @@ class UsageController extends Controller
         $start = $days ? Carbon::today()->subDays($days - 1) : null;
         $chartStart = $start ?: Carbon::today()->subDays(29);
 
-        $aggregate = 'COUNT(*) as requests, COALESCE(SUM(prompt_tokens),0) as prompt_tokens, COALESCE(SUM(completion_tokens),0) as completion_tokens, COALESCE(SUM(context_tokens),0) as context_tokens, COALESCE(SUM(cached_tokens),0) as cached_tokens, COALESCE(SUM(cache_creation_tokens),0) as cache_creation_tokens, COALESCE(SUM(total_tokens),0) as tokens, COALESCE(SUM(token_quota),0) as token_quota, COALESCE(SUM(quota),0) as quota, COALESCE(SUM(quota_charged),0) as quota_charged';
+        $aggregate = 'COUNT(*) as requests, COALESCE(SUM(CASE WHEN status < 400 THEN 1 ELSE 0 END),0) as success_requests, COALESCE(SUM(prompt_tokens),0) as prompt_tokens, COALESCE(SUM(completion_tokens),0) as completion_tokens, COALESCE(SUM(context_tokens),0) as context_tokens, COALESCE(SUM(cached_tokens),0) as cached_tokens, COALESCE(SUM(cache_creation_tokens),0) as cache_creation_tokens, COALESCE(SUM(total_tokens),0) as tokens, COALESCE(SUM(token_quota),0) as token_quota, COALESCE(SUM(quota),0) as quota, COALESCE(SUM(quota_charged),0) as quota_charged, COALESCE(SUM(points_charged),0) as points_charged';
 
         $all = (clone $base)->selectRaw($aggregate)->first();
         $today = (clone $base)->where('created_at', '>=', Carbon::today())->selectRaw($aggregate)->first();
@@ -208,11 +209,27 @@ class UsageController extends Controller
             ->orderByDesc('id')
             ->paginate((int) $request->query('per_page', 20));
 
+        $priceMap = ModelPrice::query()
+            ->whereIn('model', collect($paginator->items())->pluck('model')->filter()->unique()->values())
+            ->get()
+            ->keyBy('model');
+
+        $logRows = collect($paginator->items())->map(function (RelayLog $log) use ($priceMap) {
+            $row = $log->toApiArray();
+            $price = $priceMap->get($log->model);
+
+            $row['prompt_ratio'] = (float) ($price->prompt_ratio ?? 0);
+            $row['completion_ratio'] = (float) ($price->completion_ratio ?? 0);
+
+            return $row;
+        });
+
         return response()->json([
             'range' => $days ? (string) $days : 'all',
             'scope' => $admin ? 'site' : 'user',
             'summary' => [
                 'total_requests' => (int) ($all->requests ?? 0),
+                'total_success_requests' => (int) ($all->success_requests ?? 0),
                 'total_prompt_tokens' => (int) ($all->prompt_tokens ?? 0),
                 'total_completion_tokens' => (int) ($all->completion_tokens ?? 0),
                 'total_context_tokens' => (int) ($all->context_tokens ?? 0),
@@ -234,6 +251,7 @@ class UsageController extends Controller
                 'today_quota' => (int) ($today->quota ?? 0),
                 'today_quota_charged' => (int) ($today->quota_charged ?? 0),
                 'period_requests' => (int) ($period->requests ?? 0),
+                'period_success_requests' => (int) ($period->success_requests ?? 0),
                 'period_prompt_tokens' => (int) ($period->prompt_tokens ?? 0),
                 'period_completion_tokens' => (int) ($period->completion_tokens ?? 0),
                 'period_context_tokens' => (int) ($period->context_tokens ?? 0),
@@ -243,11 +261,14 @@ class UsageController extends Controller
                 'period_token_quota' => (int) ($period->token_quota ?? 0),
                 'period_quota' => (int) ($period->quota ?? 0),
                 'period_quota_charged' => (int) ($period->quota_charged ?? 0),
+                'period_points_charged' => (int) ($period->points_charged ?? 0),
+                'today_success_requests' => (int) ($today->success_requests ?? 0),
+                'today_points_charged' => (int) ($today->points_charged ?? 0),
             ],
             'series' => $series,
             'models' => $models,
             'logs' => [
-                'data' => collect($paginator->items())->map->toApiArray(),
+                'data' => $logRows,
                 'total' => $paginator->total(),
                 'page' => $paginator->currentPage(),
                 'last_page' => $paginator->lastPage(),

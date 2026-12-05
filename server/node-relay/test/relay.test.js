@@ -25,7 +25,7 @@ function createSchemaSql() {
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       username TEXT, email TEXT, password TEXT, role TEXT DEFAULT 'user',
       quota INTEGER DEFAULT 0, points INTEGER DEFAULT 0, used_quota INTEGER DEFAULT 0, points_used INTEGER DEFAULT 0, status INTEGER DEFAULT 1,
-      billing_priority TEXT DEFAULT 'balance', token_used INTEGER DEFAULT 0,
+      billing_priority TEXT DEFAULT 'balance', billing_order TEXT DEFAULT 'plan,balance,points', token_used INTEGER DEFAULT 0,
       created_at TEXT, updated_at TEXT
     )`,
     `CREATE TABLE tokens (
@@ -606,7 +606,7 @@ test('model restrictions and quota preflight are enforced', async () => {
 
 test('points-first billing deducts points and writes a point transaction', async () => {
   await relay.db.run('DELETE FROM wallet_transactions');
-  await relay.db.run("UPDATE users SET quota = 100000, points = 50000, billing_priority = 'points' WHERE id = 1");
+  await relay.db.run("UPDATE users SET quota = 100000, points = 50000, billing_priority = 'points', billing_order = 'points,plan,balance' WHERE id = 1");
 
   const response = await request('/v1/chat/completions', {
     method: 'POST',
@@ -631,8 +631,39 @@ test('points-first billing deducts points and writes a point transaction', async
   assert.equal(Number(transaction.balance_after), Number(user.points));
   assert.ok(transaction.idempotency_key);
 
-  await relay.db.run("UPDATE users SET points = 0, points_used = 0, quota = 100000, billing_priority = 'balance' WHERE id = 1");
+  await relay.db.run("UPDATE users SET points = 0, points_used = 0, quota = 100000, billing_priority = 'balance', billing_order = 'plan,balance,points' WHERE id = 1");
   await relay.db.run('DELETE FROM point_transactions');
+});
+
+test('custom billing order uses plan first then falls back to balance', async () => {
+  await relay.db.run('DELETE FROM token_grants');
+  await relay.db.run("UPDATE users SET quota = 100000, points = 0, billing_priority = 'balance', billing_order = 'plan,balance,points' WHERE id = 1");
+  await relay.db.run(
+    `INSERT INTO token_grants (user_id, source, amount, remaining, starts_at, expires_at, created_at, updated_at)
+     VALUES (1, 'plan', 10, 10, NULL, NULL, datetime('now'), datetime('now'))`,
+  );
+
+  const response = await request('/v1/chat/completions', {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${TOKEN_KEY}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ model: 'test-model', messages: [{ role: 'user', content: 'plan-first' }] }),
+  });
+
+  assert.equal(response.response.status, 200, response.text);
+  const body = JSON.parse(response.text);
+  assert.equal(body.usage.token_quota_used, 10);
+  assert.equal(body.usage.quota_charged, 5);
+  assert.equal(body.billing.order.join(','), 'plan,balance,points');
+
+  const user = await relay.db.get('SELECT quota, token_used FROM users WHERE id = 1');
+  assert.equal(Number(user.quota), 99995);
+  assert.equal(Number(user.token_used), 10);
+
+  await relay.db.run('DELETE FROM token_grants');
+  await relay.db.run("UPDATE users SET quota = 100000, token_used = 0, billing_order = 'plan,balance,points' WHERE id = 1");
 });
 
 test('idle timeout starts after the upstream response headers', async () => {

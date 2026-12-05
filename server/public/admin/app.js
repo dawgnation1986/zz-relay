@@ -1,5 +1,5 @@
 (function () {
-    const { createApp, ref, reactive, computed, onMounted, onUnmounted, nextTick } = Vue;
+    const { createApp, ref, reactive, computed, watch, onMounted, onUnmounted, nextTick } = Vue;
     const { ElMessage, ElMessageBox } = ElementPlus;
 
     const siteMode = window.ZZ_MODE === 'admin';
@@ -313,7 +313,68 @@
         }
     }
 
-    const common = () => ({ state, fmt, usd, cny, moneyFromUsd, moneyFromCny, balanceMoney, amountFromCny, currencySymbol, costToDisplay, moneyFromCost, setDisplayCurrency, applyPricingMode, dt, copyText, errMsg, go, siteMode });
+    const BILLING_SOURCE_META = {
+        plan: { key: 'plan', label: '套餐余额', desc: '会过期，优先扣可减少浪费' },
+        balance: { key: 'balance', label: '账户余额', desc: '充值余额，按人民币计' },
+        points: { key: 'points', label: '额度', desc: '由余额转入，1 额度 = 1 内部计量单位' },
+    };
+
+    function normalizeBillingOrder(value) {
+        const allowed = ['plan', 'balance', 'points'];
+        let list = Array.isArray(value) ? value : String(value || '').split(',');
+        list = list.map((item) => String(item || '').trim()).filter((item) => allowed.includes(item));
+        list = [...new Set(list)];
+        if (!list.length) list = ['plan', 'balance', 'points'];
+        allowed.forEach((item) => {
+            if (!list.includes(item)) list.push(item);
+        });
+        return list.slice(0, 3);
+    }
+
+    function billingOrderOf(user) {
+        if (Array.isArray(user)) return normalizeBillingOrder(user);
+        return normalizeBillingOrder(user && user.billing_order
+            ? user.billing_order
+            : (user && user.billing_priority === 'points' ? 'points,plan,balance' : 'plan,balance,points'));
+    }
+
+    function billingOrderSteps(user) {
+        return billingOrderOf(user).map((key) => BILLING_SOURCE_META[key]);
+    }
+
+    function billingOrderText(user) {
+        return billingOrderSteps(user).map((item) => item.label).join(' → ');
+    }
+
+    function billingSourceLabel(value) {
+        return {
+            plan: '套餐余额',
+            plan_balance: '套餐余额',
+            token: '套餐余额',
+            balance: '账户余额',
+            quota: '账户余额',
+            points: '额度',
+            mixed: '混合扣费',
+            none: '未扣费',
+            stream: '流式请求',
+        }[value] || value || '未扣费';
+    }
+
+    function logChargeQuota(row) {
+        return Number(row && row.token_quota || 0)
+            + Number(row && row.quota_charged || 0)
+            + Number(row && row.points_charged || 0);
+    }
+
+    function logChargeParts(row) {
+        const parts = [];
+        if (Number(row && row.token_quota || 0) > 0) parts.push('套餐余额 ' + fmt(row.token_quota));
+        if (Number(row && row.quota_charged || 0) > 0) parts.push('账户余额 ' + fmt(row.quota_charged));
+        if (Number(row && row.points_charged || 0) > 0) parts.push('额度 ' + fmt(row.points_charged));
+        return parts.length ? parts.join(' · ') : '未扣费';
+    }
+
+    const common = () => ({ state, fmt, usd, cny, moneyFromUsd, moneyFromCny, balanceMoney, amountFromCny, currencySymbol, costToDisplay, moneyFromCost, setDisplayCurrency, applyPricingMode, dt, copyText, errMsg, go, siteMode, BILLING_SOURCE_META, normalizeBillingOrder, billingOrderOf, billingOrderSteps, billingOrderText, billingSourceLabel, logChargeQuota, logChargeParts });
 
     /* ================= 登录 ================= */
 
@@ -642,7 +703,7 @@
                     <el-button size="small" plain @click="go('/plans')">调整顺序</el-button>
                 </div>
                 <div class="wallet-flow-steps">
-                    <div v-for="(step, index) in billingSteps" :key="step.key" class="wallet-flow-step">
+                    <div v-for="(step, index) in billingOrderSteps(state.user)" :key="step.key" class="wallet-flow-step">
                         <span class="wallet-flow-num">{{ index + 1 }}</span>
                         <div>
                             <b>{{ step.label }}</b>
@@ -651,7 +712,7 @@
                     </div>
                 </div>
                 <div class="wallet-flow-note">
-                    当前选择：<b>{{ priority === 'points' ? '额度优先' : '余额优先' }}</b>。扣费顺序：{{ priority === 'points' ? '额度 → 套餐余额 → 账户余额' : '套餐余额 → 账户余额 → 额度' }}。余额可以转入额度，额度不能换回余额。
+                    当前顺序：<b>{{ billingOrderText(state.user) }}</b>。每次调用按第 1 项到第 3 项依次扣，前一项不足才扣下一项。余额可以转入额度，额度不能换回余额。
                 </div>
             </div>
 
@@ -948,18 +1009,8 @@
                 return { pending: 'warning', paid: 'primary', delivered: 'success', closed: 'info' }[value] || 'info';
             }
 
-            const priority = computed(() => (state.user && state.user.billing_priority === 'points') ? 'points' : 'balance');
-            const billingSteps = computed(() => priority.value === 'points'
-                ? [
-                    { key: 'points', label: '额度', desc: '优先扣除，1 额度 = 1 内部计量单位' },
-                    { key: 'plan', label: '套餐余额', desc: '额度不足时扣套餐发放的余额' },
-                    { key: 'balance', label: '账户余额', desc: '最后扣账户余额' },
-                ]
-                : [
-                    { key: 'plan', label: '套餐余额', desc: '优先扣会过期的套餐余额' },
-                    { key: 'balance', label: '账户余额', desc: '套餐余额不足时扣账户余额' },
-                    { key: 'points', label: '额度', desc: '余额不足时最后扣额度' },
-                ]);
+            const billingSteps = computed(() => billingOrderSteps(state.user));
+            const billingOrderNote = computed(() => billingOrderText(state.user));
 
             const cards = computed(() => {
                 if (adminView.value) {
@@ -1101,7 +1152,7 @@
                 }
             });
 
-            return { ...common(), loading, data, cards, priority, billingSteps, isAdmin, adminView, baseUrl, webBaseUrl, isNodeEdition, balanceText, paymentStatusText, paymentStatusType, healthGradeType, healthLevelType, metricColor, chartEl, load, pendingVisible, pendingItems, onCard, pendingTypeLabel, pendingTypeTag, openPendingItem };
+            return { ...common(), loading, data, cards, billingSteps, billingOrderNote, isAdmin, adminView, baseUrl, webBaseUrl, isNodeEdition, balanceText, paymentStatusText, paymentStatusType, healthGradeType, healthLevelType, metricColor, chartEl, load, pendingVisible, pendingItems, onCard, pendingTypeLabel, pendingTypeTag, openPendingItem };
         },
     };
 
@@ -1971,7 +2022,7 @@
                     <el-button size="small" plain @click="go('/plans')">调整顺序</el-button>
                 </div>
                 <div class="wallet-flow-steps">
-                    <div v-for="(step, index) in billingSteps" :key="step.key" class="wallet-flow-step">
+                    <div v-for="(step, index) in billingOrderSteps(state.user)" :key="step.key" class="wallet-flow-step">
                         <span class="wallet-flow-num">{{ index + 1 }}</span>
                         <div>
                             <b>{{ step.label }}</b>
@@ -1980,7 +2031,7 @@
                     </div>
                 </div>
                 <div class="wallet-flow-note">
-                    当前选择：<b>{{ priority === 'points' ? '额度优先' : '余额优先' }}</b>。扣费顺序：{{ priority === 'points' ? '额度 → 套餐余额 → 账户余额' : '套餐余额 → 账户余额 → 额度' }}。余额可以转入额度，额度不能换回余额。
+                    当前顺序：<b>{{ billingOrderText(state.user) }}</b>。每次调用按第 1 项到第 3 项依次扣，前一项不足才扣下一项。余额可以转入额度，额度不能换回余额。
                 </div>
             </div>
 
@@ -2565,11 +2616,20 @@
                         <div class="hint">额度只能通过购买、兑换码或后台调整获得</div>
                     </el-form-item>
                     <el-form-item label="扣费顺序">
-                        <el-select v-model="form.billing_priority" style="width: 100%">
-                            <el-option label="余额优先" value="balance" />
-                            <el-option label="额度优先" value="points" />
-                        </el-select>
-                        <div class="hint">余额优先：套餐余额 → 账户余额 → 额度；额度优先：额度 → 套餐余额 → 账户余额</div>
+                        <div class="billing-order-editor is-compact">
+                            <div v-for="(key, index) in form.billing_order" :key="key" class="billing-order-row">
+                                <span class="billing-order-index">{{ index + 1 }}</span>
+                                <div class="billing-order-copy">
+                                    <b>{{ BILLING_SOURCE_META[key].label }}</b>
+                                    <small>{{ BILLING_SOURCE_META[key].desc }}</small>
+                                </div>
+                                <div class="billing-order-actions">
+                                    <el-button text size="small" :disabled="index === 0" @click="moveFormOrder(index, -1)">上移</el-button>
+                                    <el-button text size="small" :disabled="index === form.billing_order.length - 1" @click="moveFormOrder(index, 1)">下移</el-button>
+                                </div>
+                            </div>
+                        </div>
+                        <div class="hint">按从上到下的顺序扣费，前一项不足才扣下一项。</div>
                     </el-form-item>
                     <el-form-item label="状态">
                         <el-switch v-model="form.status" />
@@ -2720,7 +2780,7 @@
                 wallet_transactions: [],
             });
             let detailChart = null;
-            const form = reactive({ username: '', email: '', password: '', role: 'user', group: 'default', balance_cny: 0, points: 0, billing_priority: 'balance', status: true });
+            const form = reactive({ username: '', email: '', password: '', role: 'user', group: 'default', balance_cny: 0, points: 0, billing_order: ['plan', 'balance', 'points'], status: true });
 
             async function load() {
                 loading.value = true;
@@ -2770,7 +2830,7 @@
 
             function openCreate() {
                 editing.value = null;
-                Object.assign(form, { username: '', email: '', password: '', role: 'user', group: 'default', balance_cny: 0, points: 0, status: true });
+                Object.assign(form, { username: '', email: '', password: '', role: 'user', group: 'default', balance_cny: 0, points: 0, billing_order: ['plan', 'balance', 'points'], status: true });
                 dialog.value = true;
             }
 
@@ -2784,7 +2844,7 @@
                     group: row.group || 'default',
                     balance_cny: Number(row.quota || 0) / (state.quotaPerCny || 70000),
                     points: Number(row.points || 0),
-                    billing_priority: row.billing_priority === 'points' ? 'points' : 'balance',
+                    billing_order: billingOrderOf(row),
                     status: row.status,
                 });
                 dialog.value = true;
@@ -2924,6 +2984,14 @@
             const orderStatusText = (value) => ({ pending: '待支付', paid: '已支付', delivered: '已到账', closed: '已关闭' }[value] || value);
             const orderStatusType = (value) => ({ pending: 'warning', paid: 'primary', delivered: 'success', closed: 'info' }[value] || 'info');
 
+            function moveFormOrder(index, delta) {
+                const next = [...form.billing_order];
+                const target = index + delta;
+                if (target < 0 || target >= next.length) return;
+                [next[index], next[target]] = [next[target], next[index]];
+                form.billing_order = next;
+            }
+
             async function save() {
                 if (!form.username) {
                     return ElMessage.warning('请填写用户名');
@@ -2936,6 +3004,7 @@
                     const payload = { ...form };
                     payload.quota = Math.max(0, Math.round(Number(payload.balance_cny || 0) * (state.quotaPerCny || 70000)));
                     payload.points = Math.max(0, Math.round(Number(payload.points || 0)));
+                    payload.billing_order = normalizeBillingOrder(payload.billing_order);
                     delete payload.balance_cny;
                     if (editing.value && !payload.password) {
                         delete payload.password;
@@ -3164,6 +3233,7 @@
                 extendSub,
                 toggleStatus,
                 remove,
+                moveFormOrder,
             };
         },
     };
@@ -3604,10 +3674,14 @@
             <div class="panel usage-head">
                 <div>
                     <span class="catalog-eyebrow">用量统计</span>
-                    <h2>{{ adminMode ? '站点模型用量' : '我的模型用量' }}</h2>
-                    <p>统计模型实际上下文、输入、缓存命中、输出与总 Token，按模型和每次调用查看明细。Token 是模型计量单位；套餐余额、账户余额和额度是三种独立扣费来源。</p>
+                    <h2>{{ adminMode && scope === 'site' ? '站点模型用量' : '我的模型用量' }}</h2>
+                    <p>这里统计的是上游模型返回的 prompt_tokens / completion_tokens / total_tokens，也就是正常的模型 Token，不是积分、不是额度、也不是金额。扣费金额由模型单价和你的扣费顺序决定，Token 数与扣费金额不是 1:1。</p>
                 </div>
                 <div class="usage-head-actions">
+                    <el-radio-group v-if="adminMode" v-model="scope" size="small" @change="reload">
+                        <el-radio-button label="self">仅自己</el-radio-button>
+                        <el-radio-button label="site">全站</el-radio-button>
+                    </el-radio-group>
                     <el-radio-group v-model="range" size="small" @change="reload">
                         <el-radio-button label="7">近 7 天</el-radio-button>
                         <el-radio-button label="30">近 30 天</el-radio-button>
@@ -3615,29 +3689,46 @@
                         <el-radio-button label="all">全部</el-radio-button>
                     </el-radio-group>
                     <el-button :loading="loading" @click="load()">刷新</el-button>
+                    <span class="muted usage-updated">更新于 {{ lastLoadedAt || '—' }}</span>
                 </div>
             </div>
+
+            <el-alert class="usage-note" type="info" :closable="false" show-icon
+                title="Token 和扣费金额不是一回事"
+                description="Token 数来自上游模型返回的 usage（prompt_tokens / completion_tokens / total_tokens），是正常模型 Token，不是积分、额度或金额。系统再按后台配置的模型单价换算成内部计费额度，最后折算人民币；低价模型单次费用可能不足 1 额度而显示 0，所以不要用 Token 数直接倒推金额。" />
 
             <div class="stat-grid usage-stat-grid">
                 <div class="stat-card">
                     <div class="stat-icon"><el-icon><TrendCharts /></el-icon></div>
-                    <div class="stat-main"><div class="label">模型 Token 总量</div><div class="value">{{ fmt(summary.total_tokens) }}</div><div class="sub">上下文 {{ fmt(summary.total_context_tokens) }} · 缓存命中 {{ fmt(summary.total_cached_tokens) }}</div></div>
+                    <div class="stat-main"><div class="label">区间内 Token</div><div class="value">{{ fmt(summary.period_tokens) }}</div><div class="sub">上游模型返回的 Token 合计</div></div>
                 </div>
                 <div class="stat-card">
-                    <div class="stat-icon"><el-icon><DataLine /></el-icon></div>
-                    <div class="stat-main"><div class="label">区间内 Token</div><div class="value">{{ fmt(summary.period_tokens) }}</div><div class="sub">请求 {{ fmt(summary.period_requests) }} 次 · 今日 {{ fmt(summary.today_tokens) }}</div></div>
+                    <div class="stat-icon"><el-icon><Upload /></el-icon></div>
+                    <div class="stat-main"><div class="label">输入 Token</div><div class="value">{{ fmt(summary.period_prompt_tokens) }}</div><div class="sub">上下文 {{ fmt(summary.period_context_tokens) }} · 缓存命中 {{ fmt(summary.period_cached_tokens) }}</div></div>
+                </div>
+                <div class="stat-card">
+                    <div class="stat-icon"><el-icon><Download /></el-icon></div>
+                    <div class="stat-main"><div class="label">输出 Token</div><div class="value">{{ fmt(summary.period_completion_tokens) }}</div><div class="sub">缓存写入 {{ fmt(summary.period_cache_creation_tokens) }}</div></div>
                 </div>
                 <div class="stat-card">
                     <div class="stat-icon"><el-icon><Coin /></el-icon></div>
-                    <div class="stat-main"><div class="label">套餐余额消耗</div><div class="value">{{ balanceMoney(summary.total_token_quota) }}</div><div class="sub">从套餐发放余额扣除的部分</div></div>
-                </div>
-                <div class="stat-card">
-                    <div class="stat-icon"><el-icon><Coin /></el-icon></div>
-                    <div class="stat-main"><div class="label">实扣余额 / 额度</div><div class="value">{{ balanceMoney(summary.total_quota_charged) }}</div><div class="sub">额度消耗 {{ fmt(summary.total_points_charged) }}</div></div>
+                    <div class="stat-main"><div class="label">区间扣费</div><div class="value">{{ balanceMoney(periodChargeQuota) }}</div><div class="sub">套餐 {{ fmt(summary.period_token_quota) }} · 账户 {{ fmt(summary.period_quota_charged) }} · 额度 {{ fmt(summary.period_points_charged) }}（内部单位）</div></div>
                 </div>
                 <div class="stat-card">
                     <div class="stat-icon"><el-icon><Grid /></el-icon></div>
-                    <div class="stat-main"><div class="label">调用次数</div><div class="value">{{ fmt(summary.total_requests) }}</div><div class="sub">今日 {{ fmt(summary.today_requests) }} 次</div></div>
+                    <div class="stat-main"><div class="label">调用次数</div><div class="value">{{ fmt(summary.period_requests) }}</div><div class="sub">成功 {{ fmt(summary.period_success_requests) }} · 今日 {{ fmt(summary.today_requests) }}</div></div>
+                </div>
+            </div>
+
+            <div v-if="latest" class="panel usage-latest">
+                <div class="usage-latest-head">
+                    <span>{{ latest.status < 400 ? '最近一次成功调用' : '最近一次调用' }}</span>
+                    <small>{{ latest.created_at }}</small>
+                </div>
+                <div class="usage-latest-body">
+                    <b>{{ latest.model }}</b>
+                    <span>输入 {{ fmt(latest.prompt_tokens) }} · 输出 {{ fmt(latest.completion_tokens) }} · 总 Token {{ fmt(latest.total_tokens) }}</span>
+                    <span>扣费 {{ balanceMoney(logChargeQuota(latest)) }}（{{ logChargeParts(latest) }}）</span>
                 </div>
             </div>
 
@@ -3653,16 +3744,13 @@
                 </div>
                 <el-table :data="models" v-loading="loading" empty-text="当前区间没有调用记录">
                     <el-table-column prop="model" label="模型" min-width="190" show-overflow-tooltip />
-                    <el-table-column label="请求" width="86" align="right"><template #default="{ row }">{{ fmt(row.requests) }}</template></el-table-column>
-                    <el-table-column label="上下文" width="105" align="right"><template #default="{ row }">{{ fmt(row.context_tokens) }}</template></el-table-column>
-                    <el-table-column label="输入 Token" width="115" align="right"><template #default="{ row }">{{ fmt(row.prompt_tokens) }}</template></el-table-column>
-                    <el-table-column label="缓存命中" width="110" align="right"><template #default="{ row }">{{ fmt(row.cached_tokens) }}</template></el-table-column>
-                    <el-table-column label="缓存写入" width="110" align="right"><template #default="{ row }">{{ fmt(row.cache_creation_tokens) }}</template></el-table-column>
-                    <el-table-column label="输出 Token" width="115" align="right"><template #default="{ row }">{{ fmt(row.completion_tokens) }}</template></el-table-column>
-                    <el-table-column label="总 Token" width="115" align="right"><template #default="{ row }"><b>{{ fmt(row.tokens) }}</b></template></el-table-column>
-                    <el-table-column label="套餐余额" width="110" align="right"><template #default="{ row }">{{ fmt(row.token_quota) }}</template></el-table-column>
-                    <el-table-column label="实扣余额" width="120" align="right"><template #default="{ row }">{{ balanceMoney(row.quota_charged) }}</template></el-table-column>
-                    <el-table-column label="实扣额度" width="100" align="right"><template #default="{ row }">{{ fmt(row.points_charged) }}</template></el-table-column>
+                    <el-table-column label="请求" width="76" align="right"><template #default="{ row }">{{ fmt(row.requests) }}</template></el-table-column>
+                    <el-table-column label="输入 Token" width="110" align="right"><template #default="{ row }">{{ fmt(row.prompt_tokens) }}</template></el-table-column>
+                    <el-table-column label="输出 Token" width="110" align="right"><template #default="{ row }">{{ fmt(row.completion_tokens) }}</template></el-table-column>
+                    <el-table-column label="缓存命中" width="100" align="right"><template #default="{ row }">{{ fmt(row.cached_tokens) }}</template></el-table-column>
+                    <el-table-column label="总 Token" width="110" align="right"><template #default="{ row }"><b>{{ fmt(row.tokens) }}</b></template></el-table-column>
+                    <el-table-column label="扣费金额" width="120" align="right"><template #default="{ row }">{{ balanceMoney(logChargeQuota(row)) }}</template></el-table-column>
+                    <el-table-column label="扣费构成" min-width="190"><template #default="{ row }">{{ logChargeParts(row) }}</template></el-table-column>
                     <el-table-column prop="last_called_at" label="最近调用" width="165" />
                 </el-table>
             </div>
@@ -3684,20 +3772,35 @@
                     <span class="muted">共 {{ fmt(logs.total) }} 条</span>
                 </div>
                 <el-table :data="logs.data" v-loading="loading" empty-text="暂无调用明细">
-                    <el-table-column prop="created_at" label="时间" width="165" />
-                    <el-table-column v-if="adminMode" prop="username" label="用户" width="105" show-overflow-tooltip />
-                    <el-table-column prop="model" label="模型" min-width="150" show-overflow-tooltip />
-                    <el-table-column label="上下文" width="95" align="right"><template #default="{ row }">{{ fmt(row.context_tokens) }}</template></el-table-column>
-                    <el-table-column label="输入" width="85" align="right"><template #default="{ row }">{{ fmt(row.prompt_tokens) }}</template></el-table-column>
-                    <el-table-column label="缓存命中" width="95" align="right"><template #default="{ row }">{{ fmt(row.cached_tokens) }}</template></el-table-column>
-                    <el-table-column label="输出" width="85" align="right"><template #default="{ row }">{{ fmt(row.completion_tokens) }}</template></el-table-column>
-                    <el-table-column label="总 Token" width="95" align="right"><template #default="{ row }"><b>{{ fmt(row.total_tokens) }}</b></template></el-table-column>
-                    <el-table-column label="套餐余额" width="95" align="right"><template #default="{ row }">{{ fmt(row.token_quota) }}</template></el-table-column>
-                    <el-table-column label="扣费来源" width="90" align="center">
-                        <template #default="{ row }"><el-tag size="small" :type="row.billing_source === 'token' ? 'success' : (row.billing_source === 'mixed' ? 'warning' : 'info')">{{ billingSourceText(row.billing_source) }}</el-tag></template>
+                    <el-table-column type="expand">
+                        <template #default="{ row }">
+                            <div class="usage-expand">
+                                <div class="usage-expand-item"><span>请求 ID</span><b>#{{ row.id }}</b></div>
+                                <div class="usage-expand-item"><span>令牌</span><b>{{ row.token_name || '—' }}</b></div>
+                                <div class="usage-expand-item"><span>渠道</span><b>{{ row.channel_name || '—' }}</b></div>
+                                <div class="usage-expand-item"><span>输入 Token</span><b>{{ fmt(row.prompt_tokens) }}</b></div>
+                                <div class="usage-expand-item"><span>输出 Token</span><b>{{ fmt(row.completion_tokens) }}</b></div>
+                                <div class="usage-expand-item"><span>总 Token</span><b>{{ fmt(row.total_tokens) }}</b></div>
+                                <div class="usage-expand-item"><span>模型单价</span><b>输入 {{ ratioText(row.prompt_ratio) }} · 输出 {{ ratioText(row.completion_ratio) }}</b></div>
+                                <div class="usage-expand-item"><span>计价口径</span><b>倍率 1 = $2 / 100 万 Token</b></div>
+                                <div class="usage-expand-item"><span>计费公式</span><b>{{ fmt(row.prompt_tokens) }} × {{ ratioText(row.prompt_ratio) }} + {{ fmt(row.completion_tokens) }} × {{ ratioText(row.completion_ratio) }} = {{ fmt(row.quota) }}（四舍五入）</b></div>
+                                <div class="usage-expand-item"><span>缓存命中</span><b>{{ fmt(row.cached_tokens) }}</b></div>
+                                <div class="usage-expand-item"><span>计费额度</span><b>{{ fmt(logChargeQuota(row)) }} 内部单位</b></div>
+                                <div class="usage-expand-item"><span>折合金额</span><b>{{ balanceMoney(logChargeQuota(row)) }}</b></div>
+                                <div class="usage-expand-item"><span>本次扣费</span><b>{{ logChargeParts(row) }}</b></div>
+                                <div class="usage-expand-item"><span>扣费来源</span><b>{{ billingSourceLabel(row.billing_source) }}</b></div>
+                                <div class="usage-expand-item"><span>耗时</span><b>{{ row.latency_ms ? row.latency_ms + 'ms' : '—' }}</b></div>
+                            </div>
+                        </template>
                     </el-table-column>
-                    <el-table-column label="实扣余额" width="110" align="right"><template #default="{ row }">{{ balanceMoney(row.quota_charged) }}</template></el-table-column>
-                    <el-table-column label="实扣额度" width="95" align="right"><template #default="{ row }">{{ fmt(row.points_charged) }}</template></el-table-column>
+                    <el-table-column prop="created_at" label="时间" width="165" />
+                    <el-table-column v-if="adminMode && scope === 'site'" prop="username" label="用户" width="105" show-overflow-tooltip />
+                    <el-table-column prop="model" label="模型" min-width="150" show-overflow-tooltip />
+                    <el-table-column label="输入" width="90" align="right"><template #default="{ row }">{{ fmt(row.prompt_tokens) }}</template></el-table-column>
+                    <el-table-column label="输出" width="90" align="right"><template #default="{ row }">{{ fmt(row.completion_tokens) }}</template></el-table-column>
+                    <el-table-column label="总 Token" width="105" align="right"><template #default="{ row }"><b>{{ fmt(row.total_tokens) }}</b></template></el-table-column>
+                    <el-table-column label="扣费金额" width="115" align="right"><template #default="{ row }">{{ balanceMoney(logChargeQuota(row)) }}</template></el-table-column>
+                    <el-table-column label="扣费构成" min-width="180"><template #default="{ row }">{{ logChargeParts(row) }}</template></el-table-column>
                     <el-table-column label="耗时" width="90" align="right"><template #default="{ row }">{{ row.latency_ms ? row.latency_ms + 'ms' : '—' }}</template></el-table-column>
                     <el-table-column label="状态" width="80" align="center">
                         <template #default="{ row }"><el-tag :type="row.status < 400 ? 'success' : 'danger'" size="small">{{ row.status }}</el-tag></template>
@@ -3720,24 +3823,35 @@
             const chartEl = ref(null);
             let chart = null;
             const adminMode = computed(() => siteMode && state.user && state.user.role === 'admin');
+            const scope = ref('self');
             const range = ref('30');
             const model = ref('');
             const status = ref('');
             const username = ref('');
             const models = ref([]);
             const series = ref([]);
+            const lastLoadedAt = ref('');
             const logs = reactive({ data: [], total: 0, page: 1, per_page: 20 });
             const summary = reactive({
                 total_requests: 0, total_prompt_tokens: 0, total_completion_tokens: 0, total_context_tokens: 0,
                 total_cached_tokens: 0, total_cache_creation_tokens: 0, total_tokens: 0, total_token_quota: 0, total_quota: 0, total_quota_charged: 0,
                 today_requests: 0, today_prompt_tokens: 0, today_completion_tokens: 0, today_context_tokens: 0,
                 today_cached_tokens: 0, today_cache_creation_tokens: 0, today_tokens: 0, today_token_quota: 0, today_quota: 0,
-                period_requests: 0, period_prompt_tokens: 0, period_completion_tokens: 0, period_context_tokens: 0,
+                period_requests: 0, period_success_requests: 0, period_prompt_tokens: 0, period_completion_tokens: 0, period_context_tokens: 0,
                 period_cached_tokens: 0, period_cache_creation_tokens: 0, period_tokens: 0, period_token_quota: 0, period_quota: 0,
+                period_quota_charged: 0, period_points_charged: 0, today_success_requests: 0, today_points_charged: 0,
+            });
+            const periodChargeQuota = computed(() => Number(summary.period_token_quota || 0)
+                + Number(summary.period_quota_charged || 0)
+                + Number(summary.period_points_charged || 0));
+            const latest = computed(() => {
+                if (!logs.data || !logs.data.length) return null;
+                return logs.data.find((row) => Number(row.status) < 400) || logs.data[0];
             });
 
-            function billingSourceText(value) {
-                return { token: '套餐余额', plan_balance: '套餐余额', balance: '账户余额', points: '额度', mixed: '混合', none: '免费' }[value] || '余额';
+            function ratioText(value) {
+                const number = Number(value || 0);
+                return number === 0 ? '0' : Number(number.toPrecision(3)).toString();
             }
 
             function drawChart() {
@@ -3773,13 +3887,15 @@
                         page,
                         model: model.value || undefined,
                         status: status.value || undefined,
-                        username: adminMode.value ? (username.value || undefined) : undefined,
+                        username: adminMode.value && scope.value === 'site' ? (username.value || undefined) : undefined,
+                        user_id: adminMode.value && scope.value === 'self' ? state.user.id : undefined,
                     };
                     const { data } = await api.get(adminMode.value ? '/admin/usage/tokens' : '/usage/tokens', { params });
                     Object.assign(summary, data.summary || {});
                     models.value = data.models || [];
                     series.value = data.series || [];
                     Object.assign(logs, data.logs || {});
+                    lastLoadedAt.value = new Date().toLocaleTimeString('zh-CN', { hour12: false });
                     await nextTick();
                     drawChart();
                 } catch (e) {
@@ -3802,13 +3918,33 @@
                 if (chart) chart.resize();
             }
 
+            let refreshTimer = null;
+
             onMounted(() => {
                 load();
                 window.addEventListener('resize', resize);
+                window.setTimeout(() => {
+                    if (!lastLoadedAt.value) load();
+                }, 700);
+                refreshTimer = window.setInterval(() => {
+                    if (document.visibilityState === 'visible' && !loading.value && !document.querySelector('.usage-expand')) {
+                        load(logs.page);
+                    }
+                }, 15000);
             });
-            onUnmounted(() => window.removeEventListener('resize', resize));
+            onUnmounted(() => {
+                window.removeEventListener('resize', resize);
+                if (refreshTimer) window.clearInterval(refreshTimer);
+            });
 
-            return { ...common(), loading, chartEl, adminMode, range, model, status, username, models, series, logs, summary, billingSourceText, load, reload, changePage };
+            watch(
+                () => [state.token, state.user && state.user.id],
+                ([token, userId]) => {
+                    if (token && userId && !lastLoadedAt.value) load();
+                },
+            );
+
+            return { ...common(), loading, chartEl, adminMode, scope, range, model, status, username, models, series, logs, summary, periodChargeQuota, latest, lastLoadedAt, ratioText, load, reload, changePage };
         },
     };
     /* ================= 月付套餐 ================= */
@@ -3870,13 +4006,26 @@
                 <span class="muted">支付成功后按套餐生效时间入账；升级立即生效，续费从当前或待生效套餐到期日顺延。</span>
             </div>
 
-            <div class="panel plans-pay-bar">
-                <span>扣费顺序</span>
-                <el-radio-group v-model="priority" size="small" @change="savePriority">
-                    <el-radio-button label="balance">余额优先</el-radio-button>
-                    <el-radio-button label="points">额度优先</el-radio-button>
-                </el-radio-group>
-                <span class="muted">余额优先：套餐余额 → 账户余额 → 额度；额度优先：额度 → 套餐余额 → 账户余额。</span>
+            <div class="panel billing-order-panel">
+                <div class="panel-title">
+                    <span>扣费顺序</span>
+                    <span class="muted">拖动或点上下按钮，按你的顺序扣</span>
+                </div>
+                <div class="billing-order-editor">
+                    <div v-for="(step, index) in billingSteps" :key="step.key" class="billing-order-row" draggable="true" @dragstart="dragStart(index)" @dragover.prevent @drop="dropOrder(index)" @dragend="dragEnd">
+                        <span class="billing-order-handle">⋮⋮</span>
+                        <span class="billing-order-index">{{ index + 1 }}</span>
+                        <div class="billing-order-copy">
+                            <b>{{ step.label }}</b>
+                            <small>{{ step.desc }}</small>
+                        </div>
+                        <div class="billing-order-actions">
+                            <el-button text size="small" :disabled="index === 0" @click="moveOrder(index, -1)">上移</el-button>
+                            <el-button text size="small" :disabled="index === billingSteps.length - 1" @click="moveOrder(index, 1)">下移</el-button>
+                        </div>
+                    </div>
+                </div>
+                <div class="wallet-flow-note">当前顺序：<b>{{ billingSteps.map(item => item.label).join(' → ') }}</b>。前一项不足才扣下一项；套餐余额会过期，账户余额可充值，额度只能由余额转入。</div>
             </div>
 
             <div class="plan-grid" v-loading="loading">
@@ -3914,7 +4063,9 @@
             const buying = ref(0);
             const plans = ref([]);
             const payType = ref('');
-            const priority = ref(state.user?.billing_priority === 'points' ? 'points' : 'balance');
+            const billingOrder = ref(billingOrderOf(state.user));
+            const billingSteps = computed(() => billingOrder.value.map((key) => BILLING_SOURCE_META[key]));
+            const dragIndex = ref(-1);
             const payment = reactive({ enabled: false, methods: [], type: 'alipay' });
             const subscription = reactive({ active: false, plan_name: '', expires_at: '', days_left: 0, expiring: false, token_balance: 0, legacy_token: false, queued_plans: [], next_plan: null });
             const planBalance = reactive({ available: 0, issued: 0, used: 0, remaining: 0, current: null, next: null, periods: [] });
@@ -3947,12 +4098,40 @@
                 return '购买套餐';
             }
 
-            async function savePriority(value) {
+            function dragStart(index) {
+                dragIndex.value = index;
+            }
+
+            function dragEnd() {
+                dragIndex.value = -1;
+            }
+
+            function moveOrder(index, delta) {
+                const next = [...billingOrder.value];
+                const target = index + delta;
+                if (target < 0 || target >= next.length) return;
+                [next[index], next[target]] = [next[target], next[index]];
+                saveBillingOrder(next);
+            }
+
+            function dropOrder(index) {
+                if (dragIndex.value < 0 || dragIndex.value === index) return;
+                const next = [...billingOrder.value];
+                const [moved] = next.splice(dragIndex.value, 1);
+                next.splice(index, 0, moved);
+                dragIndex.value = -1;
+                saveBillingOrder(next);
+            }
+
+            async function saveBillingOrder(order) {
+                const normalized = normalizeBillingOrder(order);
                 try {
-                    const { data } = await api.put('/me/billing-priority', { billing_priority: value });
+                    const { data } = await api.put('/me/billing-priority', { billing_order: normalized });
+                    billingOrder.value = normalizeBillingOrder(data.user?.billing_order || normalized);
                     if (state.user && data.user) Object.assign(state.user, data.user);
                     ElMessage.success('扣费顺序已更新');
                 } catch (e) {
+                    billingOrder.value = billingOrderOf(state.user);
                     ElMessage.error(errMsg(e, '扣费顺序更新失败'));
                 }
             }
@@ -3969,7 +4148,7 @@
                     Object.assign(payment, data.payment || {});
                     Object.assign(subscription, data.subscription || {});
                     Object.assign(planBalance, data.subscription?.plan_balance || {});
-                    priority.value = data.subscription?.billing_priority === 'points' || state.user?.billing_priority === 'points' ? 'points' : 'balance';
+                    billingOrder.value = normalizeBillingOrder(data.subscription?.billing_order || state.user?.billing_order);
                     if (!payType.value) payType.value = payment.type || payment.methods[0] || '';
                 } catch (e) {
                     ElMessage.error(errMsg(e, '套餐加载失败'));
@@ -4020,7 +4199,7 @@
 
             onMounted(load);
 
-            return { ...common(), loading, buying, plans, payType, priority, payment, subscription, planBalance, nextPlan, isQueuedPlan, payMethodLabel, planActionLabel, grantStatusText, grantStatusType, savePriority, load, buy };
+            return { ...common(), loading, buying, plans, payType, billingOrder, billingSteps, dragStart, dragEnd, dropOrder, moveOrder, payment, subscription, planBalance, nextPlan, isQueuedPlan, payMethodLabel, planActionLabel, grantStatusText, grantStatusType, saveBillingOrder, load, buy };
         },
     };
 
@@ -4757,7 +4936,7 @@
                     <el-button size="small" plain @click="go('/plans')">调整顺序</el-button>
                 </div>
                 <div class="wallet-flow-steps">
-                    <div v-for="(step, index) in billingSteps" :key="step.key" class="wallet-flow-step">
+                    <div v-for="(step, index) in billingOrderSteps(state.user)" :key="step.key" class="wallet-flow-step">
                         <span class="wallet-flow-num">{{ index + 1 }}</span>
                         <div>
                             <b>{{ step.label }}</b>
@@ -4766,7 +4945,7 @@
                     </div>
                 </div>
                 <div class="wallet-flow-note">
-                    当前选择：<b>{{ priority === 'points' ? '额度优先' : '余额优先' }}</b>。扣费顺序：{{ priority === 'points' ? '额度 → 套餐余额 → 账户余额' : '套餐余额 → 账户余额 → 额度' }}。余额可以转入额度，额度不能换回余额。
+                    当前顺序：<b>{{ billingOrderText(state.user) }}</b>。每次调用按第 1 项到第 3 项依次扣，前一项不足才扣下一项。余额可以转入额度，额度不能换回余额。
                 </div>
             </div>
 
@@ -7325,11 +7504,30 @@
 
             <div class="panel" style="max-width: 760px">
                 <div class="panel-title">扣费顺序</div>
-                <el-radio-group v-model="priority" @change="savePriority">
-                    <el-radio-button label="balance">余额优先</el-radio-button>
-                    <el-radio-button label="points">额度优先</el-radio-button>
-                </el-radio-group>
-                <p class="muted" style="margin: 12px 0 0">余额优先：套餐余额 → 账户余额 → 额度；额度优先：额度 → 套餐余额 → 账户余额。余额可以转入额度，额度不能换回余额。</p>
+                <div class="billing-order-editor">
+                    <div
+                        v-for="(source, index) in billingOrder"
+                        :key="source"
+                        class="billing-order-row"
+                        draggable="true"
+                        @dragstart="dragStart(index)"
+                        @dragover.prevent
+                        @drop.prevent="dropOrder(index)"
+                        @dragend="dragEnd"
+                    >
+                        <span class="billing-order-handle">≡</span>
+                        <span class="billing-order-index">{{ index + 1 }}</span>
+                        <div class="billing-order-copy">
+                            <b>{{ billingSteps[index].label }}</b>
+                            <small>{{ billingSteps[index].desc }}</small>
+                        </div>
+                        <div class="billing-order-actions">
+                            <el-button link :disabled="index === 0" @click="moveOrder(index, -1)">上移</el-button>
+                            <el-button link :disabled="index === billingOrder.length - 1" @click="moveOrder(index, 1)">下移</el-button>
+                        </div>
+                    </div>
+                </div>
+                <p class="muted" style="margin: 12px 0 0">拖动或上移/下移调整顺序，系统按这个顺序依次扣费；前一项不够时自动用下一项补足。修改后立即保存。</p>
             </div>
 
             <div class="panel" style="max-width: 760px">
@@ -7350,17 +7548,48 @@
         setup() {
             const saving = ref(false);
             const pwd = reactive({ old_password: '', new_password: '' });
-            const priority = ref(state.user?.billing_priority === 'points' ? 'points' : 'balance');
+            const billingOrder = ref(billingOrderOf(state.user));
+            const billingSteps = computed(() => billingOrderSteps(billingOrder.value));
+            const dragIndex = ref(-1);
 
-            async function savePriority(value) {
+            function dragStart(index) {
+                dragIndex.value = index;
+            }
+
+            function dragEnd() {
+                dragIndex.value = -1;
+            }
+
+            function moveOrder(index, delta) {
+                const next = [...billingOrder.value];
+                const target = index + delta;
+                if (target < 0 || target >= next.length) return;
+                [next[index], next[target]] = [next[target], next[index]];
+                saveBillingOrder(next);
+            }
+
+            function dropOrder(index) {
+                if (dragIndex.value < 0 || dragIndex.value === index) return;
+                const next = [...billingOrder.value];
+                const [moved] = next.splice(dragIndex.value, 1);
+                next.splice(index, 0, moved);
+                dragIndex.value = -1;
+                saveBillingOrder(next);
+            }
+
+            async function saveBillingOrder(order) {
+                const normalized = normalizeBillingOrder(order);
                 try {
-                    const { data } = await api.put('/me/billing-priority', { billing_priority: value });
+                    const { data } = await api.put('/me/billing-priority', { billing_order: normalized });
+                    billingOrder.value = normalizeBillingOrder(data.user?.billing_order || normalized);
                     if (state.user && data.user) Object.assign(state.user, data.user);
                     ElMessage.success('扣费顺序已更新');
                 } catch (e) {
+                    billingOrder.value = billingOrderOf(state.user);
                     ElMessage.error(errMsg(e, '扣费顺序更新失败'));
                 }
             }
+
             const inviteCode = computed(() => {
                 return state.user && state.user.invite_code ? state.user.invite_code : '';
             });
@@ -7382,7 +7611,7 @@
                 }
             }
 
-            return { ...common(), saving, pwd, inviteCode, priority, savePriority, changePassword };
+            return { ...common(), saving, pwd, inviteCode, billingOrder, billingSteps, dragStart, dragEnd, moveOrder, dropOrder, saveBillingOrder, changePassword };
         },
     };
 

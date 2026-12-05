@@ -98,10 +98,13 @@ class UserController extends Controller
             'quota' => ['nullable', 'integer', 'min:0'],
             'points' => ['nullable', 'integer', 'min:0'],
             'billing_priority' => ['nullable', Rule::in(['balance', 'points', 'token', 'quota'])],
+            'billing_order' => ['nullable', 'array', 'size:3'],
+            'billing_order.*' => ['required', 'string', 'distinct', Rule::in(['plan', 'balance', 'points'])],
             'status' => ['nullable', 'boolean'],
         ]);
 
         $user = DB::transaction(function () use ($data, $wallet, $points) {
+            $order = $this->billingOrderFromData($data);
             $user = User::query()->create([
                 'username' => $data['username'],
                 'email' => $data['email'] ?? null,
@@ -110,7 +113,8 @@ class UserController extends Controller
                 'group' => $data['group'] ?? 'default',
                 'quota' => 0,
                 'points' => 0,
-                'billing_priority' => in_array(($data['billing_priority'] ?? 'balance'), ['points'], true) ? 'points' : 'balance',
+                'billing_order' => implode(',', $order),
+                'billing_priority' => $order[0] === 'points' ? 'points' : 'balance',
                 'status' => $data['status'] ?? true,
                 'invite_code' => InviteService::uniqueCode(),
             ]);
@@ -324,6 +328,27 @@ class UserController extends Controller
         ]);
     }
 
+    /**
+     * @param  array<string, mixed>  $data
+     * @return array<int, string>
+     */
+    private function billingOrderFromData(array $data): array
+    {
+        $allowed = ['plan', 'balance', 'points'];
+        $order = $data['billing_order'] ?? null;
+
+        if (is_array($order) && count($order) === 3) {
+            $order = array_values(array_unique(array_filter($order, fn ($item) => in_array($item, $allowed, true))));
+            if (count($order) === 3) {
+                return $order;
+            }
+        }
+
+        return ($data['billing_priority'] ?? 'balance') === 'points'
+            ? ['points', 'plan', 'balance']
+            : ['plan', 'balance', 'points'];
+    }
+
     private function maskKey(string $key): string
     {
         if ($key === '') {
@@ -346,6 +371,8 @@ class UserController extends Controller
             'quota' => ['nullable', 'integer', 'min:0'],
             'points' => ['nullable', 'integer', 'min:0'],
             'billing_priority' => ['nullable', Rule::in(['balance', 'points', 'token', 'quota'])],
+            'billing_order' => ['nullable', 'array', 'size:3'],
+            'billing_order.*' => ['required', 'string', 'distinct', Rule::in(['plan', 'balance', 'points'])],
             'status' => ['nullable', 'boolean'],
         ]);
 
@@ -368,8 +395,14 @@ class UserController extends Controller
                 }
             }
 
-            if (array_key_exists('billing_priority', $data) && $data['billing_priority'] !== null) {
-                $fresh->billing_priority = $data['billing_priority'] === 'points' ? 'points' : 'balance';
+            if (array_key_exists('billing_order', $data) && is_array($data['billing_order'])) {
+                $order = $this->billingOrderFromData($data);
+                $fresh->billing_order = implode(',', $order);
+                $fresh->billing_priority = $order[0] === 'points' ? 'points' : 'balance';
+            } elseif (array_key_exists('billing_priority', $data) && $data['billing_priority'] !== null) {
+                $order = $this->billingOrderFromData($data);
+                $fresh->billing_order = implode(',', $order);
+                $fresh->billing_priority = $order[0] === 'points' ? 'points' : 'balance';
             }
 
             if (array_key_exists('status', $data) && $data['status'] !== null) {
