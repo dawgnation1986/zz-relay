@@ -204,7 +204,8 @@ database\
 ```text
 public\
 ├─ index.html              官网首页
-├─ index.php               Laravel 前端控制器
+├─ index.php               Laravel 前端控制器；未安装时先显示安装引导，避免 500
+├─ install-notice.php      未安装时的“首次安装”提示页，自动跳转 /install/
 ├─ .htaccess               Apache 伪静态和 Authorization 头处理
 ├─ robots.txt              禁止抓取 /install/
 ├─ favicon.ico
@@ -221,7 +222,7 @@ public\
 
 具体入口：
 
-- `/`：`public/index.html`，官网介绍、价格、接入文档入口；Laravel 的 `/` 也会读取这个文件。
+- `/`：正常安装后为 `public/index.html`，官网介绍、价格、接入文档入口；未安装或存在 `install.in-progress` 时由 `public/index.php` 显示首次安装引导页。
 - `/models`：`public/models/index.html`，公开模型广场。
 - `/console/`：`public/console/index.html`，用户控制台，加载 `/admin/app.js`，通过 `window.ZZ_MODE='console'` 切换菜单。
 - `/_admin/`：`public/_admin/index.html`，站点后台，加载同一个 `/admin/app.js`，通过 `window.ZZ_MODE='admin'` 切换菜单。

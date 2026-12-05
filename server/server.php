@@ -11,6 +11,14 @@ $query = $_SERVER['QUERY_STRING'] ?? '';
 $_SERVER['REQUEST_URI'] = $uri.($query !== '' ? '?'.$query : '');
 $file = __DIR__.'/public'.$uri;
 
+// 未安装时优先交给 public/index.php 显示安装引导，避免根目录的 index.html 抢先返回。
+$needsInstallGuide = ! is_file(__DIR__.'/.env') || is_file(__DIR__.'/storage/app/install.in-progress');
+if ($uri === '/' && $needsInstallGuide) {
+    require __DIR__.'/public/index.php';
+
+    return true;
+}
+
 if ($uri !== '/' && file_exists($file) && ! is_dir($file)) {
     return false;
 }
