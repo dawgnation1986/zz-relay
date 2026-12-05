@@ -65,6 +65,16 @@ class SubscriptionService
         $reminderDays = max(1, (int) Setting::get('subscription_reminder_days', 7));
         $tokenSummary = $this->tokenGrants->summary($user);
         $planBalance = $this->tokenGrants->breakdown($user);
+        if ($subscription) {
+            $planBalance['current'] = collect($planBalance['periods'])->first(
+                fn ($item) => (int) $item['subscription_id'] === (int) $subscription->id && $item['status'] === 'active'
+            ) ?: $planBalance['current'];
+        }
+        if ($queued->isNotEmpty()) {
+            $planBalance['next'] = collect($planBalance['periods'])->first(
+                fn ($item) => (int) $item['subscription_id'] === (int) $queued->first()->id && $item['status'] === 'queued'
+            ) ?: $planBalance['next'];
+        }
 
         if (! $subscription) {
             return [
