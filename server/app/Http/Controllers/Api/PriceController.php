@@ -24,7 +24,7 @@ class PriceController extends Controller
         $channels = Channel::query()->where('status', true)->get();
 
         $data = $prices->map(function (ModelPrice $price) use ($channels) {
-            $data = $price->toApiArray();
+            $data = $price->toAdminArray();
             $data['channel_count'] = $channels
                 ->filter(fn (Channel $channel) => $channel->supportsModel($price->model))
                 ->count();
@@ -90,7 +90,7 @@ class PriceController extends Controller
             'cost_completion_per_m' => $data['cost_completion_per_m'] ?? 0,
         ]);
 
-        return response()->json(['data' => $price->toApiArray(), 'message' => '模型价格已添加'], 201);
+        return response()->json(['data' => $price->toAdminArray(), 'message' => '模型价格已添加'], 201);
     }
 
     public function update(Request $request, ModelPrice $price): JsonResponse
@@ -114,7 +114,7 @@ class PriceController extends Controller
 
         $price->fill($data)->save();
 
-        return response()->json(['data' => $price->fresh()->toApiArray(), 'message' => '模型价格已更新']);
+        return response()->json(['data' => $price->fresh()->toAdminArray(), 'message' => '模型价格已更新']);
     }
 
     public function destroy(ModelPrice $price): JsonResponse

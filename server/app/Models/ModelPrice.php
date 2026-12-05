@@ -59,8 +59,14 @@ class ModelPrice extends Model
             'supports_tools' => $this->supports_tools,
             'supports_vision' => $this->supports_vision,
             'supports_reasoning' => $this->supports_reasoning,
+        ];
+    }
+
+    public function toAdminArray(): array
+    {
+        return array_merge($this->toApiArray(), [
             'cost_prompt_per_m' => (float) $this->cost_prompt_per_m,
             'cost_completion_per_m' => (float) $this->cost_completion_per_m,
-        ];
+        ]);
     }
 }
