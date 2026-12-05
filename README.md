@@ -4,6 +4,8 @@
 
 前端全部本地化（Vue、Element Plus、ECharts、Axios 都在 `server/public/vendor`），不依赖 CDN，断网也能打开。
 
+> 共享虚拟主机无法把网站根目录指向 `server/public`，或无法开启 `fileinfo` 时，先看 [共享虚拟主机部署](docs/SHARED_HOSTING.md)。固定根目录的测试包不能直接当生产部署。
+
 ## 访问入口
 
 | 入口 | 地址 | 说明 |
