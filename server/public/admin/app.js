@@ -145,12 +145,45 @@
         return (error && error.message) || fallback || '操作失败';
     }
 
-    async function copyText(text) {
+    function copyWithTextarea(text) {
+        const textarea = document.createElement('textarea');
+        textarea.value = text;
+        textarea.setAttribute('readonly', '');
+        textarea.style.position = 'fixed';
+        textarea.style.top = '-9999px';
+        textarea.style.left = '-9999px';
+        textarea.style.opacity = '0';
+        document.body.appendChild(textarea);
+        let ok = false;
         try {
-            await navigator.clipboard.writeText(text);
+            textarea.focus();
+            textarea.select();
+            textarea.setSelectionRange(0, textarea.value.length);
+            ok = document.execCommand('copy');
+        } finally {
+            textarea.remove();
+        }
+        if (!ok) {
+            throw new Error('copy command failed');
+        }
+    }
+
+    async function copyText(text) {
+        const value = String(text ?? '');
+        try {
+            if (navigator.clipboard && window.isSecureContext) {
+                await navigator.clipboard.writeText(value);
+            } else {
+                copyWithTextarea(value);
+            }
             ElMessage.success('已复制');
         } catch (e) {
-            ElMessage.error('复制失败，请手动选择复制');
+            try {
+                copyWithTextarea(value);
+                ElMessage.success('已复制');
+            } catch (fallbackError) {
+                ElMessage.error('复制失败，请手动选择复制');
+            }
         }
     }
 
