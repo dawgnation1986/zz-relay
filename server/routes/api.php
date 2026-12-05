@@ -17,8 +17,10 @@ use App\Http\Controllers\Api\ModelController;
 use App\Http\Controllers\Api\OAuthController;
 use App\Http\Controllers\Api\PaymentController;
 use App\Http\Controllers\Api\PriceController;
+use App\Http\Controllers\Api\ProfitController;
 use App\Http\Controllers\Api\RealtimeController;
 use App\Http\Controllers\Api\SettingController;
+use App\Http\Controllers\Api\SubscriptionController;
 use App\Http\Controllers\Api\TokenController;
 use App\Http\Controllers\Api\UsageController;
 use App\Http\Controllers\Api\UserController;
@@ -51,6 +53,7 @@ Route::middleware('api.auth')->group(function () {
     Route::get('dashboard', [DashboardController::class, 'user']);
     Route::get('models', [ModelController::class, 'available']);
     Route::get('usage', [UsageController::class, 'stats']);
+    Route::get('usage/tokens', [UsageController::class, 'tokens']);
     Route::get('announcements', [AnnouncementController::class, 'index']);
     Route::post('announcements/{announcement}/read', [AnnouncementController::class, 'markRead']);
     Route::get('invite', [InviteController::class, 'summary']);
@@ -70,9 +73,13 @@ Route::middleware('api.auth')->group(function () {
     Route::get('recharge/options', [PaymentController::class, 'options']);
     Route::get('recharge/orders', [PaymentController::class, 'orders']);
     Route::post('recharge/orders', [PaymentController::class, 'create']);
+    Route::get('plans', [SubscriptionController::class, 'index']);
+    Route::post('plans/{plan}/purchase', [SubscriptionController::class, 'purchase']);
 
     Route::middleware(['admin', 'admin.audit'])->prefix('admin')->group(function () {
         Route::get('dashboard', [DashboardController::class, 'admin']);
+        Route::get('usage/tokens', [UsageController::class, 'adminTokens']);
+        Route::get('profit', [ProfitController::class, 'index']);
 
         Route::get('balances', [BalanceController::class, 'index']);
         Route::post('balances/refresh', [BalanceController::class, 'refresh']);
@@ -126,5 +133,7 @@ Route::middleware('api.auth')->group(function () {
         Route::get('payment/orders/export', [PaymentController::class, 'exportAdminOrders']);
         Route::get('payment/summary', [PaymentController::class, 'adminSummary']);
         Route::post('payment/orders/{order}/simulate', [PaymentController::class, 'simulate']);
+        Route::get('plans', [SubscriptionController::class, 'adminIndex']);
+        Route::put('plans/{plan}', [SubscriptionController::class, 'adminUpdate']);
     });
 });

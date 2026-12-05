@@ -9,3 +9,4 @@ Artisan::command('inspire', function () {
 })->purpose('Display an inspiring quote');
 
 Schedule::command('channels:health')->everyTenMinutes()->withoutOverlapping();
+Schedule::command('subscriptions:remind')->dailyAt('09:00')->withoutOverlapping();
