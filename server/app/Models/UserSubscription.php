@@ -40,9 +40,24 @@ class UserSubscription extends Model
         return $this->hasMany(TokenGrant::class, 'subscription_id');
     }
 
+    public function isStarted(): bool
+    {
+        return $this->starts_at === null || $this->starts_at->lessThanOrEqualTo(now());
+    }
+
+    public function isQueued(): bool
+    {
+        return $this->status === 'active'
+            && $this->starts_at !== null
+            && $this->starts_at->isFuture()
+            && $this->expires_at !== null
+            && $this->expires_at->isFuture();
+    }
+
     public function isActive(): bool
     {
         return $this->status === 'active'
+            && $this->isStarted()
             && $this->expires_at !== null
             && $this->expires_at->isFuture();
     }
@@ -81,6 +96,8 @@ class UserSubscription extends Model
             'starts_at' => $this->starts_at?->toDateTimeString(),
             'expires_at' => $this->expires_at?->toDateTimeString(),
             'active' => $this->isActive(),
+            'queued' => $this->isQueued(),
+            'started' => $this->isStarted(),
             'days_left' => $this->daysLeft(),
             'previous_subscription_id' => $this->previous_subscription_id,
             'card_theme' => $plan?->card_theme ?: 'white',

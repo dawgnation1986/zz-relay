@@ -20,6 +20,8 @@ class SendSubscriptionReminders extends Command
         $days = max(1, (int) Setting::get('subscription_reminder_days', 7));
         $subscriptions = UserSubscription::query()
             ->with('user')
+            ->where('status', 'active')
+            ->where(fn ($query) => $query->whereNull('starts_at')->orWhere('starts_at', '<=', now()))
             ->whereNull('reminded_at')
             ->where('expires_at', '>', now())
             ->where('expires_at', '<=', now()->addDays($days))

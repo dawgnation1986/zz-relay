@@ -21,9 +21,20 @@
         <h1>支付成功</h1>
         <p>订单号：{{ $order->order_no }}</p>
         @if (($order->order_type ?: 'recharge') === 'plan')
+            @php
+                $planAmount = (int) ($planGrant?->amount ?: $order->token_quota ?: $order->quota);
+                $effectiveAt = $planGrant?->starts_at ?: $planSubscription?->starts_at;
+                $queuedGrant = $effectiveAt && $effectiveAt->isFuture();
+            @endphp
             <p>套餐：{{ $order->plan_name ?: '订阅套餐' }}</p>
-            <p>套餐余额：{{ number_format((int) $order->token_quota) }}，已发放至套餐余额</p>
-            <p>有效期：{{ (int) $order->subscription_days }} 天</p>
+            @if ($queuedGrant)
+                <p>本次套餐余额：{{ number_format($planAmount) }}，已入账</p>
+                <p>生效时间：{{ $effectiveAt->format('Y-m-d H:i') }}</p>
+                <p>当前套餐继续有效，可在控制台查看待生效套餐。</p>
+            @else
+                <p>套餐余额：{{ number_format($planAmount) }}，已发放至套餐余额</p>
+            @endif
+            <p>本笔订单有效期：{{ (int) $order->subscription_days }} 天</p>
         @elseif (($order->order_type ?: 'recharge') === 'points')
             <p>到账奇点：{{ number_format((int) $order->points_amount) }}</p>
             <p>奇点可用于按奇点优先扣费，不能反向兑换余额。</p>

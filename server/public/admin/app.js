@@ -651,10 +651,7 @@
                     </div>
                 </div>
                 <div class="wallet-flow-note">
-                    当前选择：<b>{{ priority === 'points' ? '奇点优先' : '余额优先' }}</b>。
-                    <span v-if="priority === 'points'">先扣奇点，不足再扣套餐余额、账户余额。</span>
-                    <span v-else>先扣套餐余额，再扣账户余额，最后扣奇点。</span>
-                    余额可以兑换奇点，奇点不能换回余额。
+                    当前选择：<b>{{ priority === 'points' ? '奇点优先' : '余额优先' }}</b>。扣费顺序：{{ priority === 'points' ? '奇点 → 套餐余额 → 账户余额' : '套餐余额 → 账户余额 → 奇点' }}。余额可以兑换奇点，奇点不能换回余额。
                 </div>
             </div>
 
@@ -983,18 +980,20 @@
                 }
                 const subscription = state.subscription || {};
                 const planActive = !!subscription.active;
+                const queued = (subscription.queued_plans || [])[0] || null;
+                const queuedAt = queued && queued.starts_at ? String(queued.starts_at).slice(0, 10) : '';
                 const planExpires = subscription.expires_at ? String(subscription.expires_at).slice(0, 10) : '';
                 const planSub = planActive
-                    ? (subscription.expiring ? '将在 ' + subscription.days_left + ' 天后到期' : '剩余 ' + subscription.days_left + ' 天 · ' + planExpires + ' 到期')
-                    : '购买套餐后发放套餐余额';
+                    ? (subscription.expiring ? '将在 ' + subscription.days_left + ' 天后到期' : '剩余 ' + subscription.days_left + ' 天 · ' + planExpires + ' 到期') + (queued ? ' · ' + queued.plan_name + ' ' + queuedAt + ' 生效' : '')
+                    : (queued ? queued.plan_name + ' 将于 ' + queuedAt + ' 生效' : '购买套餐后发放套餐余额');
                 const today = data.today || {};
                 return [
                     { label: '账户余额', value: balanceMoney(state.user ? state.user.balance : 0), sub: '可充值 CNY / USD，后台可按币种调整', icon: 'Wallet', to: '/recharge' },
                     { label: '奇点余额', value: state.user ? fmt(state.user.points) : '-', sub: '可用于奇点优先扣费，可购买或兑换，不能换回余额', icon: 'Coin', to: '/recharge' },
-                    { label: '套餐余额', value: state.user ? fmt(state.user.plan_balance) : '-', sub: planActive ? '当前套餐发放 · 到期失效' : '购买套餐后发放', icon: 'Present', to: '/plans' },
+                    { label: '套餐余额', value: state.user ? fmt(state.user.plan_balance) : '-', sub: planActive ? ('当前套餐发放 · 到期失效' + (queued ? ' · ' + queued.plan_name + ' 待生效' : '')) : (queued ? queued.plan_name + ' 待生效 · 生效后发放' : '购买套餐后发放'), icon: 'Present', to: '/plans' },
                     { label: '今日实际扣费', value: balanceMoney(Number(today.quota_charged || 0) + Number(today.token_quota || 0) + Number(today.points_charged || 0)), sub: '调用价值 ' + balanceMoney(today.quota) + ' · 余额 ' + balanceMoney(today.quota_charged) + ' · 套餐 ' + fmt(today.token_quota) + ' · 奇点 ' + fmt(today.points_charged), icon: 'Coin' },
                     { label: '今日请求', value: fmt(today.requests), sub: '模型 Token ' + fmt(today.tokens), icon: 'DataLine' },
-                    { label: '当前套餐', value: planActive ? (subscription.plan_name || '-') : '未订阅', sub: planSub, icon: 'Present', to: '/plans', theme: planActive ? (subscription.card_theme || 'white') : 'white', effect: planActive ? (subscription.card_effect || 'none') : 'none' },
+                    { label: '当前套餐', value: planActive ? (subscription.plan_name || '-') : (queued ? '待生效' : '未订阅'), sub: planSub, icon: 'Present', to: '/plans', theme: planActive ? (subscription.card_theme || 'white') : (queued ? (queued.card_theme || 'white') : 'white'), effect: planActive ? (subscription.card_effect || 'none') : (queued ? (queued.card_effect || 'none') : 'none') },
                 ];
             });
 
@@ -1981,10 +1980,7 @@
                     </div>
                 </div>
                 <div class="wallet-flow-note">
-                    当前选择：<b>{{ priority === 'points' ? '奇点优先' : '余额优先' }}</b>。
-                    <span v-if="priority === 'points'">先扣奇点，不足再扣套餐余额、账户余额。</span>
-                    <span v-else>先扣套餐余额，再扣账户余额，最后扣奇点。</span>
-                    余额可以兑换奇点，奇点不能换回余额。
+                    当前选择：<b>{{ priority === 'points' ? '奇点优先' : '余额优先' }}</b>。扣费顺序：{{ priority === 'points' ? '奇点 → 套餐余额 → 账户余额' : '套餐余额 → 账户余额 → 奇点' }}。余额可以兑换奇点，奇点不能换回余额。
                 </div>
             </div>
 
@@ -2467,11 +2463,23 @@
                     <div class="panel">
                         <div class="panel-title"><span>订阅套餐</span><span class="muted">可取消或续期</span></div>
                         <el-table :data="detail.subscriptions || []" size="small" empty-text="该用户还没有订阅记录">
-                            <el-table-column prop="plan_name" label="套餐" min-width="120" />
-                            <el-table-column label="状态" width="90"><template #default="{ row }"><el-tag size="small" :type="row.active ? 'success' : 'info'">{{ row.active ? '生效中' : (row.status === 'cancelled' ? '已取消' : '已结束') }}</el-tag></template></el-table-column>
+                            <el-table-column prop="plan_name" label="套餐" min-width="110" />
+                            <el-table-column label="状态" width="90"><template #default="{ row }"><el-tag size="small" :type="row.active ? 'success' : (row.queued ? 'warning' : 'info')">{{ row.active ? '生效中' : (row.queued ? '待生效' : (row.status === 'cancelled' ? '已取消' : '已结束')) }}</el-tag></template></el-table-column>
+                            <el-table-column label="生效时间" width="170"><template #default="{ row }">{{ dt(row.starts_at) }}</template></el-table-column>
                             <el-table-column label="到期" width="170"><template #default="{ row }">{{ dt(row.expires_at) }}</template></el-table-column>
-                            <el-table-column label="套餐余额" width="110" align="right"><template #default="{ row }">{{ fmt(row.token_remaining) }}</template></el-table-column>
+                            <el-table-column label="套餐余额" width="110" align="right"><template #default="{ row }">{{ fmt(row.token_remaining) }} / {{ fmt(row.token_quota) }}</template></el-table-column>
                             <el-table-column label="操作" width="150"><template #default="{ row }"><el-button link type="primary" @click="extendSub(row)">续期</el-button><el-button link type="danger" @click="cancelSub(row)">取消</el-button></template></el-table-column>
+                        </el-table>
+                    </div>
+
+                    <div class="panel">
+                        <div class="panel-title"><span>套餐余额发放</span><span class="muted">按周期入账，可核对首期与续费</span></div>
+                        <el-table :data="detail.token_grants || []" size="small" empty-text="暂无套餐余额发放记录">
+                            <el-table-column label="发放" width="110" align="right"><template #default="{ row }">{{ fmt(row.amount) }}</template></el-table-column>
+                            <el-table-column label="剩余" width="110" align="right"><template #default="{ row }">{{ fmt(row.remaining) }}</template></el-table-column>
+                            <el-table-column label="来源" width="100"><template #default="{ row }">{{ grantSourceLabel(row.source) }}</template></el-table-column>
+                            <el-table-column label="生效区间" min-width="270"><template #default="{ row }">{{ dt(row.starts_at) }} 至 {{ dt(row.expires_at) }}</template></el-table-column>
+                            <el-table-column label="状态" width="85"><template #default="{ row }"><el-tag size="small" :type="grantStatusType(row.status)">{{ grantStatusText(row.status) }}</el-tag></template></el-table-column>
                         </el-table>
                     </div>
 
@@ -2498,7 +2506,7 @@
                                     <el-tag v-if="row.order_type === 'plan'" size="small" type="warning">套餐</el-tag>
                                     <el-tag v-else-if="row.order_type === 'points'" size="small" type="success">奇点</el-tag>
                                     <el-tag v-else size="small">余额</el-tag>
-                                    <span v-if="row.order_type === 'plan'"> {{ row.plan_name || '套餐' }} · {{ fmt(row.token_quota) }} 套餐余额</span>
+                                    <span v-if="row.order_type === 'plan'"> {{ row.plan_name || '套餐' }} · {{ fmt(row.token_quota || row.quota) }} 套餐余额</span>
                                     <span v-else-if="row.order_type === 'points'"> {{ fmt(row.points_amount) }} 奇点</span>
                                     <span v-else> {{ balanceMoney(row.quota) }}</span>
                                 </template>
@@ -3038,6 +3046,18 @@
                 }
             }
 
+            function grantSourceLabel(source) {
+                return { plan: '套餐购买', renew: '续费顺延', upgrade: '升级发放', admin: '后台发放', reconcile: '对账补发' }[source] || source || '套餐发放';
+            }
+
+            function grantStatusText(status) {
+                return { active: '可用', queued: '待生效', expired: '已过期' }[status] || status;
+            }
+
+            function grantStatusType(status) {
+                return { active: 'success', queued: 'warning', expired: 'info' }[status] || 'info';
+            }
+
             async function toggleStatus(row, value) {
                 try {
                     await api.put('/admin/users/' + row.id, { status: value });
@@ -3102,6 +3122,9 @@
                 disposeDetailChart,
                 orderStatusText,
                 orderStatusType,
+                grantSourceLabel,
+                grantStatusText,
+                grantStatusType,
                 form,
                 load,
                 searchUsers,
@@ -3778,7 +3801,7 @@
                 <div>
                     <span class="catalog-eyebrow">余额套餐</span>
                     <h2>选择适合你的套餐</h2>
-                    <p>套餐按周期发放套餐余额，到期未用完即失效。升级立即生效并按当前套餐剩余价值抵扣，降级需等到当前套餐到期。</p>
+                    <p>套餐按周期发放套餐余额，到期未用完即失效。当前套餐到期前升级更高档立即生效并按剩余价值抵扣；同档续费顺延；已有待生效套餐时继续购买同档会顺延该套餐。</p>
                 </div>
                 <div class="plans-hero-side">
                     <div v-if="subscription.active" class="plans-current" :class="['plan-theme-' + (subscription.card_theme || 'white'), 'plan-effect-' + (subscription.card_effect || 'none')]">
@@ -3787,11 +3810,13 @@
                         <small v-if="subscription.legacy_token">剩余 {{ subscription.days_left }} 天 · 旧套餐余额已合并到账户余额</small>
                         <small v-else>剩余 {{ subscription.days_left }} 天 · 套餐余额 {{ fmt(subscription.token_balance) }}</small>
                         <small>{{ subscription.expires_at }} 到期</small>
+                        <small v-if="nextPlan" class="plans-next">待生效：{{ nextPlan.plan_name }} · {{ nextPlan.starts_at }} 生效</small>
                     </div>
                     <div v-else class="plans-current is-empty">
-                        <span>当前套餐</span>
-                        <b>未订阅</b>
-                        <small>套餐余额 {{ fmt(subscription.token_balance) }}</small>
+                        <span>{{ nextPlan ? '待生效套餐' : '当前套餐' }}</span>
+                        <b>{{ nextPlan ? nextPlan.plan_name : '未订阅' }}</b>
+                        <small v-if="nextPlan">{{ nextPlan.starts_at }} 生效 · 共 {{ nextPlan.days }} 天</small>
+                        <small v-else>套餐余额 {{ fmt(subscription.token_balance) }}</small>
                     </div>
                     <el-button :loading="loading" @click="load">刷新</el-button>
                 </div>
@@ -3799,13 +3824,14 @@
 
             <el-alert v-if="!payment.enabled" title="站点尚未开启在线支付，暂时无法购买套餐。" type="warning" :closable="false" show-icon style="margin-bottom: 16px" />
             <el-alert v-if="subscription.expiring" :title="subscription.plan_name + ' 套餐将在 ' + subscription.days_left + ' 天后到期，到期后不会自动续费。'" type="warning" :closable="false" show-icon style="margin-bottom: 16px" />
+            <el-alert v-if="nextPlan" :title="nextPlan.plan_name + ' 已购买，将于 ' + nextPlan.starts_at + ' 生效；当前套餐继续有效至 ' + (subscription.expires_at || '到期') + '。'" type="info" :closable="false" show-icon style="margin-bottom: 16px" />
 
             <div class="panel plans-pay-bar" v-if="payment.enabled && payment.methods.length">
                 <span>支付方式</span>
                 <el-select v-model="payType" style="width: 150px">
                     <el-option v-for="method in payment.methods" :key="method" :label="payMethodLabel(method)" :value="method" />
                 </el-select>
-                <span class="muted">支付成功后套餐余额立即到账；升级按剩余价值抵扣，续费从当前到期日顺延。</span>
+                <span class="muted">支付成功后按套餐生效时间入账；升级立即生效，续费从当前或待生效套餐到期日顺延。</span>
             </div>
 
             <div class="panel plans-pay-bar">
@@ -3819,8 +3845,9 @@
 
             <div class="plan-grid" v-loading="loading">
                 <article v-for="plan in plans" :key="plan.id" class="plan-card" :class="['plan-theme-' + (plan.card_theme || 'white'), 'plan-effect-' + (plan.card_effect || 'none'), { 'is-recommended': plan.code === 'pro', 'is-current': subscription.plan_name === plan.name && subscription.active }]">
-                    <div class="plan-badge" v-if="plan.code === 'pro'">推荐</div>
-                    <div class="plan-badge current" v-else-if="subscription.plan_name === plan.name && subscription.active">当前套餐</div>
+                    <div class="plan-badge current" v-if="subscription.active && subscription.plan_name === plan.name">当前套餐</div>
+                    <div class="plan-badge queued" v-else-if="isQueuedPlan(plan)">待生效</div>
+                    <div class="plan-badge" v-else-if="plan.code === 'pro'">推荐</div>
                     <div class="plan-head">
                         <h3>{{ plan.name }}</h3>
                         <p>{{ plan.description || '按月订阅' }}</p>
@@ -3853,15 +3880,23 @@
             const payType = ref('');
             const priority = ref(state.user?.billing_priority === 'points' ? 'points' : 'balance');
             const payment = reactive({ enabled: false, methods: [], type: 'alipay' });
-            const subscription = reactive({ active: false, plan_name: '', expires_at: '', days_left: 0, expiring: false, token_balance: 0, legacy_token: false });
+            const subscription = reactive({ active: false, plan_name: '', expires_at: '', days_left: 0, expiring: false, token_balance: 0, legacy_token: false, queued_plans: [], next_plan: null });
+            const nextPlan = computed(() => subscription.next_plan || (subscription.queued_plans || [])[0] || null);
+
+            function isQueuedPlan(plan) {
+                return (subscription.queued_plans || []).some(item => Number(item.plan_id) === Number(plan.id));
+            }
 
             function planActionLabel(plan) {
                 const change = plan.change || {};
 
-                if (change.type === 'renew') return '续费 ' + plan.duration_days + ' 天';
+                if (change.type === 'renew') {
+                    return change.queued ? '续费待生效 · 顺延 ' + plan.duration_days + ' 天' : '续费 ' + plan.duration_days + ' 天';
+                }
                 if (change.type === 'upgrade') {
                     return '升级 · 补差价 ' + moneyFromCny(change.payable_cny || 0);
                 }
+                if (change.type === 'blocked') return '已有待生效套餐';
                 if (change.type === 'downgrade' && !change.allowed) return '当前套餐到期后可购买';
 
                 return '购买套餐';
@@ -3900,7 +3935,7 @@
             async function buy(plan) {
                 if (!payment.enabled) return ElMessage.warning('站点尚未开启在线支付');
                 const change = plan.change || {};
-                if (change.allowed === false) return ElMessage.warning('当前套餐到期后才能购买更低档套餐');
+                if (change.allowed === false) return ElMessage.warning(change.message || '当前套餐到期后才能购买更低档套餐');
 
                 try {
                     const payable = Number(change.payable_cny ?? plan.price_cny ?? 0);
@@ -3909,9 +3944,12 @@
                         ? displayAmount + '（实际支付 ¥' + payable.toFixed(2) + '）'
                         : displayAmount;
                     const credit = Number(change.credit_cny || 0);
-                    const detail = change.type === 'upgrade' && credit > 0
-                        ? '升级立即生效，当前套餐剩余价值抵扣 ¥' + credit.toFixed(2) + '，本次应付 ' + actualAmount + '。'
-                        : '确认购买 ' + plan.name + ' 套餐，支付 ' + actualAmount + '？';
+                    let detail = '确认购买 ' + plan.name + ' 套餐，支付 ' + actualAmount + '？';
+                    if (change.type === 'upgrade' && credit > 0) {
+                        detail = '升级立即生效，当前套餐剩余价值抵扣 ¥' + credit.toFixed(2) + '，本次应付 ' + actualAmount + '。';
+                    } else if (change.type === 'renew' && change.queued) {
+                        detail = plan.name + ' 当前待生效，本次续费将顺延到 ' + String(change.effective_at || '').slice(0, 16) + ' 生效，支付 ' + actualAmount + '。';
+                    }
                     await ElMessageBox.confirm(detail, change.type === 'upgrade' ? '升级确认' : '购买确认', { type: 'warning' });
                 } catch (e) {
                     return;
@@ -3936,7 +3974,7 @@
 
             onMounted(load);
 
-            return { ...common(), loading, buying, plans, payType, priority, payment, subscription, payMethodLabel, planActionLabel, savePriority, load, buy };
+            return { ...common(), loading, buying, plans, payType, priority, payment, subscription, nextPlan, isQueuedPlan, payMethodLabel, planActionLabel, savePriority, load, buy };
         },
     };
 
@@ -3959,7 +3997,8 @@
 
             <div class="stat-grid plans-admin-stats">
                 <div class="stat-card"><div class="stat-icon"><el-icon><Grid /></el-icon></div><div class="stat-main"><div class="label">套餐数量</div><div class="value">{{ fmt(summary.plan_count) }}</div><div class="sub">已配置的月付套餐</div></div></div>
-                <div class="stat-card"><div class="stat-icon"><el-icon><User /></el-icon></div><div class="stat-main"><div class="label">有效订阅用户</div><div class="value">{{ fmt(summary.active_subscribers) }}</div><div class="sub">当前未到期</div></div></div>
+                <div class="stat-card"><div class="stat-icon"><el-icon><User /></el-icon></div><div class="stat-main"><div class="label">有效订阅用户</div><div class="value">{{ fmt(summary.active_subscribers) }}</div><div class="sub">当前已生效</div></div></div>
+                <div class="stat-card"><div class="stat-icon"><el-icon><Clock /></el-icon></div><div class="stat-main"><div class="label">待生效订阅</div><div class="value">{{ fmt(summary.queued_subscribers) }}</div><div class="sub">已付款，等待生效</div></div></div>
                 <div class="stat-card"><div class="stat-icon"><el-icon><Bell /></el-icon></div><div class="stat-main"><div class="label">7 天内到期</div><div class="value">{{ fmt(summary.expiring_7d) }}</div><div class="sub">需要提醒续费</div></div></div>
             </div>
 
@@ -4667,10 +4706,7 @@
                     </div>
                 </div>
                 <div class="wallet-flow-note">
-                    当前选择：<b>{{ priority === 'points' ? '奇点优先' : '余额优先' }}</b>。
-                    <span v-if="priority === 'points'">先扣奇点，不足再扣套餐余额、账户余额。</span>
-                    <span v-else>先扣套餐余额，再扣账户余额，最后扣奇点。</span>
-                    余额可以兑换奇点，奇点不能换回余额。
+                    当前选择：<b>{{ priority === 'points' ? '奇点优先' : '余额优先' }}</b>。扣费顺序：{{ priority === 'points' ? '奇点 → 套餐余额 → 账户余额' : '套餐余额 → 账户余额 → 奇点' }}。余额可以兑换奇点，奇点不能换回余额。
                 </div>
             </div>
 
@@ -4799,7 +4835,7 @@
                                     <el-tag v-if="row.order_type === 'plan'" size="small" type="warning">套餐</el-tag>
                                     <el-tag v-else-if="row.order_type === 'points'" size="small" type="success">奇点</el-tag>
                                     <el-tag v-else size="small">余额</el-tag>
-                                    <span v-if="row.order_type === 'plan'"> {{ row.plan_name || '套餐' }} · {{ fmt(row.token_quota) }} 套餐余额</span>
+                                    <span v-if="row.order_type === 'plan'"> {{ row.plan_name || '套餐' }} · {{ fmt(row.token_quota || row.quota) }} 套餐余额</span>
                                     <span v-else-if="row.order_type === 'points'"> {{ fmt(row.points_amount) }} 奇点</span>
                                     <span v-else> {{ balanceMoney(row.quota) }}</span>
                                 </template>
@@ -4979,7 +5015,7 @@
                                     <el-tag v-if="row.order_type === 'plan'" size="small" type="warning">套餐</el-tag>
                                     <el-tag v-else-if="row.order_type === 'points'" size="small" type="success">奇点</el-tag>
                                     <el-tag v-else size="small">余额</el-tag>
-                                    <span v-if="row.order_type === 'plan'"> {{ row.plan_name || '套餐' }} · {{ fmt(row.token_quota) }} 套餐余额</span>
+                                    <span v-if="row.order_type === 'plan'"> {{ row.plan_name || '套餐' }} · {{ fmt(row.token_quota || row.quota) }} 套餐余额</span>
                                     <span v-else-if="row.order_type === 'points'"> {{ fmt(row.points_amount) }} 奇点</span>
                                     <span v-else> {{ balanceMoney(row.quota) }}</span>
                                 </template>
@@ -6154,7 +6190,7 @@
                     </el-table-column>
                     <el-table-column label="到账内容" width="190" align="right">
                         <template #default="{ row }">
-                            <span v-if="row.order_type === 'plan'">{{ row.plan_name || '套餐' }} · {{ fmt(row.token_quota) }} 套餐余额</span>
+                            <span v-if="row.order_type === 'plan'">{{ row.plan_name || '套餐' }} · {{ fmt(row.token_quota || row.quota) }} 套餐余额</span>
                             <span v-else-if="row.order_type === 'points'">{{ fmt(row.points_amount) }} 奇点</span>
                             <span v-else>{{ balanceMoney(row.quota) }}</span>
                         </template>
@@ -6451,7 +6487,7 @@
                     </el-table-column>
                     <el-table-column label="到账内容" width="190" align="right">
                         <template #default="{ row }">
-                            <span v-if="row.order_type === 'plan'">{{ row.plan_name || '套餐' }} · {{ fmt(row.token_quota) }} 套餐余额</span>
+                            <span v-if="row.order_type === 'plan'">{{ row.plan_name || '套餐' }} · {{ fmt(row.token_quota || row.quota) }} 套餐余额</span>
                             <span v-else-if="row.order_type === 'points'">{{ fmt(row.points_amount) }} 奇点</span>
                             <span v-else>{{ balanceMoney(row.quota) }}</span>
                         </template>

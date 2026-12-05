@@ -6,6 +6,7 @@ use App\Models\PaymentOrder;
 use App\Models\Plan;
 use App\Models\Setting;
 use App\Models\User;
+use App\Models\UserSubscription;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -358,6 +359,20 @@ class PaymentService
         }
 
         if ($order->status === 'delivered') {
+            if (($order->order_type ?: 'recharge') === 'plan') {
+                $subscription = UserSubscription::query()
+                    ->where('user_id', $order->user_id)
+                    ->where('plan_id', $order->plan_id)
+                    ->where('status', 'active')
+                    ->where('expires_at', '>', now())
+                    ->orderByDesc('expires_at')
+                    ->first();
+
+                if ($subscription) {
+                    app(\App\Services\TokenGrantService::class)->reconcile($subscription);
+                }
+            }
+
             return ['ok' => true, 'code' => 'already'];
         }
 
@@ -387,7 +402,10 @@ class PaymentService
 
                 $orderType = $fresh->order_type ?: 'recharge';
                 if ($orderType === 'plan') {
-                    app(SubscriptionService::class)->activateFromOrder($fresh);
+                    $subscription = app(SubscriptionService::class)->activateFromOrder($fresh);
+                    if ($subscription) {
+                        app(\App\Services\TokenGrantService::class)->reconcile($subscription);
+                    }
                 } elseif ($orderType === 'points') {
                     $target = User::query()->findOrFail($fresh->user_id);
                     app(PointsService::class)->grant($target, (int) $fresh->points_amount, 'purchase', '在线购买奇点');

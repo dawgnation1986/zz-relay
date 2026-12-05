@@ -10,6 +10,7 @@ use App\Models\Setting;
 use App\Models\UserSubscription;
 use App\Models\RelayLog;
 use App\Models\Token;
+use App\Models\TokenGrant;
 use App\Models\User;
 use App\Services\InviteService;
 use App\Services\PointsService;
@@ -208,6 +209,25 @@ class UserController extends Controller
             ->get()
             ->map->toApiArray();
 
+        $tokenGrants = TokenGrant::query()
+            ->where('user_id', $user->id)
+            ->orderByDesc('id')
+            ->limit(30)
+            ->get()
+            ->map(fn (TokenGrant $grant) => [
+                'id' => $grant->id,
+                'subscription_id' => $grant->subscription_id,
+                'source' => $grant->source,
+                'amount' => (int) $grant->amount,
+                'remaining' => (int) $grant->remaining,
+                'starts_at' => $grant->starts_at?->toDateTimeString(),
+                'expires_at' => $grant->expires_at?->toDateTimeString(),
+                'status' => $grant->expires_at && $grant->expires_at->isPast()
+                    ? 'expired'
+                    : ($grant->starts_at && $grant->starts_at->isFuture() ? 'queued' : 'active'),
+                'created_at' => $grant->created_at?->toDateTimeString(),
+            ]);
+
         $orderSummary = PaymentOrder::query()
             ->where('user_id', $user->id)
             ->selectRaw("COUNT(*) as count, COALESCE(SUM(amount),0) as amount, COALESCE(SUM(CASE WHEN status = 'delivered' THEN quota ELSE 0 END),0) as quota")
@@ -242,6 +262,7 @@ class UserController extends Controller
                 'tokens' => $tokens,
                 'orders' => $orders,
                 'subscriptions' => $subscriptions,
+                'token_grants' => $tokenGrants,
                 'point_transactions' => $pointTransactions,
                 'wallet' => [
                     'quota' => (int) $user->quota,
@@ -470,6 +491,8 @@ class UserController extends Controller
             'status' => 'active',
             'expires_at' => $base->addDays((int) $data['days']),
         ])->save();
+
+        app(\App\Services\TokenGrantService::class)->reconcile($subscription->fresh());
 
         return response()->json([
             'data' => $subscription->fresh()->toApiArray(),

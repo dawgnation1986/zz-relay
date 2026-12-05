@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Models\TokenGrant;
 use App\Models\User;
+use App\Models\UserSubscription;
 use Carbon\CarbonInterface;
 use Illuminate\Support\Facades\DB;
 
@@ -65,6 +66,116 @@ class TokenGrantService
             'starts_at' => $startsAt,
             'expires_at' => $expiresAt,
         ]);
+    }
+
+    /**
+     * 按订阅周期补建缺失的套餐余额发放记录。
+     *
+     * 历史订单可能只生成了订阅、没有生成首期 grant，或者续费时从错误的
+     * 到期日往后推。这里以订阅自身的起止时间为准逐周期对账，已存在的
+     * 周期不重复发放，也不会把已经消耗过的 grant 重新补满。
+     *
+     * @return array{created:int,amount:int}
+     */
+    public function reconcile(UserSubscription $subscription): array
+    {
+        if ($subscription->status !== 'active' || ! $subscription->expires_at || $subscription->expires_at->isPast()) {
+            return ['created' => 0, 'amount' => 0];
+        }
+
+        $totalQuota = (int) $subscription->token_quota;
+        if ($totalQuota <= 0) {
+            return ['created' => 0, 'amount' => 0];
+        }
+
+        $startsAt = $subscription->starts_at ?: $subscription->created_at ?: now();
+        if ($startsAt->isAfter($subscription->expires_at)) {
+            return ['created' => 0, 'amount' => 0];
+        }
+
+        $plan = $subscription->plan;
+        $periodDays = max(1, (int) ($plan?->duration_days ?: 30));
+        $totalDays = max(1, (int) $startsAt->diffInDays($subscription->expires_at));
+        $periods = max(1, (int) round($totalDays / $periodDays));
+
+        $defaultAmount = (int) ($plan?->token_quota ?: 0);
+        $periodAmount = $defaultAmount > 0 && $defaultAmount * $periods <= $totalQuota
+            ? $defaultAmount
+            : intdiv($totalQuota, $periods);
+        $periodAmount = max(0, $periodAmount);
+
+        if ($periodAmount <= 0) {
+            return ['created' => 0, 'amount' => 0];
+        }
+
+        $created = 0;
+        $amount = 0;
+        $cursor = $startsAt->copy();
+
+        while ($cursor->lessThan($subscription->expires_at)) {
+            $periodEnd = $cursor->copy()->addDays($periodDays);
+            if ($periodEnd->greaterThan($subscription->expires_at)) {
+                $periodEnd = $subscription->expires_at->copy();
+            }
+
+            $exists = $subscription->tokenGrants()
+                ->whereBetween('starts_at', [
+                    $cursor->copy()->subSecond(),
+                    $cursor->copy()->addSecond(),
+                ])
+                ->exists();
+
+            if (! $exists) {
+                $grant = $this->grant(
+                    User::query()->findOrFail($subscription->user_id),
+                    $periodAmount,
+                    $cursor->copy(),
+                    $periodEnd->copy(),
+                    $subscription->id,
+                    'reconcile',
+                    $subscription->payment_order_id
+                );
+
+                if ($grant) {
+                    $created++;
+                    $amount += $periodAmount;
+                }
+            }
+
+            $cursor = $periodEnd;
+        }
+
+        return ['created' => $created, 'amount' => $amount];
+    }
+
+    /**
+     * @return array{created:int,amount:int,subscriptions:int}
+     */
+    public function reconcileAll(?int $userId = null): array
+    {
+        $query = UserSubscription::query()
+            ->with('plan')
+            ->where('status', 'active')
+            ->where('expires_at', '>', now())
+            ->where('token_quota', '>', 0)
+            ->orderBy('id');
+
+        if ($userId) {
+            $query->where('user_id', $userId);
+        }
+
+        $created = 0;
+        $amount = 0;
+        $count = 0;
+
+        foreach ($query->get() as $subscription) {
+            $result = DB::transaction(fn () => $this->reconcile($subscription));
+            $created += $result['created'];
+            $amount += $result['amount'];
+            $count++;
+        }
+
+        return ['created' => $created, 'amount' => $amount, 'subscriptions' => $count];
     }
 
     /**

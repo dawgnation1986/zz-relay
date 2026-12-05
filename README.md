@@ -87,13 +87,16 @@
 - **电子收据**：后台可按订单和开票信息生成 PDF 电子收据，作为充值付款凭证，不替代税务发票。生成依赖服务器中文字体：项目已内置 `server/public/assets/simhei.ttf`；也可在 `server/storage/fonts/simhei.ttf` 放入自己的字体，Linux 还可安装 `fonts-wqy-zenhei`。
 - **真实美元收单**：当前只有一个人民币易支付网关，美元订单是“按汇率折算后以人民币收款”，并不是直接向美元卡组织收款。要真正收美元，需要再接入一个支持 USD 的支付渠道，并在订单里记录实际收单币种。
 
-## Token 套餐与双额度
+## 余额套餐与三钱包
 
-- **单钱包奇点**：注册赠送、充值、邀请奖励、管理员调整都进入 `users.quota`，页面统一显示为「奇点」。奇点是站点内唯一可充值的钱包余额。
-- **套餐 Token 包**：`plans.token_quota` 是套餐主权益，支付成功后写入 `token_grants` 台账，按到期日从早到晚消耗；默认到期作废，不滚存。
-- **扣费顺序**：用户可在「月付套餐」选择「优先扣 Token」或「优先扣奇点」。优先项不足时，按当前换算比例从另一项补扣；调用日志记录 `billing_source`（`token` / `quota` / `mixed`）。
-- **升级与续费**：升级立即生效，按当前套餐剩余秒数占比抵扣旧套餐价值，旧 Token 包保留到原到期日，新套餐立即发放新包；续费不新建订阅，从当前到期日顺延；降级等当前套餐到期。
-- **API 返回**：非流式响应在 `usage`、顶层 `billing` 以及 `X-Billing-*` 响应头返回 `context_tokens`、`cached_tokens`、`quota_cost`、`quota_charged`、`quota_remaining`、`token_quota_used`、`token_quota_remaining`、`billing_source`、`billing_priority`；流式响应在 `[DONE]` 前追加 `choices: []` 的最终 usage chunk。`/api/me` 同时返回 `credit_balance`、`credit_used` 与 `token_balance`、`token_used`。
+- **账户余额**：`users.quota`，按人民币 / 美元充值，用于按量扣费，后台可按币种调整。
+- **奇点**：`users.points`，注册赠送、活动奖励、单独充值或余额兑换获得；1 奇点抵 1 内部额度，只能单向兑换，不能换回余额。
+- **套餐余额**：`plans.token_quota` 是每个周期的主权益，支付成功后写入 `token_grants` 台账；只统计「已开始且未过期」的 grant，按到期日从早到晚消耗，到期作废、不滚存。
+- **当前套餐与待生效套餐**：`starts_at` 在未来的订阅是待生效队列，不再当成当前套餐。控制台会同时显示当前套餐和待生效套餐的生效时间；待生效套餐续费只顺延该队列，不会误续当前套餐。
+- **升级与续费**：升级立即生效，按当前套餐剩余秒数占比抵扣旧套餐价值；同档续费从当前到期日顺延；已有待生效套餐时，只允许继续购买同档并顺延该套餐。
+- **发放对账**：`php artisan subscriptions:reconcile` 按订阅起止时间逐周期补建缺失的 `token_grants`，已存在或已消耗的周期不会重复补满。支付回调与后台续期也会自动执行幂等对账。
+- **收银台**：支付成功页会区分「已发放至套餐余额」和「已入账、待生效」，并显示具体生效时间，避免已付款但面板暂时没有可用余额的误解。
+- **API 字段**：`/api/me` 的 `subscription` 包含 `active`、`queued_plans`、`next_plan`；钱包包含 `balance`、`points`、`plan_balance`；扣费日志记录 `billing_source`（`plan_balance` / `balance` / `points` / `mixed` / `none`）。
 
 ## 目录结构
 

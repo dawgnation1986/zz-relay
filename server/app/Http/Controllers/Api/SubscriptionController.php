@@ -73,6 +73,7 @@ class SubscriptionController extends Controller
         $plans = Plan::query()->orderBy('sort')->orderBy('id')->get();
         $activeUsers = UserSubscription::query()
             ->where('status', 'active')
+            ->where(fn ($query) => $query->whereNull('starts_at')->orWhere('starts_at', '<=', now()))
             ->where('expires_at', '>', now())
             ->distinct('user_id')
             ->count('user_id');
@@ -82,8 +83,15 @@ class SubscriptionController extends Controller
             'summary' => [
                 'plan_count' => $plans->count(),
                 'active_subscribers' => $activeUsers,
+                'queued_subscribers' => UserSubscription::query()
+                    ->where('status', 'active')
+                    ->where('starts_at', '>', now())
+                    ->where('expires_at', '>', now())
+                    ->distinct('user_id')
+                    ->count('user_id'),
                 'expiring_7d' => UserSubscription::query()
                     ->where('status', 'active')
+                    ->where(fn ($query) => $query->whereNull('starts_at')->orWhere('starts_at', '<=', now()))
                     ->where('expires_at', '>', now())
                     ->where('expires_at', '<=', now()->addDays(7))
                     ->distinct('user_id')
@@ -92,6 +100,7 @@ class SubscriptionController extends Controller
             'expiring' => UserSubscription::query()
                 ->with('user')
                 ->where('status', 'active')
+                ->where(fn ($query) => $query->whereNull('starts_at')->orWhere('starts_at', '<=', now()))
                 ->where('expires_at', '>', now())
                 ->where('expires_at', '<=', now()->addDays(7))
                 ->orderBy('expires_at')
