@@ -9,6 +9,7 @@
 ```text
 D:\ZhongZhuan
 ├─ server\                     Laravel 应用，真正的业务代码
+│  └─ node-relay\              Node 中继：Chat / Completions / Embeddings / Models
 ├─ deploy\                     Nginx / Apache 配置示例
 ├─ docs\                       接口、部署、安装和结构文档
 ├─ dist\                       打包后的交付物，不是源代码
@@ -24,7 +25,8 @@ D:\ZhongZhuan
 | 路径 | 作用 | 是否部署 |
 | --- | --- | --- |
 | `server/` | Laravel 12 后端、管理 API、中转核心、前端静态文件都在这里 | 是 |
-| `deploy/` | `nginx.conf.example`、`apache-vhost.conf.example`，生产 Web 服务器参考配置 | 可参考，不必上传到 Web 根目录 |
+| `server/node-relay/` | Node 中继，接管 `/v1/chat/completions` 等四个接口；和 Laravel 共用数据库 | 是 |
+| `deploy/` | `nginx.conf.example`、`nginx-node-relay.conf.example`、`apache-vhost.conf.example`，生产 Web 服务器参考配置 | 可参考，不必上传到 Web 根目录 |
 | `docs/` | `API.md`、`DEPLOY.md`、`INSTALL.md`、`PROJECT_STRUCTURE.md` 和截图 | 可随包保留 |
 | `dist/` | 生成的部署包、源码包、README 和 SHA256 | 不进入源码包；部署时用里面的 zip |
 | `mock/` | `upstream.php`，模拟 OpenAI 上游，测试转发、SSE、计费时使用 | 否 |
@@ -56,9 +58,35 @@ server\
 ├─ package.json / vite.config.js  Laravel 默认前端构建骨架
 ├─ phpunit.xml                 PHPUnit 配置
 ├─ proxy.mjs                   本地 Node 反向代理与 WebSocket 转发
+├─ node-relay\                 Node 中继：共享 Laravel 数据库的 OpenAI 兼容接口
 ├─ server.php                  PHP 内置服务器路由脚本，只用于本地
 └─ README.md                   Laravel 子目录说明
 ```
+
+### Node 中继目录
+
+`server/node-relay/` 不是 Laravel 的一部分，而是独立的 Node HTTP 服务：
+
+```text
+node-relay/
+├─ src/
+│  ├─ index.js                 HTTP 入口、CORS、健康检查、路由
+│  ├─ auth.js                  令牌、IP、过期、账号状态
+│  ├─ rate-limit.js            RPM / TPM / 并发，共用 rate_limit_counters
+│  ├─ channels.js              渠道筛选、权重、模型映射
+│  ├─ adapters.js              OpenAI / Anthropic / Gemini 请求与 SSE 转换
+│  ├─ relay.js                 选渠道、重试、流式/非流式、计费、日志
+│  ├─ billing.js               扣费和 relay_logs
+│  ├─ crypto.js                解密 Laravel channels.api_key
+│  ├─ db.js                    SQLite / MySQL 适配
+│  └─ config.js / env.js       读取 Laravel .env 与 Node 配置
+├─ test/relay.test.js          临时 SQLite + mock 上游的集成测试
+├─ package.json
+├─ package-lock.json
+└─ .env.example
+```
+
+Nginx 只把四个精确路径反代到它，其余 `/v1/*` 仍进入 Laravel。它不写新表，只写 `users`、`tokens`、`relay_logs` 和 `rate_limit_counters`。
 
 ### 1. app 目录
 

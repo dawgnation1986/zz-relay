@@ -23,6 +23,7 @@
 ├─ resources/
 ├─ routes/
 ├─ storage/
+├─ node-relay/          Node 中继（可选生产组件，不影响纯 PHP 启动）
 ├─ vendor/              部署包内置；源码包需要 composer install
 ├─ artisan
 ├─ composer.json
@@ -39,6 +40,8 @@ README.md
 ```
 
 `deploy/`、`docs/`、`mock/` 必须位于 `public/` 之外，不能通过网站直接访问。
+
+`node-relay/` 也是独立目录，位于 `public/` 之外；生产使用它时需要安装 Node 22+ 并在 `node-relay` 下执行 `npm ci --omit=dev`。不启用 Node 中继时，可以保留目录不运行，Laravel 仍可独立工作。
 
 ## 二、虚拟主机安装步骤
 

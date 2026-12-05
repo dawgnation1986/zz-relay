@@ -13,6 +13,9 @@
 /.zed
 /auth.json
 /node_modules
+/node-relay/node_modules
+/node-relay/.env
+/node-relay/*.log
 /public/build
 /public/hot
 /public/storage

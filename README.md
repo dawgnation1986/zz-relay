@@ -1,12 +1,12 @@
 # ZZ 中转站
 
-基于 **PHP 8.2 + Laravel 12 + Vue 3 + Element Plus** 的 AI 模型 API 中转站，交互与计费口径参考 New API / One API。
+基于 **PHP 8.2 + Laravel 12 + Vue 3 + Element Plus** 的 AI 模型 API 中转站，交互与计费口径参考 New API / One API。生产环境推荐使用 **Laravel + Node.js 混合中继**：Laravel 负责站点、控制台、后台、令牌、充值和支付，Node 负责 `/v1/chat/completions` 等高频 SSE 接口。
 
 前端全部本地化（Vue、Element Plus、ECharts、Axios 都在 `server/public/vendor`；扁平发布包在 `public/vendor`），不依赖 CDN，断网也能打开。
 
 > GitHub 发布包已经改为扁平结构：包根目录就是 Laravel 根目录，没有 `server/`，Web 根目录是 `public/`。本文路径默认按源码仓库的 `server/` 结构编写。发布包安装见 [发布包结构](docs/PACKAGE_LAYOUT.md)。
 
-> 共享虚拟主机无法把网站根目录指向 `server/public`，或无法开启 `fileinfo` 时，先看 [共享虚拟主机部署](docs/SHARED_HOSTING.md)。固定根目录的测试包不能直接当生产部署。
+> 共享虚拟主机无法把网站根目录指向 `server/public`，或无法开启 `fileinfo` 时，先看 [共享虚拟主机部署](docs/SHARED_HOSTING.md)。固定根目录的测试包不能直接当生产部署；长回答和公开中转也不建议继续使用共享虚拟主机。
 
 ## 访问入口
 
@@ -26,7 +26,8 @@
 
 - [源码结构](docs/PROJECT_STRUCTURE.md)：根目录、`server`、`public`、`app`、`config`、`database`、`storage` 等逐项说明。
 - [安装与初始化](docs/INSTALL.md)：网页安装器、CLI 初始化、MySQL 建库、404/403 排查。
-- [部署说明](docs/DEPLOY.md)：Nginx / Apache、PHP-FPM、Node 可选代理和支付上线检查。
+- [部署说明](docs/DEPLOY.md)：Nginx / Apache、PHP-FPM、Node 混合中继和支付上线检查。
+- [Node 中继部署](docs/NODE_RELAY.md)：Laravel + Node 的职责划分、Nginx 分流、systemd、验证和回滚。
 - [发布包结构](docs/PACKAGE_LAYOUT.md)：源码仓库 `server/` 与 GitHub 扁平发布包 `public/` 的区别、安装和迁移。
 - [共享虚拟主机部署](docs/SHARED_HOSTING.md)：固定运行目录、Nginx / Apache 伪静态、fileinfo 缺失导致的 500 排查与测试绕过。
 - [接口文档](docs/API.md)：中转接口和管理 API。
@@ -38,6 +39,7 @@
 - 模型与价格：启用 / 停用模型、按倍率计费、按次固定扣费；可配置上下文窗口、最大输出、工具调用、图片输入、思考模式
 - 协议互通：OpenAI 与 Anthropic 双向转换，Gemini 原生协议转换；Anthropic / Gemini 也支持图片输入与工具调用
 - 流式转发（SSE），逐字返回，不缓存整段响应
+- 混合中继：Node 接管 `/v1/chat/completions`、`/v1/completions`、`/v1/embeddings`、`/v1/models`，Laravel 继续负责其余协议和管理端；两边共用令牌、渠道、价格和日志表
 - 上下文压缩：请求超过模型上下文窗口时，保留 system 和最近消息，自动丢弃较早内容
 - 思考强度：`reasoning_effort`、`thinking`、`thinking_budget` 等参数按协议透传或转换
 - 令牌（API Key）管理：额度上限、模型白名单、IP 白名单、过期时间、RPM / TPM / 并发限制、一键换 Key
@@ -92,6 +94,7 @@ D:\ZhongZhuan
 ├─ server\                     Laravel 应用（Web 根目录是 server\public）
 │  ├─ app\Services\Relay\      中转核心：渠道路由、协议适配、SSE、计费、上下文压缩
 │  ├─ app\Services\ProviderProbe.php  厂商模型探测与连通性测试
+│  ├─ node-relay\              Node 中继：Chat Completions / Completions / Embeddings / Models
 │  ├─ config\providers.php     厂商预设（Base URL、协议、推荐模型）
 │  ├─ database\relay.sqlite    SQLite 数据库
 │  └─ public\
@@ -114,7 +117,7 @@ D:\ZhongZhuan
 
 环境要求：PHP 8.2+（需要 `pdo_sqlite`、`curl`、`mbstring`、`openssl`、`fileinfo`），Windows 下可直接用 phpstudy 自带的 PHP 8.2.9。
 
-`start.bat` 默认用 **Node.js 反向代理 + 6 个 PHP 内置 worker** 启动，解决 Windows 下 PHP 内置服务器单线程导致后台一直转圈的问题。生产环境用 Nginx/Apache + PHP-FPM 即可，不需要 Node；没有安装 Node 时本地会回退到单进程 PHP。
+`start.bat` 默认用 **Node.js 反向代理 + 6 个 PHP 内置 worker** 启动，解决 Windows 下 PHP 内置服务器单线程导致后台一直转圈的问题。生产环境推荐 Nginx 反向代理到 `php-fpm`，并把 `/v1/chat/completions` 等接口分流到 `server/node-relay`；纯 PHP 也能运行，但长回答和公开中转会继续受 PHP-FPM / 网关超时限制。Node 中继的启动方式见 [Node 中继部署](docs/NODE_RELAY.md)。
 
 1. 双击 `start.bat`
 2. 打开 <http://127.0.0.1:8000/_admin/>，用 `admin` / `admin123456` 登录
@@ -176,9 +179,10 @@ export ANTHROPIC_AUTH_TOKEN=sk-你的Key
 
 ## 生产部署
 
-- 云服务器部署步骤见 `docs/DEPLOY.md`：共享虚拟主机优先用 `/install/` 网页安装器，有 SSH 也可以用 CLI；Nginx、Node 可选代理和支付回调检查都在里面。业务全部由 PHP 执行，Nginx/Apache + PHP-FPM 不需要 Node。
+- 推荐混合部署：Laravel + PHP-FPM 负责站点、控制台、后台、令牌、支付和其余协议；Node 22+ 中继负责 `/v1/chat/completions`、`/v1/completions`、`/v1/embeddings`、`/v1/models`。完整步骤见 [Node 中继部署](docs/NODE_RELAY.md)，配置模板在 `deploy/nginx-node-relay.conf.example` 和 `deploy/zz-relay-node.service.example`。
+- 纯 PHP 也能运行：`docs/DEPLOY.md` 里保留了 Nginx/Apache + PHP-FPM 的方式，但公开中转、长回答、R1 reasoning 和图片 base64 仍可能被 PHP-FPM、网关或 WAF 限制。
 - Web 根目录：源码仓库指向 `server/public`；GitHub 扁平发布包指向包根目录下的 `public`。不要把 Web 根目录指向项目根目录。
-- Nginx / Apache 配置参考 `deploy/` 目录，关键是关闭 `fastcgi_buffering` / `gzip`，并把超时调到 600 秒，否则流式输出会被缓冲成一次性返回
+- Node 中继只监听 `127.0.0.1:8787`，由 Nginx 四个精确路径反代；关闭 `proxy_buffering` / `gzip`，`proxy_read_timeout` 建议 3600 秒。PHP 侧仍保留 `fastcgi_read_timeout 600s` 给其余接口。
 
 共享虚拟主机不能把根目录指向 `server/public`（扁平发布包对应 `public`）时，按实际运行目录补伪静态；规则目标都是该目录下的 `index.php`：
 
@@ -249,7 +253,7 @@ php artisan config:clear           # 修改 .env 后清缓存
 - **Anthropic 图片生成**：Anthropic 官方 API 本身不提供图片生成，无法凭空适配；`/v1/images/generations` 对 Anthropic 渠道会返回明确错误。Gemini / Imagen 图片生成和 Gemini 图片编辑 / 变体已适配；OpenAI 兼容渠道继续走通用透传。
 - **OAuth / 邮件**：GitHub / Google OAuth 和 SMTP 发信代码已接入，但需要你填入自己的 OAuth App、Client Secret 和 SMTP 账号；未配置时对应按钮会隐藏或返回 503。
 - **易支付**：当前已配置你的商户 PID 和商户密钥，网关为 `https://pay.cyru.cn`；异步回调必须是公网地址，`127.0.0.1` / `localhost` 会自动使用 http，只能本地补单。正式上线前请在支付后台配置公网回调域名，并确认商户通道可用。
-- **渠道健康检查**：本地 Node 代理每 10 分钟自动执行一次 `channels:health`，同时刷新支持的上游余额并记录失败原因，连续失败 3 次会自动停用渠道；纯 PHP 部署用 cron 执行 `php artisan schedule:run`。也可以在渠道页手动点「健康」或「全部健康检查」。
+- **渠道健康检查**：现有本地 `server/proxy.mjs` 每 10 分钟自动执行一次 `channels:health`，同时刷新支持的上游余额并记录失败原因，连续失败 3 次会自动停用渠道；新的 `server/node-relay` 只负责 API 中转，不替代这个定时任务。纯 PHP 或混合部署都用 cron 执行 `php artisan schedule:run`，也可以在渠道页手动点「健康」或「全部健康检查」。
 - **用户分组**：当前用于用户标记和管理筛选，分组差异化倍率尚未实现；需要按分组定价时可在 `BillingService` 里接 `user.group` 做倍率。
 - `start.bat` 的自动健康检查依赖 Node 代理；如果回退到单进程 PHP，请手动运行 `php artisan channels:health` 或 `php artisan schedule:work`。
 

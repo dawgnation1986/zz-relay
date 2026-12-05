@@ -8,7 +8,7 @@
 
 - PHP 8.2+：`pdo_sqlite` 或 `pdo_mysql`、`curl`、`mbstring`、`openssl`、`fileinfo`、`session`、`json`
 - GD 图像库：可选；后台“自动生成电子收据”需要
-- Node.js 18+：仅 `start.bat` 本地并发启动和 Realtime WebSocket 转发需要；生产环境普通 HTTP 中转可以不用
+- Node.js 22+：生产环境推荐用于 Node 中继层（`/v1/chat/completions` 等）；`start.bat` 的本地 PHP 代理仍可用 Node 18+
 - Nginx 或 Apache（推荐 Nginx）
 - 可写目录：源码仓库为 `server/storage`、`server/bootstrap/cache`、`server/database`、`server/public/invoices`；扁平发布包去掉 `server/` 前缀
 - 部署包内置 `vendor`；源码包需要自行执行 `composer install`
@@ -70,7 +70,7 @@ MAIL_FROM_NAME=ZZ中转站
 
 SMTP 面板提供服务商预设：QQ、163、126、Gmail、Outlook、腾讯企业邮、阿里企业邮。选 QQ 只需填 QQ 号和授权码，主机、465 端口和 SSL 会自动填好，保存时自动补 `@qq.com`。
 
-同一页下方可开启「API 余额预警」，侧栏「API 余额」页可查看每个上游渠道余额、手动改余额和立即检查。支持余额接口的上游会自动刷新；接口不可用时保留上次余额并记录失败原因，转手动维护。业务代码全部由 PHP 执行，Node 不是必需依赖；本地 Node 代理每 10 分钟执行一次 `channels:health`，会顺带刷新余额并检查预警邮件。用 Nginx + PHP-FPM 部署时不需要 Node，只需用 cron 执行 `php artisan schedule:run`，或常驻 `php artisan schedule:work`。
+同一页下方可开启「API 余额预警」，侧栏「API 余额」页可查看每个上游渠道余额、手动改余额和立即检查。支持余额接口的上游会自动刷新；接口不可用时保留上次余额并记录失败原因，转手动维护。纯 PHP 也能执行全部业务逻辑；但生产环境的长回答和 SSE 建议使用方式 C 的 Node 中继，Laravel 继续负责管理端、支付和其余协议。用 Nginx + PHP-FPM 部署时，cron 仍需执行 `php artisan schedule:run`，或常驻 `php artisan schedule:work`。
 
 创建数据库并初始化：
 
@@ -87,9 +87,9 @@ CLI 初始化后的默认管理员是 `admin / admin123456`，登录后立刻修
 
 ## 三、启动方式
 
-### 方式 A：Nginx 或 Apache + PHP-FPM（纯 PHP，推荐）
+### 方式 A：纯 PHP + PHP-FPM（可运行，不推荐长回答生产）
 
-Nginx 和 Apache 二选一即可，业务代码不需要改，两套配置示例都在 `deploy/`。PHP-FPM 本身支持并发，普通 HTTP 中转和 SSE 流式输出不需要 Node；只有 `/v1/realtime` 的 WebSocket 转发才需要额外的 Node 代理。
+Nginx 和 Apache 二选一即可，业务代码不需要改，两套配置示例都在 `deploy/`。PHP-FPM 本身支持并发，普通 HTTP 中转和 SSE 流式输出也能跑；但公开中转、长回答、R1 reasoning、图片 base64 这类场景会继续受 PHP-FPM、网关和 WAF 的请求体/超时限制。生产建议继续看下面的方式 C。
 
 Nginx 关键配置：
 
@@ -168,7 +168,37 @@ User=www-data
 WantedBy=multi-user.target
 ```
 
-### 方式 C：共享虚拟主机（不推荐正式运营）
+### 方式 C：Node 中继 + Laravel 管理端（推荐生产）
+
+这是当前推荐的混合架构：
+
+- Laravel + PHP-FPM：站点、控制台、后台、令牌、充值、支付、发票、安装器，以及 `messages`、`responses`、图片、音频、files、batches。
+- Node.js：只接管 `POST /v1/chat/completions`、`POST /v1/completions`、`POST /v1/embeddings`、`GET /v1/models`，负责长连接、SSE 和长耗时上游。
+- 两边共用同一个数据库和同一张 `tokens` / `channels` / `model_prices` / `relay_logs` 表。
+
+完整步骤见 [Node 中继部署](NODE_RELAY.md)，配置模板：
+
+- `deploy/nginx-node-relay.conf.example`
+- `deploy/zz-relay-node.service.example`
+
+最短流程：
+
+```bash
+cd /var/www/zhongzhuan/server/node-relay
+# 扁平发布包：cd /var/www/zhongzhuan/node-relay
+npm ci --omit=dev
+node src/index.js
+```
+
+```bash
+sudo cp deploy/zz-relay-node.service.example /etc/systemd/system/zz-relay-node.service
+sudo systemctl daemon-reload
+sudo systemctl enable --now zz-relay-node
+```
+
+Nginx 只把四个精确路径反代到 `127.0.0.1:8787`，其余 `/v1/*` 继续走 PHP-FPM。必须关闭代理缓冲、压缩和缓存，并把 `proxy_read_timeout` 调到 3600 秒。
+
+### 方式 D：共享虚拟主机（不推荐正式运营）
 
 Laravel 本身可以跑在 Apache + PHP 的共享虚拟主机上，网页安装器也已经覆盖“没有 SSH/Composer”的初始化场景。但这类主机通常缺少 cron 和自定义缓冲配置，API 中转站会遇到明显限制。至少要同时满足：
 
@@ -209,7 +239,7 @@ Laravel 本身可以跑在 Apache + PHP 的共享虚拟主机上，网页安装�
 - **`/install/` 返回 403 或提示安装器已锁定**：服务器上已有 `server/.env`，且没有 `install.in-progress`。全新部署请先备份并重命名 `.env`；已安装站点请直接进后台。
 - **安装提示数据库已经有表**：换一个空库，或先备份并清空目标库；安装器不会覆盖已有业务数据。
 - **安装成功但 `install.key` 还在**：部分主机不允许 PHP 删除文件。密钥内容已经被覆盖为 `installed`，不会再被接受；按页面提示手动删除即可。
-- **后台一直转圈**：确认没有用单进程 `php -S`；生产用 PHP-FPM，或按方式 B 启动 Node 代理。
+- **后台一直转圈**：确认没有用单进程 `php -S`；本地用 `start.bat` 的 Node 代理 + 多 PHP worker，生产用 PHP-FPM。Node 中继只负责 `/v1/*` 接口，不参与后台页面。
 - **收银台提示商户不存在**：PID 填错，或密钥不是该商户的「用户密钥」。
 - **支付成功不到账**：先看 `server/storage/logs/payment.log` 的 `notify` 记录，再检查签名、金额和回调地址是否公网可达。
 - **本地回调变成 https**：本地地址会自动规范成 `http://127.0.0.1`；不要在本地使用 HTTPS 回调，正式环境再换域名。

@@ -1,0 +1,25 @@
+[Unit]
+Description=ZZ Relay Node.js relay
+After=network.target mysql.service mariadb.service
+
+[Service]
+Type=simple
+User=www-data
+Group=www-data
+# 源码仓库：WorkingDirectory=/var/www/zhongzhuan/server/node-relay
+# 扁平发布包：去掉 /server
+WorkingDirectory=/var/www/zhongzhuan/server/node-relay
+Environment=NODE_ENV=production
+Environment=NODE_RELAY_HOST=127.0.0.1
+Environment=NODE_RELAY_PORT=8787
+ExecStart=/usr/bin/node /var/www/zhongzhuan/server/node-relay/src/index.js
+Restart=always
+RestartSec=3
+TimeoutStopSec=30
+KillSignal=SIGTERM
+LimitNOFILE=65535
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

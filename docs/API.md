@@ -2,6 +2,8 @@
 
 Base URL：`http://127.0.0.1:8000`
 
+> 生产环境混合部署时，`/v1/chat/completions`、`/v1/completions`、`/v1/embeddings`、`/v1/models` 由 `node-relay` 接管，其余 `/v1/*` 仍由 Laravel 处理。对客户端来说协议和鉴权方式不变。部署见 [Node 中继部署](NODE_RELAY.md)。
+
 所有 `/v1/*` 接口都支持浏览器跨域：`OPTIONS` 预检返回 `204` 和 CORS 头，`Origin: null` 的本地 `file://` 页面也可以直接请求。第三方客户端填 `http://127.0.0.1:8000/v1`，不要带 `/chat/completions`，API Key 填 `sk-` 开头的令牌。
 
 ## 一、中转接口
@@ -165,7 +167,7 @@ OpenAI 兼容渠道原样转发；Gemini / Imagen 渠道会自动转换为 `gene
 
 `ws://127.0.0.1:8000/v1/realtime?model=gpt-4o-realtime-preview`
 
-Node 代理在 WebSocket upgrade 时调用内部解析接口，找到支持 OpenAI Realtime 的渠道并透传。当前只识别 `api.openai.com` 的 OpenAI 渠道；没有可用渠道时握手返回 `503`。
+本地 `server/proxy.mjs` 在 WebSocket upgrade 时调用内部解析接口，找到支持 OpenAI Realtime 的渠道并透传。当前只识别 `api.openai.com` 的 OpenAI 渠道；没有可用渠道时握手返回 `503`。生产环境的 `node-relay` 不处理 WebSocket，Realtime 仍走 Laravel 或本地代理。
 
 ### 11. 模型列表
 
@@ -191,7 +193,7 @@ Node 代理在 WebSocket upgrade 时调用内部解析接口，找到支持 Open
 
 - 令牌支持 `rpm_limit`、`tpm_limit`、`concurrency_limit`，`0` 表示不限制；计数在 `rate_limit_counters` 表里原子累加，跨 PHP worker 生效。
 - `POST /api/admin/channels/{id}/health` 手动检查单个渠道并刷新余额；`POST /api/admin/channels/health/all` 检查全部。
-- `php artisan channels:health` 可在命令行执行；Node 代理每 10 分钟自动执行一次，连续失败 3 次自动停用渠道，并顺带检查 API 余额预警。
+- `php artisan channels:health` 可在命令行执行；本地 `server/proxy.mjs` 每 10 分钟自动执行一次，连续失败 3 次自动停用渠道，并顺带检查 API 余额预警。生产混合部署请用 cron 或 `schedule:work` 跑同一个命令，`node-relay` 本身不负责健康检查。
 - 渠道表新增 `fail_count`、`last_error`、`auto_disabled`、`balance`、`balance_currency`、`balance_expires_at`、`balance_updated_at`、`balance_source`、`balance_error`、`balance_alert_at`、`balance_alert_type` 字段，后台渠道页会显示失败次数、余额和余额来源。
 - 支持余额接口的上游自动查询；接口不可用或未提供接口时保留上次余额并标记 `balance_error`，管理员可在后台手动维护余额和到期时间。
 
