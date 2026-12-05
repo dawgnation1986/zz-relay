@@ -170,3 +170,14 @@ Unable to guess the MIME type as no guessers are available
 - 发布包：扁平结构，包根目录就是 Laravel 根；适合虚拟主机直接选 `public`。
 - 两套结构的 `public/index.php`、`artisan`、`.env`、`storage` 相对路径都遵循 Laravel 默认约定，不需要改代码。
 - 不要为了统一结构直接改源码仓库；发布时在打包阶段做扁平化。
+
+## 六、以后怎么打扁平包
+
+1. 以 `server/` 作为 Laravel 根，准备一个空的包根目录。
+2. 把 `server/` 下的 `app`、`bootstrap`、`config`、`database`、`public`、`resources`、`routes`、`storage`、`tests`、`artisan`、`composer.json`、`composer.lock`、`.env.example`、`server.php`、`proxy.mjs` 等复制到包根目录；`server/README.md` 和 `server/.gitignore` 不复制，保留项目根的同名文件。
+3. 部署包复制 `server/vendor`；源码包不要复制 `vendor`，让用户执行 `composer install`。
+4. 项目根目录的 `deploy/`、`docs/`、`mock/`、`start.bat`、`start-mock.bat` 继续放在包根目录，不能放进 `public/`。
+5. 修改包内 `start.bat` 的工作目录为 `cd /d "%~dp0"`，并把部署示例里的 `server/public` 改成 `public`。
+6. 压缩时让 `public`、`app` 等目录直接位于 zip 根目录，不要再套 `zz-relay/` 或 `server/`。
+7. 检查包根目录存在 `public/index.php`、`artisan`、`composer.json`，并且不存在顶层 `server/`。
+8. 在 Release 里同时更新 `README.txt`、`sha256.txt` 和包内 `docs/PACKAGE_LAYOUT.md`。
