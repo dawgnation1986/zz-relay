@@ -25,7 +25,7 @@ class PaymentService
         'payment_quota_per_cny' => '70000',
         'payment_min' => '0.01',
         'payment_max' => '10000',
-        'payment_shop_name' => '奇点充值',
+        'payment_shop_name' => 'ZZ 中转站充值',
         'payment_notify_url' => '',
         'payment_return_url' => '',
     ];
@@ -142,7 +142,7 @@ class PaymentService
 
     public function minAmount(): float
     {
-        return max(0.01, (float) $this->setting('payment_min'));
+        return max(1.0, (float) $this->setting('payment_min'));
     }
 
     public function maxAmount(): float
@@ -199,10 +199,11 @@ class PaymentService
         return hash_equals($this->sign($post), strtolower($sign));
     }
 
-    public function createOrder(User $user, float $amount, ?string $payType = null, ?string $currency = null): PaymentOrder
+    public function createOrder(User $user, float $amount, ?string $payType = null, ?string $currency = null, string $wallet = 'balance'): PaymentOrder
     {
         $amount = round($amount, 2);
         $currency = strtoupper($currency ?: $this->defaultCurrency());
+        $wallet = $wallet === 'points' ? 'points' : 'balance';
 
         if (! in_array($currency, $this->currencies(), true)) {
             throw new \InvalidArgumentException('该充值币种未在后台开通');
@@ -210,9 +211,13 @@ class PaymentService
 
         $rate = $currency === 'USD' ? $this->usdRate() : 1;
         $payAmount = $currency === 'USD' ? round($amount * $rate, 2) : $amount;
+        $payAmountCny = $currency === 'USD' ? round($amount * $rate, 2) : $amount;
 
-        if ($payAmount < $this->minAmount() || $payAmount > $this->maxAmount()) {
-            throw new \InvalidArgumentException('充值金额不在允许范围内');
+        if ($payAmountCny < 1) {
+            throw new \InvalidArgumentException('单笔最低 1 元，美元按汇率折算后不得低于 1 元');
+        }
+        if ($payAmount > $this->maxAmount()) {
+            throw new \InvalidArgumentException('充值金额超出单笔上限');
         }
 
         $type = $payType ?: $this->payType();
@@ -220,7 +225,7 @@ class PaymentService
             throw new \InvalidArgumentException('该支付方式未在后台开通');
         }
 
-        $quota = $currency === 'USD'
+        $units = $currency === 'USD'
             ? (int) round($amount * Setting::quotaPerUsd())
             : (int) round($amount * $this->quotaPerCny());
 
@@ -231,8 +236,9 @@ class PaymentService
             'currency' => $currency,
             'pay_amount' => $payAmount,
             'exchange_rate' => $rate,
-            'quota' => $quota,
-            'order_type' => 'recharge',
+            'quota' => $wallet === 'points' ? 0 : $units,
+            'points_amount' => $wallet === 'points' ? $units : 0,
+            'order_type' => $wallet === 'points' ? 'points' : 'recharge',
             'status' => 'pending',
             'pay_type' => $type,
             'pay_token' => Str::random(48),
@@ -249,9 +255,19 @@ class PaymentService
             throw new \InvalidArgumentException('该套餐已下架');
         }
 
+        $change = app(SubscriptionService::class)->previewChange($user, $plan);
+        if (! $change['allowed']) {
+            throw new \InvalidArgumentException('当前套餐到期后才能购买更低档套餐');
+        }
+
         $amount = round((float) $plan->price_cny, 2);
-        if ($amount < $this->minAmount() || $amount > $this->maxAmount()) {
+        $payAmount = round((float) $change['payable_cny'], 2);
+
+        if ($payAmount > $this->maxAmount()) {
             throw new \InvalidArgumentException('套餐价格不在支付允许范围内');
+        }
+        if ($payAmount > 0 && $payAmount < $this->minAmount()) {
+            throw new \InvalidArgumentException('本次升级应付金额低于支付渠道最低限额，请联系管理员处理');
         }
 
         $type = $payType ?: $this->payType();
@@ -259,15 +275,18 @@ class PaymentService
             throw new \InvalidArgumentException('该支付方式未开通');
         }
 
-        return PaymentOrder::query()->create([
+        $order = PaymentOrder::query()->create([
             'order_no' => PaymentOrder::newOrderNo(),
             'user_id' => $user->id,
             'amount' => $amount,
             'currency' => 'CNY',
-            'pay_amount' => $amount,
+            'pay_amount' => $payAmount,
+            'credit_cny' => (float) $change['credit_cny'],
             'exchange_rate' => 1,
             'quota' => (int) $plan->quota,
+            'token_quota' => (int) $plan->token_quota,
             'order_type' => 'plan',
+            'change_type' => $change['type'],
             'plan_id' => $plan->id,
             'plan_name' => $plan->name,
             'subscription_days' => (int) $plan->duration_days,
@@ -275,13 +294,23 @@ class PaymentService
             'pay_type' => $type,
             'pay_token' => Str::random(48),
         ]);
+
+        // 抵扣后应付为 0（升级临近期末等）时无需跳转支付，直接生效。
+        if ($payAmount <= 0) {
+            $this->markPaid($order->order_no, [], 0.0, true, true);
+            $order->refresh();
+        }
+
+        return $order;
     }
 
     public function checkoutParams(PaymentOrder $order): array
     {
-        $subject = $order->order_type === 'plan'
-            ? (($order->plan_name ?: '订阅套餐').' 月付')
-            : (number_format((float) $order->amount, 2, '.', '').' '.($order->currency ?: 'CNY'));
+        $subject = match ($order->order_type ?: 'recharge') {
+            'plan' => (($order->plan_name ?: '订阅套餐').' 月付'),
+            'points' => '奇点充值',
+            default => '余额充值',
+        };
 
         $params = [
             'pid' => $this->pid(),
@@ -290,7 +319,7 @@ class PaymentService
             'notify_url' => $this->notifyUrl(),
             'return_url' => $this->returnUrl(),
             'name' => $this->setting('payment_shop_name').' '.$subject,
-            'money' => number_format((float) ($order->pay_amount ?: $order->amount), 2, '.', ''),
+            'money' => number_format($order->payableAmount(), 2, '.', ''),
         ];
 
         $params['sign'] = $this->sign($params);
@@ -323,7 +352,7 @@ class PaymentService
         }
 
         $paidMoney = $paidMoney ?? (isset($post['money']) ? (float) $post['money'] : null);
-        $expectedMoney = (float) ($order->pay_amount ?: $order->amount);
+        $expectedMoney = $order->payableAmount();
         if ($paidMoney === null || abs($paidMoney - $expectedMoney) > 0.001) {
             return ['ok' => false, 'code' => 'bad_money'];
         }
@@ -356,10 +385,14 @@ class PaymentService
                     'paid_at' => $fresh->paid_at ?: now(),
                 ])->save();
 
-                User::query()->whereKey($fresh->user_id)->increment('quota', (int) $fresh->quota);
-
-                if (($fresh->order_type ?: 'recharge') === 'plan') {
+                $orderType = $fresh->order_type ?: 'recharge';
+                if ($orderType === 'plan') {
                     app(SubscriptionService::class)->activateFromOrder($fresh);
+                } elseif ($orderType === 'points') {
+                    $target = User::query()->findOrFail($fresh->user_id);
+                    app(PointsService::class)->grant($target, (int) $fresh->points_amount, 'purchase', '在线购买奇点');
+                } else {
+                    User::query()->whereKey($fresh->user_id)->increment('quota', (int) $fresh->quota);
                 }
 
                 $fresh->forceFill([
@@ -449,9 +482,9 @@ class PaymentService
             'payment_currencies' => implode(',', $currencies),
             'payment_usd_rate' => (string) $usdRate,
             'payment_quota_per_cny' => (string) max(1, (int) ($data['quota_per_cny'] ?? 70000)),
-            'payment_min' => (string) max(0.01, (float) ($data['min'] ?? 0.01)),
+            'payment_min' => (string) max(1.0, (float) ($data['min'] ?? 1.0)),
             'payment_max' => (string) max(0.01, (float) ($data['max'] ?? 10000)),
-            'payment_shop_name' => trim((string) ($data['shop_name'] ?? '奇点充值')),
+            'payment_shop_name' => trim((string) ($data['shop_name'] ?? 'ZZ 中转站充值')),
             'payment_notify_url' => trim((string) ($data['notify_url'] ?? '')),
             'payment_return_url' => trim((string) ($data['return_url'] ?? '')),
         ];

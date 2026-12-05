@@ -1,4 +1,4 @@
-# 奇点
+# ZZ 中转站
 
 基于 **PHP 8.2 + Laravel 12 + Vue 3 + Element Plus** 的 AI 模型 API 中转站，交互与计费口径参考 New API / One API。生产环境推荐使用 **Laravel + Node.js 混合中继**：Laravel 负责站点、控制台、后台、令牌、充值和支付，Node 负责 `/v1/chat/completions` 等高频 SSE 接口。
 
@@ -78,7 +78,7 @@
 
 ## 账单、发票与币种
 
-- **内部额度**：额度是整数记账单位，`quota_per_usd` 定义 1 美元对应多少额度；模型价格以美元基准存储，页面按 `pricing_mode` 和 `usd_cny_rate` 换算成人民币或美元展示，历史日志不因汇率变化重算。
+- **奇点与内部额度**：用户钱包统一叫「奇点」，`users.quota` 存奇点数；`quota_per_usd` 定义 1 美元对应多少奇点。模型价格以美元基准存储，页面按 `pricing_mode` 和 `usd_cny_rate` 换算成人民币或美元展示，历史日志不因汇率变化重算。
 - **充值币种**：后台「支付管理」里的 `payment_currencies` 控制用户可选币种，默认 `CNY,USD`。人民币订单的 `amount` 就是实付人民币；美元订单的 `amount` 是美元金额，系统按 `payment_usd_rate` 折算成 `pay_amount`（人民币）提交现有易支付网关，额度按 `quota_per_usd` 到账。
 - **汇率与额度**：默认 `payment_usd_rate=7.2`、`payment_quota_per_cny=70000`、`quota_per_usd=500000`。美元订单的汇率会写进订单的 `exchange_rate`，后续改汇率不会影响历史订单。
 - **计费币种**：`pricing_mode` 控制全站计费币种，可选 `CNY`、`USD` 或 `USER`。`CNY` / `USD` 是管理员强制模式，用户顶栏不能切换；`USER` 允许用户自选，默认人民币，用户切换结果保存在浏览器本地。
@@ -86,6 +86,14 @@
 - **发票口径**：发票金额按已到账订单的实付人民币 `pay_amount` 记录，所以美元订单也按折算后的人民币金额开票。若业务上需要按美元原币开票，需要另外拆发票币种字段。
 - **电子收据**：后台可按订单和开票信息生成 PDF 电子收据，作为充值付款凭证，不替代税务发票。生成依赖服务器中文字体：项目已内置 `server/public/assets/simhei.ttf`；也可在 `server/storage/fonts/simhei.ttf` 放入自己的字体，Linux 还可安装 `fonts-wqy-zenhei`。
 - **真实美元收单**：当前只有一个人民币易支付网关，美元订单是“按汇率折算后以人民币收款”，并不是直接向美元卡组织收款。要真正收美元，需要再接入一个支持 USD 的支付渠道，并在订单里记录实际收单币种。
+
+## Token 套餐与双额度
+
+- **单钱包奇点**：注册赠送、充值、邀请奖励、管理员调整都进入 `users.quota`，页面统一显示为「奇点」。奇点是站点内唯一可充值的钱包余额。
+- **套餐 Token 包**：`plans.token_quota` 是套餐主权益，支付成功后写入 `token_grants` 台账，按到期日从早到晚消耗；默认到期作废，不滚存。
+- **扣费顺序**：用户可在「月付套餐」选择「优先扣 Token」或「优先扣奇点」。优先项不足时，按当前换算比例从另一项补扣；调用日志记录 `billing_source`（`token` / `quota` / `mixed`）。
+- **升级与续费**：升级立即生效，按当前套餐剩余秒数占比抵扣旧套餐价值，旧 Token 包保留到原到期日，新套餐立即发放新包；续费不新建订阅，从当前到期日顺延；降级等当前套餐到期。
+- **API 返回**：非流式响应在 `usage`、顶层 `billing` 以及 `X-Billing-*` 响应头返回 `context_tokens`、`cached_tokens`、`quota_cost`、`quota_charged`、`quota_remaining`、`token_quota_used`、`token_quota_remaining`、`billing_source`、`billing_priority`；流式响应在 `[DONE]` 前追加 `choices: []` 的最终 usage chunk。`/api/me` 同时返回 `credit_balance`、`credit_used` 与 `token_balance`、`token_used`。
 
 ## 目录结构
 

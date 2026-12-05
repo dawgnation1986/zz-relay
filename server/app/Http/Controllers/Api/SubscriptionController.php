@@ -25,7 +25,11 @@ class SubscriptionController extends Controller
         $user = $request->attributes->get('auth_user');
 
         return response()->json([
-            'data' => $this->subscriptions->plans()->map->toApiArray(),
+            'data' => $this->subscriptions->plans()->map(function (Plan $plan) use ($user) {
+                return array_merge($plan->toApiArray(), [
+                    'change' => $this->subscriptions->previewChange($user, $plan),
+                ]);
+            }),
             'subscription' => $this->subscriptions->summary($user),
             'payment' => [
                 'enabled' => $this->payment->enabled(),
@@ -52,9 +56,14 @@ class SubscriptionController extends Controller
             'data' => [
                 'order_no' => $order->order_no,
                 'plan_name' => $order->plan_name,
-                'pay_amount' => (float) $order->pay_amount,
-                'quota' => $order->quota,
-                'pay_url' => $this->payment->checkoutUrl($order),
+                'pay_amount' => $order->payableAmount(),
+                'credit_cny' => (float) $order->credit_cny,
+                'token_quota' => (int) $order->token_quota,
+                'quota' => (int) $order->quota,
+                'change_type' => $order->change_type,
+                'delivered' => $order->status === 'delivered',
+                'pay_url' => $order->status === 'delivered' ? null : $this->payment->checkoutUrl($order),
+                'message' => $order->status === 'delivered' ? '抵扣后无需支付，套餐已生效' : null,
             ],
         ], 201);
     }
@@ -63,6 +72,7 @@ class SubscriptionController extends Controller
     {
         $plans = Plan::query()->orderBy('sort')->orderBy('id')->get();
         $activeUsers = UserSubscription::query()
+            ->where('status', 'active')
             ->where('expires_at', '>', now())
             ->distinct('user_id')
             ->count('user_id');
@@ -73,6 +83,7 @@ class SubscriptionController extends Controller
                 'plan_count' => $plans->count(),
                 'active_subscribers' => $activeUsers,
                 'expiring_7d' => UserSubscription::query()
+                    ->where('status', 'active')
                     ->where('expires_at', '>', now())
                     ->where('expires_at', '<=', now()->addDays(7))
                     ->distinct('user_id')
@@ -80,6 +91,7 @@ class SubscriptionController extends Controller
             ],
             'expiring' => UserSubscription::query()
                 ->with('user')
+                ->where('status', 'active')
                 ->where('expires_at', '>', now())
                 ->where('expires_at', '<=', now()->addDays(7))
                 ->orderBy('expires_at')
@@ -102,6 +114,7 @@ class SubscriptionController extends Controller
             'description' => ['nullable', 'string', 'max:255'],
             'price_cny' => ['sometimes', 'numeric', 'min:0', 'max:1000000'],
             'quota' => ['sometimes', 'integer', 'min:0'],
+            'token_quota' => ['sometimes', 'integer', 'min:0'],
             'duration_days' => ['sometimes', 'integer', 'min:1', 'max:3650'],
             'features' => ['nullable'],
             'status' => ['sometimes', 'boolean'],
@@ -126,7 +139,8 @@ class SubscriptionController extends Controller
             'code' => ['nullable', 'string', 'max:30', 'regex:/^[a-z0-9][a-z0-9_-]*$/', 'unique:plans,code'],
             'description' => ['nullable', 'string', 'max:255'],
             'price_cny' => ['required', 'numeric', 'min:0', 'max:1000000'],
-            'quota' => ['required', 'integer', 'min:0'],
+            'quota' => ['nullable', 'integer', 'min:0'],
+            'token_quota' => ['nullable', 'integer', 'min:0'],
             'duration_days' => ['required', 'integer', 'min:1', 'max:3650'],
             'features' => ['nullable'],
             'status' => ['nullable', 'boolean'],
@@ -147,7 +161,8 @@ class SubscriptionController extends Controller
             'name' => $data['name'],
             'description' => $data['description'] ?? null,
             'price_cny' => $data['price_cny'],
-            'quota' => $data['quota'],
+            'quota' => $data['quota'] ?? 0,
+            'token_quota' => $data['token_quota'] ?? ($data['quota'] ?? 0),
             'duration_days' => $data['duration_days'],
             'features' => $this->normalizeFeatures($data['features'] ?? []),
             'status' => $data['status'] ?? true,
@@ -164,16 +179,24 @@ class SubscriptionController extends Controller
         $data = $request->validate([
             'user_id' => ['required', 'integer', 'exists:users,id'],
             'days' => ['nullable', 'integer', 'min:1', 'max:3650'],
+            'token_quota' => ['nullable', 'integer', 'min:0'],
             'quota' => ['nullable', 'integer', 'min:0'],
         ]);
 
         $user = User::query()->findOrFail($data['user_id']);
-        $subscription = $this->subscriptions->grant(
-            $user,
-            $plan,
-            (int) ($data['days'] ?? $plan->duration_days),
-            array_key_exists('quota', $data) ? (int) $data['quota'] : null
-        );
+
+        try {
+            $subscription = $this->subscriptions->grant(
+                $user,
+                $plan,
+                (int) ($data['days'] ?? $plan->duration_days),
+                array_key_exists('token_quota', $data)
+                    ? (int) $data['token_quota']
+                    : (array_key_exists('quota', $data) ? (int) $data['quota'] : null)
+            );
+        } catch (\InvalidArgumentException $e) {
+            return response()->json(['message' => $e->getMessage()], 422);
+        }
 
         return response()->json([
             'data' => $subscription->toApiArray(),
@@ -181,6 +204,7 @@ class SubscriptionController extends Controller
                 'id' => $user->id,
                 'username' => $user->username,
                 'quota' => (int) $user->fresh()->quota,
+                'token_balance' => $user->fresh()->tokenBalance(),
             ],
             'message' => '套餐已发放',
         ], 201);

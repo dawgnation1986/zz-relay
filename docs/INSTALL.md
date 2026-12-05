@@ -308,7 +308,7 @@ D:\phpstudy\phpstudy_pro\Extensions\php\php8.2.9nts\php.exe artisan key:generate
 编辑 `server/.env`：
 
 ```dotenv
-APP_NAME="奇点"
+APP_NAME="ZZ 中转站"
 APP_ENV=production
 APP_DEBUG=false
 APP_KEY=保持 key:generate 生成的值

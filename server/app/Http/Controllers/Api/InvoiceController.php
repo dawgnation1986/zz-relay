@@ -99,7 +99,7 @@ class InvoiceController extends Controller
                 'order_no' => $order->order_no,
                 'amount' => (float) $order->amount,
                 'currency' => $order->currency ?: 'CNY',
-                'pay_amount' => (float) ($order->pay_amount ?: $order->amount),
+                'pay_amount' => $order->payableAmount(),
                 'quota' => $order->quota,
                 'created_at' => $order->created_at?->toDateTimeString(),
                 'paid_at' => $order->paid_at?->toDateTimeString(),
@@ -160,7 +160,7 @@ class InvoiceController extends Controller
             'title' => $title,
             'tax_no' => $data['tax_no'] ?? $profile?->tax_no,
             'email' => $data['email'] ?? $profile?->email,
-            'amount' => (float) ($order->pay_amount ?: $order->amount),
+            'amount' => $order->payableAmount(),
             'status' => 'pending',
         ]);
 

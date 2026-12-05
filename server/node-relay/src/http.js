@@ -31,7 +31,7 @@ export function applyCors(req, res) {
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
   res.setHeader('Access-Control-Allow-Headers', ALLOW_HEADERS);
   res.setHeader('Access-Control-Max-Age', '86400');
-  res.setHeader('Access-Control-Expose-Headers', 'Content-Type, X-Request-Id');
+  res.setHeader('Access-Control-Expose-Headers', 'Content-Type, X-Request-Id, X-Quota-Cost, X-Quota-Remaining, X-Token-Quota-Used, X-Token-Quota-Remaining, X-Billing-Source, X-Billing-Priority');
 
   if (origin) {
     res.setHeader('Vary', 'Origin');

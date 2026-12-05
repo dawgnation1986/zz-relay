@@ -179,6 +179,9 @@ export function transformJson(body, adapter, endpoint, clientModel, payload) {
   const result = { ...body, model: clientModel };
   let usage = {
     prompt_tokens: Number(body.usage?.prompt_tokens || 0),
+    context_tokens: Number(body.usage?.context_tokens || body.usage?.prompt_tokens || 0),
+    cached_tokens: Number(body.usage?.prompt_tokens_details?.cached_tokens || body.usage?.cached_tokens || 0),
+    cache_creation_tokens: Number(body.usage?.cache_creation_input_tokens || 0),
     completion_tokens: Number(body.usage?.completion_tokens || 0),
     total_tokens: Number(body.usage?.total_tokens || 0),
   };
@@ -186,6 +189,7 @@ export function transformJson(body, adapter, endpoint, clientModel, payload) {
 
   if (usage.prompt_tokens === 0) {
     usage.prompt_tokens = estimatePrompt(payload);
+    usage.context_tokens = usage.prompt_tokens;
     estimated = true;
   }
 
@@ -214,7 +218,7 @@ export function makeStreamTranslator(adapter, endpoint, model) {
     id: randomToken('chatcmpl-'),
     created: Math.floor(Date.now() / 1000),
     model,
-    usage: { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 },
+    usage: { prompt_tokens: 0, context_tokens: 0, cached_tokens: 0, cache_creation_tokens: 0, completion_tokens: 0, total_tokens: 0 },
     text: '',
     reasoning: '',
     finish: null,
@@ -238,8 +242,12 @@ export function makeStreamTranslator(adapter, endpoint, model) {
       }
 
       if (event.usage && typeof event.usage === 'object') {
+        const prompt = Number(event.usage.prompt_tokens || 0);
         ctx.usage = {
-          prompt_tokens: Number(event.usage.prompt_tokens || 0),
+          prompt_tokens: prompt,
+          context_tokens: prompt,
+          cached_tokens: Number(event.usage.prompt_tokens_details?.cached_tokens || event.usage.cached_tokens || 0),
+          cache_creation_tokens: Number(event.usage.cache_creation_input_tokens || 0),
           completion_tokens: Number(event.usage.completion_tokens || 0),
           total_tokens: Number(event.usage.total_tokens || 0),
         };
@@ -322,6 +330,9 @@ export function openAiChunk(ctx, delta, finish, withUsage = false) {
   if (withUsage) {
     chunk.usage = {
       prompt_tokens: Number(ctx.usage?.prompt_tokens || 0),
+      context_tokens: Number(ctx.usage?.context_tokens || ctx.usage?.prompt_tokens || 0),
+      cached_tokens: Number(ctx.usage?.cached_tokens || 0),
+      cache_creation_tokens: Number(ctx.usage?.cache_creation_tokens || 0),
       completion_tokens: Number(ctx.usage?.completion_tokens || 0),
       total_tokens: Number(ctx.usage?.total_tokens || 0),
     };
@@ -541,13 +552,16 @@ function flattenContent(content) {
 }
 
 function anthropicUsage(response) {
-  const prompt = Number(response?.usage?.input_tokens || 0)
-    + Number(response?.usage?.cache_creation_input_tokens || 0)
-    + Number(response?.usage?.cache_read_input_tokens || 0);
+  const cacheRead = Number(response?.usage?.cache_read_input_tokens || 0);
+  const cacheCreation = Number(response?.usage?.cache_creation_input_tokens || 0);
+  const prompt = Number(response?.usage?.input_tokens || 0) + cacheCreation + cacheRead;
   const completion = Number(response?.usage?.output_tokens || 0);
 
   return {
     prompt_tokens: prompt,
+    context_tokens: prompt,
+    cached_tokens: cacheRead,
+    cache_creation_tokens: cacheCreation,
     completion_tokens: completion,
     total_tokens: prompt + completion,
   };
@@ -609,10 +623,13 @@ function anthropicStreamEvent(event, ctx) {
 
   if (type === 'message_start') {
     const message = event.message || {};
+    const cacheRead = Number(message.usage?.cache_read_input_tokens || 0);
+    const cacheCreation = Number(message.usage?.cache_creation_input_tokens || 0);
     ctx.id = message.id || ctx.id;
-    ctx.usage.prompt_tokens = Number(message.usage?.input_tokens || 0)
-      + Number(message.usage?.cache_creation_input_tokens || 0)
-      + Number(message.usage?.cache_read_input_tokens || 0);
+    ctx.usage.prompt_tokens = Number(message.usage?.input_tokens || 0) + cacheCreation + cacheRead;
+    ctx.usage.context_tokens = ctx.usage.prompt_tokens;
+    ctx.usage.cached_tokens = cacheRead;
+    ctx.usage.cache_creation_tokens = cacheCreation;
     ctx.started = true;
     chunks.push(openAiChunk(ctx, { role: 'assistant', content: '' }, null));
   } else if (type === 'content_block_delta') {
@@ -829,9 +846,13 @@ function geminiContentParts(content) {
 function geminiUsage(metadata) {
   const prompt = Number(metadata?.promptTokenCount || 0);
   const completion = Number(metadata?.candidatesTokenCount || 0);
+  const cached = Number(metadata?.cachedContentTokenCount || 0);
 
   return {
     prompt_tokens: prompt,
+    context_tokens: prompt,
+    cached_tokens: cached,
+    cache_creation_tokens: 0,
     completion_tokens: completion,
     total_tokens: Number(metadata?.totalTokenCount || (prompt + completion)),
   };

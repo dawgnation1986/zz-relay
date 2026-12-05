@@ -4,10 +4,17 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\PaymentOrder;
+use App\Models\Plan;
+use App\Models\PointTransaction;
+use App\Models\Setting;
+use App\Models\UserSubscription;
 use App\Models\RelayLog;
 use App\Models\Token;
 use App\Models\User;
 use App\Services\InviteService;
+use App\Services\PointsService;
+use App\Services\SubscriptionService;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
@@ -86,6 +93,8 @@ class UserController extends Controller
             'role' => ['required', Rule::in(['admin', 'user'])],
             'group' => ['nullable', 'string', 'max:40'],
             'quota' => ['nullable', 'integer', 'min:0'],
+            'points' => ['nullable', 'integer', 'min:0'],
+            'billing_priority' => ['nullable', Rule::in(['balance', 'points', 'token', 'quota'])],
             'status' => ['nullable', 'boolean'],
         ]);
 
@@ -96,6 +105,8 @@ class UserController extends Controller
             'role' => $data['role'],
             'group' => $data['group'] ?? 'default',
             'quota' => (int) ($data['quota'] ?? 0),
+            'points' => (int) ($data['points'] ?? 0),
+            'billing_priority' => in_array(($data['billing_priority'] ?? 'balance'), ['points'], true) ? 'points' : 'balance',
             'status' => $data['status'] ?? true,
             'invite_code' => InviteService::uniqueCode(),
         ]);
@@ -109,17 +120,17 @@ class UserController extends Controller
         $base = RelayLog::query()->where('user_id', $user->id);
 
         $totals = (clone $base)
-            ->selectRaw('COUNT(*) as requests, COALESCE(SUM(quota),0) as quota, COALESCE(SUM(total_tokens),0) as tokens')
+            ->selectRaw('COUNT(*) as requests, COALESCE(SUM(quota),0) as quota, COALESCE(SUM(quota_charged),0) as quota_charged, COALESCE(SUM(points_charged),0) as points_charged, COALESCE(SUM(total_tokens),0) as tokens')
             ->first();
         $todayStart = Carbon::today();
         $today = (clone $base)
             ->where('created_at', '>=', $todayStart)
-            ->selectRaw('COUNT(*) as requests, COALESCE(SUM(quota),0) as quota, COALESCE(SUM(total_tokens),0) as tokens')
+            ->selectRaw('COUNT(*) as requests, COALESCE(SUM(quota),0) as quota, COALESCE(SUM(quota_charged),0) as quota_charged, COALESCE(SUM(points_charged),0) as points_charged, COALESCE(SUM(total_tokens),0) as tokens')
             ->first();
 
         $seriesRows = (clone $base)
             ->where('created_at', '>=', $start)
-            ->selectRaw('DATE(created_at) as d, COUNT(*) as requests, COALESCE(SUM(quota),0) as quota, COALESCE(SUM(total_tokens),0) as tokens')
+            ->selectRaw('DATE(created_at) as d, COUNT(*) as requests, COALESCE(SUM(quota),0) as quota, COALESCE(SUM(quota_charged),0) as quota_charged, COALESCE(SUM(points_charged),0) as points_charged, COALESCE(SUM(total_tokens),0) as tokens')
             ->groupBy('d')
             ->get()
             ->keyBy('d');
@@ -132,13 +143,15 @@ class UserController extends Controller
                 'date' => $date,
                 'requests' => (int) ($row->requests ?? 0),
                 'quota' => (int) ($row->quota ?? 0),
+                'quota_charged' => (int) ($row->quota_charged ?? 0),
+                'points_charged' => (int) ($row->points_charged ?? 0),
                 'tokens' => (int) ($row->tokens ?? 0),
             ];
         }
 
         $models = (clone $base)
             ->where('created_at', '>=', $start)
-            ->selectRaw('model, COUNT(*) as requests, COALESCE(SUM(quota),0) as quota')
+            ->selectRaw('model, COUNT(*) as requests, COALESCE(SUM(quota),0) as quota, COALESCE(SUM(quota_charged),0) as quota_charged')
             ->groupBy('model')
             ->orderByDesc('requests')
             ->limit(8)
@@ -147,6 +160,8 @@ class UserController extends Controller
                 'model' => $row->model,
                 'requests' => (int) $row->requests,
                 'quota' => (int) $row->quota,
+                'quota_charged' => (int) $row->quota_charged,
+                'points_charged' => (int) $row->points_charged,
             ]);
 
         $recent = (clone $base)->with(['channel', 'token'])->orderByDesc('id')->limit(10)->get()->map->toApiArray();
@@ -176,6 +191,23 @@ class UserController extends Controller
             ->get()
             ->map->toAdminArray();
 
+        $subscriptions = UserSubscription::query()
+            ->with('plan')
+            ->where('user_id', $user->id)
+            ->orderByDesc('id')
+            ->get()
+            ->map(fn (UserSubscription $subscription) => array_merge($subscription->toApiArray(), [
+                'plan_code' => $subscription->plan?->code,
+                'plan_sort' => $subscription->plan?->sort,
+            ]));
+
+        $pointTransactions = PointTransaction::query()
+            ->where('user_id', $user->id)
+            ->orderByDesc('id')
+            ->limit(30)
+            ->get()
+            ->map->toApiArray();
+
         $orderSummary = PaymentOrder::query()
             ->where('user_id', $user->id)
             ->selectRaw("COUNT(*) as count, COALESCE(SUM(amount),0) as amount, COALESCE(SUM(CASE WHEN status = 'delivered' THEN quota ELSE 0 END),0) as quota")
@@ -187,10 +219,14 @@ class UserController extends Controller
                 'stats' => [
                     'total_requests' => (int) ($totals->requests ?? 0),
                     'total_quota' => (int) ($totals->quota ?? 0),
+                    'total_quota_charged' => (int) ($totals->quota_charged ?? 0),
+                    'total_points_charged' => (int) ($totals->points_charged ?? 0),
                     'total_tokens' => (int) ($totals->tokens ?? 0),
                     'today' => [
                         'requests' => (int) ($today->requests ?? 0),
                         'quota' => (int) ($today->quota ?? 0),
+                        'quota_charged' => (int) ($today->quota_charged ?? 0),
+                        'points_charged' => (int) ($today->points_charged ?? 0),
                         'tokens' => (int) ($today->tokens ?? 0),
                     ],
                     'series' => $series,
@@ -205,6 +241,16 @@ class UserController extends Controller
                 ],
                 'tokens' => $tokens,
                 'orders' => $orders,
+                'subscriptions' => $subscriptions,
+                'point_transactions' => $pointTransactions,
+                'wallet' => [
+                    'quota' => (int) $user->quota,
+                    'balance' => (int) $user->quota,
+                    'quota_per_usd' => Setting::quotaPerUsd(),
+                    'quota_per_cny' => max(1, (int) Setting::get('payment_quota_per_cny', 70000)),
+                    'points' => (int) $user->points,
+                    'plan_balance' => $user->tokenBalance(),
+                ],
             ]),
         ]);
     }
@@ -229,6 +275,8 @@ class UserController extends Controller
             'role' => ['nullable', Rule::in(['admin', 'user'])],
             'group' => ['nullable', 'string', 'max:40'],
             'quota' => ['nullable', 'integer', 'min:0'],
+            'points' => ['nullable', 'integer', 'min:0'],
+            'billing_priority' => ['nullable', Rule::in(['balance', 'points', 'token', 'quota'])],
             'status' => ['nullable', 'boolean'],
         ]);
 
@@ -242,10 +290,14 @@ class UserController extends Controller
             return response()->json(['message' => '不能禁用自己'], 422);
         }
 
-        foreach (['email', 'password', 'role', 'group', 'quota'] as $field) {
+        foreach (['email', 'password', 'role', 'group', 'quota', 'points'] as $field) {
             if (array_key_exists($field, $data) && $data[$field] !== null) {
                 $user->{$field} = $data[$field];
             }
+        }
+
+        if (array_key_exists('billing_priority', $data) && $data['billing_priority'] !== null) {
+            $user->billing_priority = $data['billing_priority'] === 'points' ? 'points' : 'balance';
         }
 
         if (array_key_exists('status', $data) && $data['status'] !== null) {
@@ -285,4 +337,144 @@ class UserController extends Controller
 
         return response()->json(['data' => $user->fresh()->toPublicArray(), 'message' => '额度已调整']);
     }
+
+    public function adjustBalance(Request $request, User $user): JsonResponse
+    {
+        $data = $request->validate([
+            'amount' => ['required', 'numeric', 'min:-1000000', 'max:1000000'],
+            'currency' => ['required', 'in:CNY,USD'],
+            'remark' => ['nullable', 'string', 'max:100'],
+        ]);
+
+        $currency = strtoupper((string) $data['currency']);
+        $rate = $currency === 'USD'
+            ? max(1, (int) Setting::quotaPerUsd())
+            : max(1, (int) Setting::get('payment_quota_per_cny', 70000));
+        $delta = (int) round((float) $data['amount'] * $rate);
+        $quota = (int) $user->quota + $delta;
+
+        if ($quota < 0) {
+            return response()->json(['message' => '扣减后余额不能为负数'], 422);
+        }
+
+        $user->forceFill(['quota' => $quota])->save();
+
+        return response()->json([
+            'data' => array_merge($user->fresh()->toPublicArray(), [
+                'wallet' => [
+                    'quota' => (int) $user->fresh()->quota,
+                    'quota_per_usd' => Setting::quotaPerUsd(),
+                    'quota_per_cny' => max(1, (int) Setting::get('payment_quota_per_cny', 70000)),
+                ],
+            ]),
+            'message' => '余额已调整',
+            'detail' => [
+                'currency' => $currency,
+                'amount' => (float) $data['amount'],
+                'delta_quota' => $delta,
+                'quota' => $quota,
+            ],
+        ]);
+    }
+
+    public function adjustPoints(Request $request, User $user, PointsService $points): JsonResponse
+    {
+        $data = $request->validate([
+            'amount' => ['required', 'integer', 'min:-1000000000', 'max:1000000000'],
+            'remark' => ['nullable', 'string', 'max:100'],
+        ]);
+
+        try {
+            $points->grant($user, (int) $data['amount'], 'admin', $data['remark'] ?? '管理员调整', $request->attributes->get('auth_user')->id);
+        } catch (\InvalidArgumentException $e) {
+            return response()->json(['message' => $e->getMessage()], 422);
+        }
+
+        return response()->json([
+            'data' => $user->fresh()->toPublicArray(),
+            'message' => '奇点已调整',
+        ]);
+    }
+
+    public function resetPassword(Request $request, User $user): JsonResponse
+    {
+        $data = $request->validate([
+            'password' => ['required', 'string', 'min:6', 'max:64'],
+        ]);
+
+        $user->forceFill(['password' => $data['password']])->save();
+
+        return response()->json(['message' => '密码已重置']);
+    }
+
+    public function grantSubscription(Request $request, User $user, SubscriptionService $subscriptions): JsonResponse
+    {
+        $data = $request->validate([
+            'plan_id' => ['required', 'integer', 'exists:plans,id'],
+            'days' => ['nullable', 'integer', 'min:1', 'max:3650'],
+            'token_quota' => ['nullable', 'integer', 'min:0'],
+        ]);
+
+        $plan = Plan::query()->findOrFail($data['plan_id']);
+
+        try {
+            $subscription = $subscriptions->grant(
+                $user,
+                $plan,
+                (int) ($data['days'] ?? $plan->duration_days),
+                array_key_exists('token_quota', $data) ? (int) $data['token_quota'] : null
+            );
+        } catch (\InvalidArgumentException $e) {
+            return response()->json(['message' => $e->getMessage()], 422);
+        }
+
+        return response()->json([
+            'data' => $subscription->toApiArray(),
+            'message' => '套餐已发放',
+        ], 201);
+    }
+
+    public function cancelSubscription(Request $request, User $user, UserSubscription $subscription): JsonResponse
+    {
+        if ((int) $subscription->user_id !== (int) $user->id) {
+            return response()->json(['message' => '订阅不属于该用户'], 422);
+        }
+
+        DB::transaction(function () use ($subscription) {
+            $subscription->forceFill([
+                'status' => 'cancelled',
+                'expires_at' => now(),
+                'superseded_at' => now(),
+            ])->save();
+
+            $subscription->tokenGrants()->update(['remaining' => 0]);
+        });
+
+        return response()->json(['message' => '订阅已取消']);
+    }
+
+    public function extendSubscription(Request $request, User $user, UserSubscription $subscription): JsonResponse
+    {
+        if ((int) $subscription->user_id !== (int) $user->id) {
+            return response()->json(['message' => '订阅不属于该用户'], 422);
+        }
+
+        $data = $request->validate([
+            'days' => ['required', 'integer', 'min:1', 'max:3650'],
+        ]);
+
+        $base = $subscription->expires_at && $subscription->expires_at->isFuture()
+            ? $subscription->expires_at->copy()
+            : now();
+        $subscription->forceFill([
+            'status' => 'active',
+            'expires_at' => $base->addDays((int) $data['days']),
+        ])->save();
+
+        return response()->json([
+            'data' => $subscription->fresh()->toApiArray(),
+            'message' => '订阅已续期',
+        ]);
+    }
+
 }

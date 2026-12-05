@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\RedemptionCode;
 use App\Models\User;
+use App\Services\PointsService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -38,6 +39,7 @@ class CodeController extends Controller
     {
         $data = $request->validate([
             'quota' => ['required', 'integer', 'min:1'],
+            'reward_type' => ['nullable', 'in:balance,points'],
             'count' => ['required', 'integer', 'min:1', 'max:100'],
             'remark' => ['nullable', 'string', 'max:100'],
         ]);
@@ -52,6 +54,7 @@ class CodeController extends Controller
                 RedemptionCode::query()->create([
                     'code' => $code,
                     'quota' => (int) $data['quota'],
+                    'reward_type' => $data['reward_type'] ?? 'balance',
                     'status' => false,
                     'created_by' => $admin->id,
                 ]);
@@ -77,7 +80,7 @@ class CodeController extends Controller
         return response()->json(['message' => '兑换码已删除']);
     }
 
-    public function redeem(Request $request): JsonResponse
+    public function redeem(Request $request, PointsService $points): JsonResponse
     {
         $data = $request->validate([
             'code' => ['required', 'string', 'max:40'],
@@ -102,9 +105,14 @@ class CodeController extends Controller
                 'used_at' => now(),
             ])->save();
 
-            User::query()->whereKey($user->id)->increment('quota', (int) $code->quota);
+            $rewardType = $code->reward_type ?: 'balance';
+            if ($rewardType === 'points') {
+                $points->grant($user, (int) $code->quota, 'redeem', '兑换码 '.$code->code, null);
+            } else {
+                User::query()->whereKey($user->id)->increment('quota', (int) $code->quota);
+            }
 
-            return ['ok' => true, 'quota' => (int) $code->quota];
+            return ['ok' => true, 'quota' => (int) $code->quota, 'reward_type' => $rewardType];
         });
 
         if (! $result['ok']) {
@@ -113,9 +121,15 @@ class CodeController extends Controller
 
         $fresh = $user->fresh();
 
+        $isPoints = ($result['reward_type'] ?? 'balance') === 'points';
+
         return response()->json([
-            'message' => '兑换成功，获得 '.$result['quota'].' 额度',
-            'quota' => $fresh->quota,
+            'message' => $isPoints
+                ? '兑换成功，获得 '.number_format($result['quota']).' 奇点'
+                : '兑换成功，余额增加 '.number_format($result['quota']).' 内部额度',
+            'reward_type' => $result['reward_type'] ?? 'balance',
+            'points' => (int) $fresh->points,
+            'quota' => (int) $fresh->quota,
             'user' => $fresh->toPublicArray(),
         ]);
     }

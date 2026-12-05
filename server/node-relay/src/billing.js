@@ -38,13 +38,32 @@ export class BillingService {
     return Math.round((Number(quota || 0) / Math.max(1, Number(quotaPerUsd || 1))) * 1000000) / 1000000;
   }
 
-  preflightError(token, user) {
+  async availableTokens(userId) {
+    if (!userId) {
+      return 0;
+    }
+
+    const row = await this.db.get(
+      `SELECT COALESCE(SUM(remaining), 0) AS total
+       FROM token_grants
+       WHERE user_id = ? AND remaining > 0
+         AND (starts_at IS NULL OR starts_at <= ?)
+         AND (expires_at IS NULL OR expires_at > ?)`,
+      [userId, nowDb(this.config.timezone), nowDb(this.config.timezone)],
+    );
+
+    return asInt(row?.total, 0);
+  }
+
+  async preflightError(token, user) {
     if (!user) {
       return '账号不存在';
     }
 
-    if (Number(user.quota || 0) <= 0) {
-      return '账户额度不足，请先充值或兑换兑换码';
+    const tokenBalance = await this.availableTokens(user.id);
+
+    if (Number(user.quota || 0) <= 0 && Number(user.points || 0) <= 0 && tokenBalance <= 0) {
+      return '账户余额、套餐余额和奇点均已用完，请先充值、兑换或购买套餐';
     }
 
     if (
@@ -59,24 +78,153 @@ export class BillingService {
     return null;
   }
 
-  async charge(token, user, cost) {
-    const quota = Math.max(0, asInt(cost, 0));
+  /**
+   * 余额 / 套餐余额 / 奇点三钱包扣费。1 奇点 = 1 内部额度。
+   * 余额优先：套餐余额 -> 账户余额 -> 奇点；奇点优先：奇点 -> 套餐余额 -> 账户余额。
+   *
+   * @returns {Promise<{quota_cost:number,quota_charged:number,quota_remaining:number,points_charged:number,points_remaining:number,token_used:number,token_remaining:number,billing_source:string,billing_priority:string}>}
+   */
+  async charge(token, user, cost, _totalTokens = 0) {
+    const quotaCost = Math.max(0, asInt(cost, 0));
 
-    if (quota <= 0) {
-      return;
+    if (quotaCost <= 0) {
+      return {
+        quota_cost: 0,
+        quota_charged: 0,
+        quota_remaining: Number(user?.quota || 0),
+        points_charged: 0,
+        points_remaining: Number(user?.points || 0),
+        token_used: 0,
+        token_remaining: await this.availableTokens(user?.id),
+        billing_source: 'none',
+        billing_priority: user?.billing_priority === 'points' ? 'points' : 'balance',
+      };
     }
 
-    await this.db.transaction(async (tx) => {
+    return this.db.transaction(async (tx) => {
       const now = nowDb(this.config.timezone);
+      const lock = this.db.dialect === 'sqlite' ? '' : ' FOR UPDATE';
+      const fresh = await tx.get(
+        `SELECT id, quota, points, billing_priority FROM users WHERE id = ? LIMIT 1${lock}`,
+        [user.id],
+      );
+
+      if (!fresh) {
+        throw new Error('账号不存在');
+      }
+
+      const priority = fresh.billing_priority === 'points' ? 'points' : 'balance';
+      const availableQuota = Math.max(0, asInt(fresh.quota, 0));
+      const availablePoints = Math.max(0, asInt(fresh.points, 0));
+      const grants = await tx.all(
+        `SELECT id, subscription_id, remaining
+         FROM token_grants
+         WHERE user_id = ? AND remaining > 0
+           AND (starts_at IS NULL OR starts_at <= ?)
+           AND (expires_at IS NULL OR expires_at > ?)
+         ORDER BY expires_at IS NULL, expires_at, id
+         ${lock}`,
+        [fresh.id, now, now],
+      );
+      const availablePlan = grants.reduce((sum, grant) => sum + asInt(grant.remaining, 0), 0);
+
+      let remaining = quotaCost;
+      let planUsed = 0;
+      let quotaCharged = 0;
+      let pointsCharged = 0;
+
+      if (priority === 'points') {
+        pointsCharged = Math.min(availablePoints, remaining);
+        remaining -= pointsCharged;
+        planUsed = Math.min(availablePlan, remaining);
+        remaining -= planUsed;
+        quotaCharged = Math.min(availableQuota, remaining);
+      } else {
+        planUsed = Math.min(availablePlan, remaining);
+        remaining -= planUsed;
+        quotaCharged = Math.min(availableQuota, remaining);
+        remaining -= quotaCharged;
+        pointsCharged = Math.min(availablePoints, remaining);
+      }
+
+      let left = planUsed;
+      let actualPlanUsed = 0;
+      const bySubscription = {};
+
+      for (const grant of grants) {
+        if (left <= 0) break;
+        const take = Math.min(left, asInt(grant.remaining, 0));
+        if (take <= 0) continue;
+
+        const result = await tx.run(
+          'UPDATE token_grants SET remaining = remaining - ?, updated_at = ? WHERE id = ? AND remaining >= ?',
+          [take, now, grant.id, take],
+        );
+        if (!result?.changes) continue;
+
+        left -= take;
+        actualPlanUsed += take;
+        if (grant.subscription_id) {
+          bySubscription[grant.subscription_id] = (bySubscription[grant.subscription_id] || 0) + take;
+        }
+      }
+
+      // 并发下套餐余额可能少扣，缺口优先用账户余额补，再补奇点。
+      if (actualPlanUsed < planUsed) {
+        let short = planUsed - actualPlanUsed;
+        const quotaAdd = Math.min(Math.max(0, availableQuota - quotaCharged), short);
+        quotaCharged += quotaAdd;
+        short -= quotaAdd;
+        pointsCharged += Math.min(Math.max(0, availablePoints - pointsCharged), short);
+        planUsed = actualPlanUsed;
+      }
+
+      quotaCharged = Math.min(quotaCharged, availableQuota);
+      pointsCharged = Math.min(pointsCharged, availablePoints);
 
       await tx.run(
-        'UPDATE users SET quota = quota - ?, used_quota = used_quota + ?, updated_at = ? WHERE id = ?',
-        [quota, quota, now, user.id],
+        `UPDATE users
+         SET quota = ?, points = ?, used_quota = used_quota + ?, points_used = points_used + ?, token_used = token_used + ?, updated_at = ?
+         WHERE id = ?`,
+        [availableQuota - quotaCharged, availablePoints - pointsCharged, quotaCost, pointsCharged, planUsed, now, fresh.id],
       );
       await tx.run(
         'UPDATE tokens SET used_quota = used_quota + ?, updated_at = ? WHERE id = ?',
-        [quota, now, token.id],
+        [quotaCost, now, token.id],
       );
+
+      for (const [subscriptionId, units] of Object.entries(bySubscription)) {
+        await tx.run(
+          'UPDATE user_subscriptions SET token_used = token_used + ? WHERE id = ?',
+          [units, subscriptionId],
+        );
+      }
+
+      if (pointsCharged > 0) {
+        await tx.run(
+          `INSERT INTO point_transactions
+            (user_id, type, amount, balance_after, remark, created_at, updated_at)
+           VALUES (?, 'consume', ?, ?, ?, ?, ?)`,
+          [fresh.id, -pointsCharged, availablePoints - pointsCharged, 'API 调用扣费', now, now],
+        );
+      }
+
+      const sources = [];
+      if (planUsed > 0) sources.push('plan_balance');
+      if (quotaCharged > 0) sources.push('balance');
+      if (pointsCharged > 0) sources.push('points');
+
+      return {
+        quota_cost: quotaCost,
+        quota_charged: quotaCharged,
+        quota_remaining: availableQuota - quotaCharged,
+        points_charged: pointsCharged,
+        points_remaining: availablePoints - pointsCharged,
+        token_used: planUsed,
+        token_remaining: Math.max(0, availablePlan - actualPlanUsed),
+        billing_source: sources.length === 0 ? 'none' : (sources.length === 1 ? sources[0] : 'mixed'),
+        billing_priority: priority,
+      };
     });
   }
 
@@ -86,18 +234,26 @@ export class BillingService {
 
       await this.db.run(
         `INSERT INTO relay_logs
-          (user_id, token_id, channel_id, model, prompt_tokens, completion_tokens, total_tokens,
-           quota, amount, latency_ms, is_stream, is_estimated, status, error, ip, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          (user_id, token_id, channel_id, model, prompt_tokens, context_tokens, cached_tokens,
+           cache_creation_tokens, completion_tokens, total_tokens, quota, quota_charged, token_quota, points_charged, billing_source,
+           amount, latency_ms, is_stream, is_estimated, status, error, ip, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           data.user_id,
           data.token_id,
           data.channel_id ?? null,
           data.model,
           asInt(data.prompt_tokens, 0),
+          asInt(data.context_tokens ?? data.prompt_tokens, 0),
+          asInt(data.cached_tokens, 0),
+          asInt(data.cache_creation_tokens, 0),
           asInt(data.completion_tokens, 0),
           asInt(data.total_tokens, 0),
           asInt(data.quota, 0),
+          asInt(data.quota_charged, 0),
+          asInt(data.token_quota, 0),
+          asInt(data.points_charged, 0),
+          data.billing_source || 'none',
           this.amount(asInt(data.quota, 0), quotaPerUsd),
           asInt(data.latency_ms, 0),
           data.is_stream ? 1 : 0,
@@ -120,9 +276,15 @@ export class BillingService {
       channel_id: null,
       model,
       prompt_tokens: 0,
+      context_tokens: 0,
+      cached_tokens: 0,
+      cache_creation_tokens: 0,
       completion_tokens: 0,
       total_tokens: 0,
       quota: 0,
+      token_quota: 0,
+      points_charged: 0,
+      billing_source: 'none',
       latency_ms: Math.max(0, Math.round(Date.now() - start)),
       is_stream: stream,
       is_estimated: false,

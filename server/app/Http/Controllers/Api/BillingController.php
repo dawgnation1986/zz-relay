@@ -20,12 +20,12 @@ class BillingController extends Controller
             ->where('created_at', '<=', $end);
 
         $total = (clone $base)
-            ->selectRaw('COUNT(*) as requests, COALESCE(SUM(total_tokens),0) as tokens, COALESCE(SUM(quota),0) as quota')
+            ->selectRaw('COUNT(*) as requests, COALESCE(SUM(total_tokens),0) as tokens, COALESCE(SUM(quota),0) as quota, COALESCE(SUM(quota_charged),0) as quota_charged, COALESCE(SUM(token_quota),0) as token_quota, COALESCE(SUM(points_charged),0) as points_charged')
             ->first();
         $success = (clone $base)->where('status', '<', 400)->count();
 
         $seriesRows = (clone $base)
-            ->selectRaw('DATE(created_at) as d, COUNT(*) as requests, COALESCE(SUM(total_tokens),0) as tokens, COALESCE(SUM(quota),0) as quota')
+            ->selectRaw('DATE(created_at) as d, COUNT(*) as requests, COALESCE(SUM(total_tokens),0) as tokens, COALESCE(SUM(quota),0) as quota, COALESCE(SUM(quota_charged),0) as quota_charged, COALESCE(SUM(token_quota),0) as token_quota, COALESCE(SUM(points_charged),0) as points_charged')
             ->groupBy('d')
             ->get()
             ->keyBy('d');
@@ -40,12 +40,15 @@ class BillingController extends Controller
                 'requests' => (int) ($row->requests ?? 0),
                 'tokens' => (int) ($row->tokens ?? 0),
                 'quota' => (int) ($row->quota ?? 0),
+                'quota_charged' => (int) ($row->quota_charged ?? 0),
+                'token_quota' => (int) ($row->token_quota ?? 0),
+                'points_charged' => (int) ($row->points_charged ?? 0),
             ];
             $cursor->addDay();
         }
 
         $models = (clone $base)
-            ->selectRaw('model, COUNT(*) as requests, COALESCE(SUM(total_tokens),0) as tokens, COALESCE(SUM(quota),0) as quota')
+            ->selectRaw('model, COUNT(*) as requests, COALESCE(SUM(total_tokens),0) as tokens, COALESCE(SUM(quota),0) as quota, COALESCE(SUM(quota_charged),0) as quota_charged, COALESCE(SUM(token_quota),0) as token_quota, COALESCE(SUM(points_charged),0) as points_charged')
             ->groupBy('model')
             ->orderByDesc('requests')
             ->limit(50)
@@ -55,6 +58,9 @@ class BillingController extends Controller
                 'requests' => (int) $row->requests,
                 'tokens' => (int) $row->tokens,
                 'quota' => (int) $row->quota,
+                'quota_charged' => (int) $row->quota_charged,
+                'token_quota' => (int) $row->token_quota,
+                'points_charged' => (int) $row->points_charged,
             ]);
 
         $totalRequests = (int) ($total->requests ?? 0);
@@ -67,6 +73,9 @@ class BillingController extends Controller
                     'requests' => $totalRequests,
                     'tokens' => (int) ($total->tokens ?? 0),
                     'quota' => (int) ($total->quota ?? 0),
+                    'quota_charged' => (int) ($total->quota_charged ?? 0),
+                    'token_quota' => (int) ($total->token_quota ?? 0),
+                    'points_charged' => (int) ($total->points_charged ?? 0),
                     'success_rate' => $totalRequests > 0 ? round($success * 100 / $totalRequests, 1) : 100,
                 ],
                 'series' => $series,
@@ -86,7 +95,7 @@ class BillingController extends Controller
             ->latest('id');
 
         $total = (clone $query)
-            ->selectRaw('COUNT(*) as count, COALESCE(SUM(pay_amount),0) as amount, COALESCE(SUM(quota),0) as quota')
+            ->selectRaw("COUNT(*) as count, COALESCE(SUM(pay_amount),0) as amount, COALESCE(SUM(quota),0) as quota, COALESCE(SUM(points_amount),0) as points, SUM(CASE WHEN order_type = 'plan' THEN 1 ELSE 0 END) as plan_count")
             ->first();
 
         $paginator = $query->paginate((int) $request->query('per_page', 20));
@@ -97,6 +106,8 @@ class BillingController extends Controller
                 'count' => (int) ($total->count ?? 0),
                 'amount' => (float) ($total->amount ?? 0),
                 'quota' => (int) ($total->quota ?? 0),
+                'points' => (int) ($total->points ?? 0),
+                'plan_count' => (int) ($total->plan_count ?? 0),
             ],
             'total' => $paginator->total(),
             'page' => $paginator->currentPage(),
@@ -123,7 +134,7 @@ class BillingController extends Controller
         return response()->streamDownload(function () use ($query) {
             $out = fopen('php://output', 'w');
             fwrite($out, "\xEF\xBB\xBF");
-            fputcsv($out, ['时间', '模型', '令牌', '输入 Token', '输出 Token', '总 Token', '消耗额度', '耗时 ms', '状态']);
+            fputcsv($out, ['时间', '模型', '令牌', '输入 Token', '输出 Token', '总 Token', '调用价值', '实扣余额', '实扣套餐余额', '实扣奇点', '耗时 ms', '状态']);
             $query->chunk(300, function ($logs) use ($out) {
                 foreach ($logs as $log) {
                     fputcsv($out, [
@@ -134,6 +145,9 @@ class BillingController extends Controller
                         $log->completion_tokens,
                         $log->total_tokens,
                         $log->quota,
+                        $log->quota_charged,
+                        $log->token_quota,
+                        $log->points_charged,
                         $log->latency_ms,
                         $log->status < 400 ? '成功' : '失败',
                     ]);
@@ -164,7 +178,7 @@ class BillingController extends Controller
                         $order->order_no,
                         $order->currency ?: 'CNY',
                         number_format((float) $order->amount, 2, '.', ''),
-                        number_format((float) ($order->pay_amount ?: $order->amount), 2, '.', ''),
+                        number_format($order->payableAmount(), 2, '.', ''),
                         $order->quota,
                         ['alipay' => '支付宝', 'wxpay' => '微信支付', 'qqpay' => 'QQ 钱包', 'bank' => '网银'][$order->pay_type] ?? $order->pay_type,
                         $order->created_at?->toDateTimeString(),

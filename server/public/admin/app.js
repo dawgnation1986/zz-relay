@@ -7,7 +7,7 @@
     const state = reactive({
         token: localStorage.getItem('zz_token') || '',
         user: null,
-        siteName: '奇点',
+        siteName: 'ZZ 中转站',
         announcement: '',
         registrationEnabled: true,
         oauthProviders: { github: false, google: false },
@@ -151,6 +151,15 @@
         return formatAmount('¥', usdValue * (state.usdCnyRate || 7.2));
     }
 
+    // 账户余额、套餐余额按“每元多少内部额度”换算，不能沿用 Token 的 USD 汇率。
+    function balanceMoney(quota) {
+        const cnyValue = Number(quota || 0) / (state.quotaPerCny || 70000);
+        if (state.displayCurrency === 'USD') {
+            return formatAmount('$', cnyValue / (state.usdCnyRate || 7.2));
+        }
+        return formatAmount('¥', cnyValue);
+    }
+
     /**
      * 人民币计价的金额（套餐、利润、实收）按当前显示币种换算。
      */
@@ -216,19 +225,49 @@
         return value || '-';
     }
 
+    // 上游或代理可能把 JSON 再包一层字符串，直接展示会出现 {\"error\":{\"message\":...}}。
+    // 这里递归拆开 JSON 字符串，只把真正可读的 message 交给界面。
+    function readableError(value) {
+        let text = value == null ? '' : String(value).trim();
+        for (let i = 0; i < 3; i++) {
+            if (!text || (text[0] !== '{' && text[0] !== '[')) break;
+            try {
+                const parsed = JSON.parse(text);
+                if (typeof parsed === 'string') {
+                    text = parsed;
+                    continue;
+                }
+                if (parsed && typeof parsed === 'object') {
+                    const next = parsed.error && parsed.error.message
+                        ? parsed.error.message
+                        : (parsed.message || (typeof parsed.error === 'string' ? parsed.error : ''));
+                    if (!next) break;
+                    text = String(next);
+                    continue;
+                }
+            } catch (e) {
+                break;
+            }
+        }
+        return text;
+    }
+
     function errMsg(error, fallback) {
         const data = error && error.response ? error.response.data : null;
         if (data && data.errors) {
             const first = Object.values(data.errors)[0];
-            return Array.isArray(first) ? first[0] : String(first);
+            return readableError(Array.isArray(first) ? first[0] : first);
         }
         if (data && data.message) {
-            return data.message;
+            return readableError(data.message);
         }
         if (data && data.error && data.error.message) {
-            return data.error.message;
+            return readableError(data.error.message);
         }
-        return (error && error.message) || fallback || '操作失败';
+        if (typeof data === 'string') {
+            return readableError(data);
+        }
+        return readableError((error && error.message) || fallback || '操作失败');
     }
 
     // Clipboard API 只在 HTTPS / localhost 等安全上下文可用；HTTP 内网域名走 execCommand 回退。
@@ -274,7 +313,7 @@
         }
     }
 
-    const common = () => ({ state, fmt, usd, cny, moneyFromUsd, moneyFromCny, amountFromCny, currencySymbol, costToDisplay, moneyFromCost, setDisplayCurrency, applyPricingMode, dt, copyText, errMsg, go, siteMode });
+    const common = () => ({ state, fmt, usd, cny, moneyFromUsd, moneyFromCny, balanceMoney, amountFromCny, currencySymbol, costToDisplay, moneyFromCost, setDisplayCurrency, applyPricingMode, dt, copyText, errMsg, go, siteMode });
 
     /* ================= 登录 ================= */
 
@@ -393,7 +432,7 @@
             <div class="login-shell">
                 <aside class="login-aside">
                     <a class="login-brand" href="/">
-                        <span class="brand-mark">奇</span>
+                        <span class="brand-mark">Z</span>
                         <span class="login-brand-text"><strong>{{ state.siteName }}</strong><small>AI API Relay</small></span>
                     </a>
 
@@ -585,12 +624,37 @@
             <div class="welcome" v-else>
                 <div class="welcome-copy">
                     <h2>你好，{{ state.user.username }}</h2>
-                    <p>账户余额 <b>{{ usd(state.user.quota) }}</b>，{{ data.token_count ? '当前有 ' + fmt(data.token_count) + ' 个令牌，可直接调用。' : '创建令牌后即可开始调用。' }}</p>
+                    <p>账户余额 <b>{{ balanceMoney(state.user ? state.user.balance : 0) }}</b>，奇点 <b>{{ fmt(state.user ? state.user.points : 0) }}</b>，{{ data.token_count ? '当前有 ' + fmt(data.token_count) + ' 个令牌，可直接调用。' : '创建令牌后即可开始调用。' }}</p>
                 </div>
                 <div class="welcome-actions">
                     <el-button type="primary" @click="go('/tokens')">创建令牌</el-button>
-                    <el-button plain @click="go('/redeem')">兑换额度</el-button>
+                    <el-button plain @click="go('/recharge')">充值 / 兑换奇点</el-button>
                     <el-button plain @click="go('/docs')">接入文档</el-button>
+                </div>
+            </div>
+
+            <div class="wallet-flow" v-if="!adminView">
+                <div class="wallet-flow-head">
+                    <div>
+                        <b>扣费顺序</b>
+                        <small>每次调用按当前顺序扣费；余额可充值和后台调整，奇点只能单向兑换。</small>
+                    </div>
+                    <el-button size="small" plain @click="go('/plans')">调整顺序</el-button>
+                </div>
+                <div class="wallet-flow-steps">
+                    <div v-for="(step, index) in billingSteps" :key="step.key" class="wallet-flow-step">
+                        <span class="wallet-flow-num">{{ index + 1 }}</span>
+                        <div>
+                            <b>{{ step.label }}</b>
+                            <small>{{ step.desc }}</small>
+                        </div>
+                    </div>
+                </div>
+                <div class="wallet-flow-note">
+                    当前选择：<b>{{ priority === 'points' ? '奇点优先' : '余额优先' }}</b>。
+                    <span v-if="priority === 'points'">先扣奇点，不足再扣套餐余额、账户余额。</span>
+                    <span v-else>先扣套餐余额，再扣账户余额，最后扣奇点。</span>
+                    余额可以兑换奇点，奇点不能换回余额。
                 </div>
             </div>
 
@@ -703,12 +767,12 @@
                     </div>
                     <div class="quick-step" @click="go('/users')">
                         <span class="qs-num">3</span>
-                        <div class="qs-text"><b>用户与额度</b><small>创建账号、调整余额与状态</small></div>
+                        <div class="qs-text"><b>用户与奇点</b><small>创建账号、调整余额与状态</small></div>
                         <el-icon><ArrowRight /></el-icon>
                     </div>
                     <div class="quick-step" @click="go('/settings')">
                         <span class="qs-num">4</span>
-                        <div class="qs-text"><b>站点设置</b><small>站点名称、注册开关与额度换算</small></div>
+                        <div class="qs-text"><b>站点设置</b><small>站点名称、注册开关与奇点换算</small></div>
                         <el-icon><ArrowRight /></el-icon>
                     </div>
                 </div>
@@ -716,7 +780,7 @@
 
             <div class="panel-grid">
                 <div class="panel">
-                    <div class="panel-title"><span>近 7 天用量</span><span class="muted">请求数 / 额度</span></div>
+                    <div class="panel-title"><span>近 7 天用量</span><span class="muted">请求数 / 调用价值</span></div>
                     <div ref="chartEl" class="chart"></div>
                 </div>
                 <div class="panel">
@@ -724,8 +788,8 @@
                     <el-table :data="data.models" size="small" empty-text="暂无数据">
                         <el-table-column prop="model" label="模型" min-width="140" show-overflow-tooltip />
                         <el-table-column prop="requests" label="请求" width="80" align="right" />
-                        <el-table-column label="消耗" width="110" align="right">
-                            <template #default="{ row }">{{ usd(row.quota) }}</template>
+                        <el-table-column label="调用价值" width="120" align="right">
+                            <template #default="{ row }">{{ balanceMoney(row.quota) }}</template>
                         </el-table-column>
                     </el-table>
                 </div>
@@ -797,11 +861,19 @@
                     <el-table-column v-if="adminView" prop="username" label="用户" width="110" />
                     <el-table-column prop="model" label="模型" min-width="150" show-overflow-tooltip />
                     <el-table-column v-if="adminView" prop="channel_name" label="渠道" width="120" show-overflow-tooltip />
-                    <el-table-column label="Token" width="130" align="right">
+                    <el-table-column label="模型 Token" width="130" align="right">
                         <template #default="{ row }">{{ fmt(row.prompt_tokens) }} / {{ fmt(row.completion_tokens) }}</template>
                     </el-table-column>
-                    <el-table-column label="消耗" width="100" align="right">
-                        <template #default="{ row }">{{ usd(row.quota) }}</template>
+                    <el-table-column label="调用价值" width="110" align="right">
+                        <template #default="{ row }">{{ balanceMoney(row.quota) }}</template>
+                    </el-table-column>
+                    <el-table-column label="实扣" width="130" align="right">
+                        <template #default="{ row }">
+                            <span v-if="row.quota_charged">{{ balanceMoney(row.quota_charged) }}</span>
+                            <span v-else-if="row.token_quota">{{ fmt(row.token_quota) }} 套餐</span>
+                            <span v-else-if="row.points_charged">{{ fmt(row.points_charged) }} 奇点</span>
+                            <span v-else class="muted">未扣费</span>
+                        </template>
                     </el-table-column>
                     <el-table-column label="耗时" width="90" align="right">
                         <template #default="{ row }">{{ row.latency_ms }}ms</template>
@@ -879,6 +951,19 @@
                 return { pending: 'warning', paid: 'primary', delivered: 'success', closed: 'info' }[value] || 'info';
             }
 
+            const priority = computed(() => (state.user && state.user.billing_priority === 'points') ? 'points' : 'balance');
+            const billingSteps = computed(() => priority.value === 'points'
+                ? [
+                    { key: 'points', label: '奇点', desc: '优先扣除，1 奇点抵 1 内部额度' },
+                    { key: 'plan', label: '套餐余额', desc: '奇点不足时扣套餐发放的余额' },
+                    { key: 'balance', label: '账户余额', desc: '最后扣账户余额' },
+                ]
+                : [
+                    { key: 'plan', label: '套餐余额', desc: '优先扣会过期的套餐余额' },
+                    { key: 'balance', label: '账户余额', desc: '套餐余额不足时扣账户余额' },
+                    { key: 'points', label: '奇点', desc: '余额不足时最后扣奇点' },
+                ]);
+
             const cards = computed(() => {
                 if (adminView.value) {
                     return [
@@ -886,7 +971,7 @@
                         { label: '启用渠道', value: fmt(data.channel_count), sub: '当前可用上游', icon: 'Connection' },
                         { label: 'API 总余额', value: data.balance_summary && data.balance_summary.known_count ? balanceText(data.balance_summary.total, data.balance_summary.currency) : '未填写', sub: data.balance_summary && data.balance_summary.known_count ? ('低余额 ' + fmt(data.balance_summary.low_count) + ' / 已过期 ' + fmt(data.balance_summary.expired_count) + ' · 点击查看') : '尚未填写渠道余额 · 点击去填写', icon: 'Wallet', to: '/balances' },
                         { label: '今日请求', value: fmt(data.today.requests), sub: '今日 Token ' + fmt(data.today.tokens), icon: 'DataLine' },
-                        { label: '今日消耗', value: usd(data.today.quota), sub: '累计 ' + usd(data.total_quota), icon: 'Wallet' },
+                        { label: '今日实际扣费', value: balanceMoney(Number(data.today.quota_charged || 0) + Number(data.today.token_quota || 0) + Number(data.today.points_charged || 0)), sub: '调用价值 ' + balanceMoney(data.today.quota) + ' · 余额 ' + balanceMoney(data.today.quota_charged) + ' · 套餐 ' + fmt(data.today.token_quota || 0) + ' · 奇点 ' + fmt(data.today.points_charged || 0), icon: 'Wallet' },
                         { label: '今日收入', value: moneyFromCny(Number(data.today_revenue || 0)), sub: '已到账 ' + fmt(data.today_orders) + ' 笔', icon: 'Coin' },
                         { label: '待处理订单', value: fmt(data.pending_orders), sub: '待支付充值订单', icon: 'Ticket' },
                         { label: '调用成功率', value: Number(data.success_rate || 0).toFixed(1) + '%', sub: '近 7 天', icon: 'CircleCheck' },
@@ -901,11 +986,14 @@
                 const planExpires = subscription.expires_at ? String(subscription.expires_at).slice(0, 10) : '';
                 const planSub = planActive
                     ? (subscription.expiring ? '将在 ' + subscription.days_left + ' 天后到期' : '剩余 ' + subscription.days_left + ' 天 · ' + planExpires + ' 到期')
-                    : '购买套餐后余额立即到账';
+                    : '购买套餐后发放套餐余额';
+                const today = data.today || {};
                 return [
-                    { label: '账户余额', value: state.user ? usd(state.user.quota) : '-', sub: '可用余额 ' + fmt(state.user ? state.user.quota : 0) + ' · 调用直接扣', icon: 'Wallet' },
-                    { label: '今日请求', value: fmt(data.today.requests), sub: '今日模型 Token ' + fmt(data.today.tokens), icon: 'DataLine' },
-                    { label: '今日消耗', value: usd(data.today.quota), sub: '累计消耗 ' + usd(data.total_quota), icon: 'Coin' },
+                    { label: '账户余额', value: balanceMoney(state.user ? state.user.balance : 0), sub: '可充值 CNY / USD，后台可按币种调整', icon: 'Wallet', to: '/recharge' },
+                    { label: '奇点余额', value: state.user ? fmt(state.user.points) : '-', sub: '可用于奇点优先扣费，可购买或兑换，不能换回余额', icon: 'Coin', to: '/recharge' },
+                    { label: '套餐余额', value: state.user ? fmt(state.user.plan_balance) : '-', sub: planActive ? '当前套餐发放 · 到期失效' : '购买套餐后发放', icon: 'Present', to: '/plans' },
+                    { label: '今日实际扣费', value: balanceMoney(Number(today.quota_charged || 0) + Number(today.token_quota || 0) + Number(today.points_charged || 0)), sub: '调用价值 ' + balanceMoney(today.quota) + ' · 余额 ' + balanceMoney(today.quota_charged) + ' · 套餐 ' + fmt(today.token_quota) + ' · 奇点 ' + fmt(today.points_charged), icon: 'Coin' },
+                    { label: '今日请求', value: fmt(today.requests), sub: '模型 Token ' + fmt(today.tokens), icon: 'DataLine' },
                     { label: '当前套餐', value: planActive ? (subscription.plan_name || '-') : '未订阅', sub: planSub, icon: 'Present', to: '/plans', theme: planActive ? (subscription.card_theme || 'white') : 'white', effect: planActive ? (subscription.card_effect || 'none') : 'none' },
                 ];
             });
@@ -947,7 +1035,7 @@
                 }
                 chart.setOption({
                     tooltip: { trigger: 'axis' },
-                    legend: { data: ['请求数', '消耗额度'], right: 0, top: 0 },
+                    legend: { data: ['请求数', '调用价值'], right: 0, top: 0 },
                     grid: { left: 42, right: 32, top: 42, bottom: 28 },
                     xAxis: {
                         type: 'category',
@@ -968,7 +1056,7 @@
                             data: data.series.map((item) => item.requests),
                         },
                         {
-                            name: '消耗额度',
+                            name: '调用价值',
                             type: 'line',
                             yAxisIndex: 1,
                             smooth: true,
@@ -1014,7 +1102,7 @@
                 }
             });
 
-            return { ...common(), loading, data, cards, isAdmin, adminView, baseUrl, webBaseUrl, isNodeEdition, balanceText, paymentStatusText, paymentStatusType, healthGradeType, healthLevelType, metricColor, chartEl, load, pendingVisible, pendingItems, onCard, pendingTypeLabel, pendingTypeTag, openPendingItem };
+            return { ...common(), loading, data, cards, priority, billingSteps, isAdmin, adminView, baseUrl, webBaseUrl, isNodeEdition, balanceText, paymentStatusText, paymentStatusType, healthGradeType, healthLevelType, metricColor, chartEl, load, pendingVisible, pendingItems, onCard, pendingTypeLabel, pendingTypeTag, openPendingItem };
         },
     };
 
@@ -1671,7 +1759,7 @@
                             </div>
                         </template>
                     </el-table-column>
-                    <el-table-column label="已用 / 上限" width="150" align="right">
+                    <el-table-column label="已用 / 额度上限" width="150" align="right">
                         <template #default="{ row }">
                             <span v-if="row.unlimited">{{ fmt(row.used_quota) }} / 不限</span>
                             <span v-else>{{ fmt(row.used_quota) }} / {{ fmt(row.quota_limit) }}</span>
@@ -1702,12 +1790,12 @@
                     <el-form-item label="名称" required>
                         <el-input v-model="form.name" placeholder="例如：生产环境" />
                     </el-form-item>
-                    <el-form-item label="无限额度">
+                    <el-form-item label="不限额度">
                         <el-switch v-model="form.unlimited" />
                     </el-form-item>
                     <el-form-item v-if="!form.unlimited" label="额度上限">
                         <el-input-number v-model="form.quota_limit" :min="0" :step="10000" style="width: 100%" />
-                        <div class="hint">约 {{ usd(form.quota_limit) }}，按消耗扣减</div>
+                        <div class="hint">达到上限后该令牌停止调用</div>
                     </el-form-item>
                     <el-form-item label="限流（0 不限）">
                         <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
@@ -1872,6 +1960,31 @@
                     <el-button :loading="refreshing" @click="refresh">刷新上游余额</el-button>
                     <el-button @click="openSettings">预警设置</el-button>
                     <el-button type="primary" @click="checkNow">立即检查并发送</el-button>
+                </div>
+            </div>
+
+            <div class="wallet-flow" v-if="!adminView">
+                <div class="wallet-flow-head">
+                    <div>
+                        <b>扣费顺序</b>
+                        <small>每次调用按当前顺序扣费；余额可充值和后台调整，奇点只能单向兑换。</small>
+                    </div>
+                    <el-button size="small" plain @click="go('/plans')">调整顺序</el-button>
+                </div>
+                <div class="wallet-flow-steps">
+                    <div v-for="(step, index) in billingSteps" :key="step.key" class="wallet-flow-step">
+                        <span class="wallet-flow-num">{{ index + 1 }}</span>
+                        <div>
+                            <b>{{ step.label }}</b>
+                            <small>{{ step.desc }}</small>
+                        </div>
+                    </div>
+                </div>
+                <div class="wallet-flow-note">
+                    当前选择：<b>{{ priority === 'points' ? '奇点优先' : '余额优先' }}</b>。
+                    <span v-if="priority === 'points'">先扣奇点，不足再扣套餐余额、账户余额。</span>
+                    <span v-else>先扣套餐余额，再扣账户余额，最后扣奇点。</span>
+                    余额可以兑换奇点，奇点不能换回余额。
                 </div>
             </div>
 
@@ -2210,11 +2323,14 @@
                     <el-table-column label="分组" width="100">
                         <template #default="{ row }">{{ row.group || 'default' }}</template>
                     </el-table-column>
-                    <el-table-column label="余额" width="120" align="right">
-                        <template #default="{ row }">{{ usd(row.quota) }}</template>
+                    <el-table-column label="账户余额" width="120" align="right">
+                        <template #default="{ row }">{{ balanceMoney(row.quota) }}</template>
                     </el-table-column>
-                    <el-table-column label="已用" width="120" align="right">
-                        <template #default="{ row }">{{ usd(row.used_quota) }}</template>
+                    <el-table-column label="奇点" width="100" align="right">
+                        <template #default="{ row }">{{ fmt(row.points) }}</template>
+                    </el-table-column>
+                    <el-table-column label="套餐余额" width="110" align="right">
+                        <template #default="{ row }">{{ fmt(row.plan_balance) }}</template>
                     </el-table-column>
                     <el-table-column prop="tokens_count" label="令牌" width="70" align="center" />
                     <el-table-column label="状态" width="80" align="center">
@@ -2223,10 +2339,11 @@
                         </template>
                     </el-table-column>
                     <el-table-column prop="created_at" label="注册时间" width="165" />
-                    <el-table-column label="操作" width="270" fixed="right">
+                    <el-table-column label="操作" width="330" fixed="right">
                         <template #default="{ row }">
                             <el-button link type="primary" @click="openDetail(row)">详情</el-button>
-                            <el-button link type="primary" @click="openQuota(row)">调额度</el-button>
+                            <el-button link type="primary" @click="openBalance(row)">调余额</el-button>
+                            <el-button link type="primary" @click="openPoints(row)">调奇点</el-button>
                             <el-button link type="primary" @click="openEdit(row)">编辑</el-button>
                             <el-button link type="danger" @click="remove(row)">删除</el-button>
                         </template>
@@ -2252,7 +2369,10 @@
                             </div>
                         </div>
                         <div class="detail-actions">
-                            <el-button @click="openQuota(detail)">调整余额</el-button>
+                            <el-button @click="openBalance(detail)">调整余额</el-button>
+                            <el-button @click="openPoints(detail)">调整奇点</el-button>
+                            <el-button @click="openGrant(detail)">发放套餐</el-button>
+                            <el-button @click="openPassword(detail)">重置密码</el-button>
                             <el-button :type="detail.status ? 'danger' : 'success'" plain @click="toggleDetailStatus">{{ detail.status ? '封禁账户' : '解封账户' }}</el-button>
                             <el-button @click="editFromDetail">编辑资料</el-button>
                             <el-button type="danger" plain @click="removeFromDetail">删除账户</el-button>
@@ -2264,9 +2384,25 @@
                         <div class="stat-card">
                             <div class="stat-icon"><el-icon><Wallet /></el-icon></div>
                             <div class="stat-main">
-                                <div class="label">当前余额</div>
-                                <div class="value">{{ usd(detail.quota) }}</div>
-                                <div class="sub">已用 {{ usd(detail.used_quota) }}</div>
+                                <div class="label">账户余额</div>
+                                <div class="value">{{ balanceMoney(detail.quota) }}</div>
+                                <div class="sub">累计调用价值 {{ balanceMoney(detail.used_quota) }}</div>
+                            </div>
+                        </div>
+                        <div class="stat-card">
+                            <div class="stat-icon"><el-icon><Coin /></el-icon></div>
+                            <div class="stat-main">
+                                <div class="label">奇点余额</div>
+                                <div class="value">{{ fmt(detail.points) }}</div>
+                                <div class="sub">已用 {{ fmt(detail.points_used) }} 奇点 · 只能单向兑换</div>
+                            </div>
+                        </div>
+                        <div class="stat-card">
+                            <div class="stat-icon"><el-icon><Present /></el-icon></div>
+                            <div class="stat-main">
+                                <div class="label">套餐余额</div>
+                                <div class="value">{{ fmt(detail.plan_balance) }}</div>
+                                <div class="sub">当前订阅发放，到期失效</div>
                             </div>
                         </div>
                         <div class="stat-card">
@@ -2274,29 +2410,13 @@
                             <div class="stat-main">
                                 <div class="label">累计请求</div>
                                 <div class="value">{{ fmt(detail.stats && detail.stats.total_requests) }}</div>
-                                <div class="sub">累计 Token {{ fmt(detail.stats && detail.stats.total_tokens) }}</div>
-                            </div>
-                        </div>
-                        <div class="stat-card">
-                            <div class="stat-icon"><el-icon><Coin /></el-icon></div>
-                            <div class="stat-main">
-                                <div class="label">累计消耗</div>
-                                <div class="value">{{ usd(detail.stats && detail.stats.total_quota) }}</div>
-                                <div class="sub">今日 {{ usd(detail.stats && detail.stats.today && detail.stats.today.quota) }}</div>
-                            </div>
-                        </div>
-                        <div class="stat-card">
-                            <div class="stat-icon"><el-icon><Key /></el-icon></div>
-                            <div class="stat-main">
-                                <div class="label">令牌数量</div>
-                                <div class="value">{{ fmt(detail.stats && detail.stats.token_count) }}</div>
-                                <div class="sub">充值订单 {{ fmt(detail.stats && detail.stats.orders && detail.stats.orders.count) }} 笔</div>
+                                <div class="sub">模型 Token {{ fmt(detail.stats && detail.stats.total_tokens) }} · 令牌 {{ fmt(detail.stats && detail.stats.token_count) }}</div>
                             </div>
                         </div>
                     </div>
 
                     <div class="panel">
-                        <div class="panel-title"><span>近 7 天调用</span><span class="muted">请求数 / 消耗额度</span></div>
+                        <div class="panel-title"><span>近 7 天调用</span><span class="muted">请求数 / 调用价值</span></div>
                         <div ref="detailChartEl" class="chart" style="height: 220px"></div>
                     </div>
 
@@ -2306,11 +2426,19 @@
                             <el-table-column prop="created_at" label="时间" width="165" />
                             <el-table-column prop="model" label="模型" min-width="150" show-overflow-tooltip />
                             <el-table-column prop="channel_name" label="渠道" width="120" show-overflow-tooltip />
-                            <el-table-column label="Token" width="120" align="right">
+                            <el-table-column label="模型 Token" width="120" align="right">
                                 <template #default="{ row }">{{ fmt(row.prompt_tokens) }} / {{ fmt(row.completion_tokens) }}</template>
                             </el-table-column>
-                            <el-table-column label="消耗" width="100" align="right">
-                                <template #default="{ row }">{{ usd(row.quota) }}</template>
+                            <el-table-column label="调用价值" width="110" align="right">
+                                <template #default="{ row }">{{ balanceMoney(row.quota) }}</template>
+                            </el-table-column>
+                            <el-table-column label="实扣" width="130" align="right">
+                                <template #default="{ row }">
+                                    <span v-if="row.quota_charged">{{ balanceMoney(row.quota_charged) }}</span>
+                                    <span v-if="row.token_quota" class="muted"> · {{ fmt(row.token_quota) }} 套餐</span>
+                                    <span v-if="row.points_charged" class="muted"> · {{ fmt(row.points_charged) }} 奇点</span>
+                                    <span v-if="!row.quota_charged && !row.token_quota && !row.points_charged" class="muted">未扣费</span>
+                                </template>
                             </el-table-column>
                             <el-table-column label="状态" width="80" align="center">
                                 <template #default="{ row }"><el-tag :type="row.status < 400 ? 'success' : 'danger'" size="small">{{ row.status }}</el-tag></template>
@@ -2323,11 +2451,11 @@
                         <el-table :data="detail.tokens || []" size="small" empty-text="该用户还没有令牌">
                             <el-table-column prop="name" label="名称" min-width="140" />
                             <el-table-column prop="key" label="Key" min-width="170" show-overflow-tooltip />
-                            <el-table-column label="额度" width="120" align="right">
-                                <template #default="{ row }">{{ row.unlimited ? '无限制' : usd(row.quota_limit) }}</template>
+                            <el-table-column label="额度上限" width="120" align="right">
+                                <template #default="{ row }">{{ row.unlimited ? '无限制' : fmt(row.quota_limit) }}</template>
                             </el-table-column>
-                            <el-table-column label="已用" width="110" align="right">
-                                <template #default="{ row }">{{ usd(row.used_quota) }}</template>
+                            <el-table-column label="已用调用价值" width="130" align="right">
+                                <template #default="{ row }">{{ balanceMoney(row.used_quota) }}</template>
                             </el-table-column>
                             <el-table-column label="状态" width="80" align="center">
                                 <template #default="{ row }"><el-tag :type="row.status ? 'success' : 'info'" size="small">{{ row.status ? '启用' : '停用' }}</el-tag></template>
@@ -2337,14 +2465,43 @@
                     </div>
 
                     <div class="panel">
-                        <div class="panel-title"><span>充值订单</span><span class="muted">最近 20 笔，累计 ¥{{ Number(detail.stats && detail.stats.orders && detail.stats.orders.amount || 0).toFixed(2) }}</span></div>
+                        <div class="panel-title"><span>订阅套餐</span><span class="muted">可取消或续期</span></div>
+                        <el-table :data="detail.subscriptions || []" size="small" empty-text="该用户还没有订阅记录">
+                            <el-table-column prop="plan_name" label="套餐" min-width="120" />
+                            <el-table-column label="状态" width="90"><template #default="{ row }"><el-tag size="small" :type="row.active ? 'success' : 'info'">{{ row.active ? '生效中' : (row.status === 'cancelled' ? '已取消' : '已结束') }}</el-tag></template></el-table-column>
+                            <el-table-column label="到期" width="170"><template #default="{ row }">{{ dt(row.expires_at) }}</template></el-table-column>
+                            <el-table-column label="套餐余额" width="110" align="right"><template #default="{ row }">{{ fmt(row.token_remaining) }}</template></el-table-column>
+                            <el-table-column label="操作" width="150"><template #default="{ row }"><el-button link type="primary" @click="extendSub(row)">续期</el-button><el-button link type="danger" @click="cancelSub(row)">取消</el-button></template></el-table-column>
+                        </el-table>
+                    </div>
+
+                    <div class="panel">
+                        <div class="panel-title"><span>奇点流水</span><span class="muted">最近 30 条</span></div>
+                        <el-table :data="detail.point_transactions || []" size="small" empty-text="暂无奇点流水">
+                            <el-table-column prop="created_at" label="时间" width="165" />
+                            <el-table-column label="变动" width="110" align="right"><template #default="{ row }"><span :class="row.amount >= 0 ? 'text-success' : 'text-danger'">{{ row.amount >= 0 ? '+' : '' }}{{ fmt(row.amount) }}</span></template></el-table-column>
+                            <el-table-column prop="balance_after" label="变动后" width="110" align="right"><template #default="{ row }">{{ fmt(row.balance_after) }}</template></el-table-column>
+                            <el-table-column prop="source_label" label="来源" width="110" />
+                            <el-table-column prop="remark" label="备注" min-width="160" show-overflow-tooltip />
+                        </el-table>
+                    </div>
+
+                    <div class="panel">
+                        <div class="panel-title"><span>充值订单</span><span class="muted">最近 20 笔，订单金额合计 ¥{{ Number(detail.stats && detail.stats.orders && detail.stats.orders.amount || 0).toFixed(2) }}</span></div>
                         <el-table :data="detail.orders || []" size="small" empty-text="暂无充值订单">
                             <el-table-column prop="order_no" label="订单号" min-width="170" show-overflow-tooltip />
                             <el-table-column label="金额" width="90" align="right">
                                 <template #default="{ row }">{{ (row.currency === 'USD' ? '$' : '¥') + Number(row.amount).toFixed(2) }}</template>
                             </el-table-column>
-                            <el-table-column label="到账额度" width="110" align="right">
-                                <template #default="{ row }">{{ usd(row.quota) }}</template>
+                            <el-table-column label="类型 / 到账" width="180" align="right">
+                                <template #default="{ row }">
+                                    <el-tag v-if="row.order_type === 'plan'" size="small" type="warning">套餐</el-tag>
+                                    <el-tag v-else-if="row.order_type === 'points'" size="small" type="success">奇点</el-tag>
+                                    <el-tag v-else size="small">余额</el-tag>
+                                    <span v-if="row.order_type === 'plan'"> {{ row.plan_name || '套餐' }} · {{ fmt(row.token_quota) }} 套餐余额</span>
+                                    <span v-else-if="row.order_type === 'points'"> {{ fmt(row.points_amount) }} 奇点</span>
+                                    <span v-else> {{ balanceMoney(row.quota) }}</span>
+                                </template>
                             </el-table-column>
                             <el-table-column label="状态" width="90">
                                 <template #default="{ row }"><el-tag :type="orderStatusType(row.status)" size="small">{{ orderStatusText(row.status) }}</el-tag></template>
@@ -2375,9 +2532,20 @@
                     <el-form-item label="用户分组">
                         <el-input v-model="form.group" placeholder="default，可自定义如 vip / team" />
                     </el-form-item>
-                    <el-form-item label="余额额度">
-                        <el-input-number v-model="form.quota" :min="0" :step="500000" style="width: 100%" />
-                        <div class="hint">约 {{ usd(form.quota) }}</div>
+                    <el-form-item label="账户余额">
+                        <el-input-number v-model="form.balance_cny" :min="0" :step="10" style="width: 100%" />
+                        <div class="hint">按人民币元填写，保存时换算为账户余额；后台调整请用列表里的「调余额」</div>
+                    </el-form-item>
+                    <el-form-item label="奇点">
+                        <el-input-number v-model="form.points" :min="0" :step="100" style="width: 100%" />
+                        <div class="hint">奇点只能通过购买、兑换码或后台调整获得</div>
+                    </el-form-item>
+                    <el-form-item label="扣费顺序">
+                        <el-select v-model="form.billing_priority" style="width: 100%">
+                            <el-option label="余额优先" value="balance" />
+                            <el-option label="奇点优先" value="points" />
+                        </el-select>
+                        <div class="hint">余额优先：套餐余额 → 账户余额 → 奇点；奇点优先：奇点 → 套餐余额 → 账户余额</div>
                     </el-form-item>
                     <el-form-item label="状态">
                         <el-switch v-model="form.status" />
@@ -2389,19 +2557,82 @@
                 </template>
             </el-dialog>
 
-            <el-dialog v-model="quotaDialog" title="调整额度" width="440px">
-                <el-form label-width="88px">
+            <el-dialog v-model="balanceDialog" title="调整账户余额" width="460px">
+                <el-form label-width="92px">
                     <el-form-item label="用户">
-                        <span>{{ quotaUser.username }}（当前 {{ usd(quotaUser.quota) }}）</span>
+                        <span>{{ balanceUser.username }}（当前 {{ balanceMoney(balanceUser.quota) }}）</span>
                     </el-form-item>
-                    <el-form-item label="变动额度">
-                        <el-input-number v-model="quotaDelta" :step="500000" style="width: 100%" />
-                        <div class="hint">正数为增加，负数为扣减，约 {{ usd(quotaDelta) }}</div>
+                    <el-form-item label="币种">
+                        <el-radio-group v-model="balanceForm.currency">
+                            <el-radio-button label="CNY">CNY 人民币</el-radio-button>
+                            <el-radio-button label="USD">USD 美元</el-radio-button>
+                        </el-radio-group>
+                    </el-form-item>
+                    <el-form-item label="变动金额">
+                        <el-input-number v-model="balanceForm.amount" :min="-1000000" :max="1000000" :precision="2" :step="10" style="width: 100%" />
+                        <div class="hint">按所选币种填写，正数为增加，负数为扣减；保存后直接改变账户余额。</div>
+                    </el-form-item>
+                    <el-form-item label="备注">
+                        <el-input v-model="balanceForm.remark" maxlength="100" placeholder="可选，例如活动补偿" />
                     </el-form-item>
                 </el-form>
                 <template #footer>
-                    <el-button @click="quotaDialog = false">取消</el-button>
-                    <el-button type="primary" :loading="saving" @click="saveQuota">确认调整</el-button>
+                    <el-button @click="balanceDialog = false">取消</el-button>
+                    <el-button type="primary" :loading="saving" @click="saveBalance">确认调整</el-button>
+                </template>
+            </el-dialog>
+
+            <el-dialog v-model="pointsDialog" title="调整奇点" width="440px">
+                <el-form label-width="88px">
+                    <el-form-item label="用户">
+                        <span>{{ pointsUser.username }}（当前 {{ fmt(pointsUser.points) }} 奇点）</span>
+                    </el-form-item>
+                    <el-form-item label="变动奇点">
+                        <el-input-number v-model="pointsDelta" :step="100" style="width: 100%" />
+                        <div class="hint">正数为增加，负数为扣减；奇点不能换成余额。</div>
+                    </el-form-item>
+                    <el-form-item label="备注">
+                        <el-input v-model="pointsRemark" maxlength="100" placeholder="可选" />
+                    </el-form-item>
+                </el-form>
+                <template #footer>
+                    <el-button @click="pointsDialog = false">取消</el-button>
+                    <el-button type="primary" :loading="saving" @click="savePoints">确认调整</el-button>
+                </template>
+            </el-dialog>
+
+            <el-dialog v-model="grantDialog" title="发放套餐" width="480px">
+                <el-form label-width="92px">
+                    <el-form-item label="用户"><span>{{ grantUser.username }}</span></el-form-item>
+                    <el-form-item label="套餐">
+                        <el-select v-model="grantForm.plan_id" style="width: 100%" placeholder="选择套餐">
+                            <el-option v-for="plan in plans" :key="plan.id" :label="plan.name + ' · ' + moneyFromCny(plan.price_cny)" :value="plan.id" />
+                        </el-select>
+                    </el-form-item>
+                    <el-form-item label="天数">
+                        <el-input-number v-model="grantForm.days" :min="1" :max="3650" style="width: 100%" />
+                    </el-form-item>
+                    <el-form-item label="套餐余额">
+                        <el-input-number v-model="grantForm.token_quota" :min="0" :step="100000" style="width: 100%" placeholder="留空按套餐默认" />
+                        <div class="hint">留空时按套餐配置发放；填写后覆盖本次发放余额。</div>
+                    </el-form-item>
+                </el-form>
+                <template #footer>
+                    <el-button @click="grantDialog = false">取消</el-button>
+                    <el-button type="primary" :loading="saving" @click="saveGrant">确认发放</el-button>
+                </template>
+            </el-dialog>
+
+            <el-dialog v-model="passwordDialog" title="重置密码" width="420px">
+                <el-form label-width="80px">
+                    <el-form-item label="用户"><span>{{ passwordUser.username }}</span></el-form-item>
+                    <el-form-item label="新密码">
+                        <el-input v-model="newPassword" type="password" show-password placeholder="至少 6 位" />
+                    </el-form-item>
+                </el-form>
+                <template #footer>
+                    <el-button @click="passwordDialog = false">取消</el-button>
+                    <el-button type="primary" :loading="saving" @click="savePassword">确认重置</el-button>
                 </template>
             </el-dialog>
         </div>`,
@@ -2417,9 +2648,20 @@
             const total = ref(0);
             const dialog = ref(false);
             const editing = ref(null);
-            const quotaDialog = ref(false);
-            const quotaUser = reactive({ id: null, username: '', quota: 0 });
-            const quotaDelta = ref(500000);
+            const balanceDialog = ref(false);
+            const balanceUser = reactive({ id: null, username: '', quota: 0 });
+            const balanceForm = reactive({ amount: 100, currency: 'CNY', remark: '' });
+            const pointsDialog = ref(false);
+            const pointsUser = reactive({ id: null, username: '', points: 0 });
+            const pointsDelta = ref(100);
+            const pointsRemark = ref('');
+            const grantDialog = ref(false);
+            const grantUser = reactive({ id: null, username: '' });
+            const grantForm = reactive({ plan_id: null, days: 30, token_quota: null });
+            const plans = ref([]);
+            const passwordDialog = ref(false);
+            const passwordUser = reactive({ id: null, username: '' });
+            const newPassword = ref('');
             const detailOpen = ref(false);
             const detailLoading = ref(false);
             const detailChartEl = ref(null);
@@ -2430,6 +2672,9 @@
                 role: 'user',
                 group: 'default',
                 quota: 0,
+                points: 0,
+                points_used: 0,
+                plan_balance: 0,
                 used_quota: 0,
                 status: true,
                 created_at: '',
@@ -2445,9 +2690,10 @@
                 },
                 tokens: [],
                 orders: [],
+                subscriptions: [],
             });
             let detailChart = null;
-            const form = reactive({ username: '', email: '', password: '', role: 'user', group: 'default', quota: 0, status: true });
+            const form = reactive({ username: '', email: '', password: '', role: 'user', group: 'default', balance_cny: 0, points: 0, billing_priority: 'balance', status: true });
 
             async function load() {
                 loading.value = true;
@@ -2497,7 +2743,7 @@
 
             function openCreate() {
                 editing.value = null;
-                Object.assign(form, { username: '', email: '', password: '', role: 'user', group: 'default', quota: 0, status: true });
+                Object.assign(form, { username: '', email: '', password: '', role: 'user', group: 'default', balance_cny: 0, points: 0, status: true });
                 dialog.value = true;
             }
 
@@ -2509,18 +2755,55 @@
                     password: '',
                     role: row.role,
                     group: row.group || 'default',
-                    quota: row.quota,
+                    balance_cny: Number(row.quota || 0) / (state.quotaPerCny || 70000),
+                    points: Number(row.points || 0),
+                    billing_priority: row.billing_priority === 'points' ? 'points' : 'balance',
                     status: row.status,
                 });
                 dialog.value = true;
             }
 
-            function openQuota(row) {
-                quotaUser.id = row.id;
-                quotaUser.username = row.username;
-                quotaUser.quota = row.quota;
-                quotaDelta.value = 500000;
-                quotaDialog.value = true;
+            function openBalance(row) {
+                balanceUser.id = row.id;
+                balanceUser.username = row.username;
+                balanceUser.quota = row.quota;
+                balanceForm.amount = 0;
+                balanceForm.currency = 'CNY';
+                balanceForm.remark = '';
+                balanceDialog.value = true;
+            }
+
+            function openPoints(row) {
+                pointsUser.id = row.id;
+                pointsUser.username = row.username;
+                pointsUser.points = row.points || 0;
+                pointsDelta.value = 0;
+                pointsRemark.value = '';
+                pointsDialog.value = true;
+            }
+
+            async function openGrant(row) {
+                grantUser.id = row.id;
+                grantUser.username = row.username;
+                grantForm.plan_id = null;
+                grantForm.days = 30;
+                grantForm.token_quota = null;
+                grantDialog.value = true;
+                if (!plans.value.length) {
+                    try {
+                        const { data } = await api.get('/plans');
+                        plans.value = data.data || [];
+                    } catch (e) {
+                        ElMessage.error(errMsg(e, '套餐列表加载失败'));
+                    }
+                }
+            }
+
+            function openPassword(row) {
+                passwordUser.id = row.id;
+                passwordUser.username = row.username;
+                newPassword.value = '';
+                passwordDialog.value = true;
             }
 
             async function openDetail(row) {
@@ -2554,7 +2837,7 @@
                 const series = (detail.stats && detail.stats.series) || [];
                 detailChart.setOption({
                     tooltip: { trigger: 'axis' },
-                    legend: { data: ['请求数', '消耗额度'], right: 0, top: 0 },
+                    legend: { data: ['请求数', '调用价值'], right: 0, top: 0 },
                     grid: { left: 44, right: 62, top: 42, bottom: 28 },
                     xAxis: {
                         type: 'category',
@@ -2568,7 +2851,7 @@
                     ],
                     series: [
                         { name: '请求数', type: 'bar', barWidth: 16, itemStyle: { color: '#2563eb', borderRadius: [5, 5, 0, 0] }, data: series.map((item) => item.requests) },
-                        { name: '消耗额度', type: 'line', yAxisIndex: 1, smooth: true, symbolSize: 6, itemStyle: { color: '#0ea5e9' }, data: series.map((item) => item.quota) },
+                        { name: '调用价值', type: 'line', yAxisIndex: 1, smooth: true, symbolSize: 6, itemStyle: { color: '#0ea5e9' }, data: series.map((item) => item.quota) },
                     ],
                 });
             }
@@ -2624,6 +2907,9 @@
                 saving.value = true;
                 try {
                     const payload = { ...form };
+                    payload.quota = Math.max(0, Math.round(Number(payload.balance_cny || 0) * (state.quotaPerCny || 70000)));
+                    payload.points = Math.max(0, Math.round(Number(payload.points || 0)));
+                    delete payload.balance_cny;
                     if (editing.value && !payload.password) {
                         delete payload.password;
                     }
@@ -2642,20 +2928,113 @@
                 }
             }
 
-            async function saveQuota() {
+            async function saveBalance() {
+                if (!Number(balanceForm.amount || 0)) {
+                    return ElMessage.warning('请输入要增加或扣减的金额');
+                }
                 saving.value = true;
                 try {
-                    await api.post('/admin/users/' + quotaUser.id + '/quota', { delta: quotaDelta.value });
-                    ElMessage.success('额度已调整');
-                    quotaDialog.value = false;
+                    await api.post('/admin/users/' + balanceUser.id + '/balance', {
+                        amount: Number(balanceForm.amount || 0),
+                        currency: balanceForm.currency,
+                        remark: balanceForm.remark || undefined,
+                    });
+                    ElMessage.success('账户余额已调整');
+                    balanceDialog.value = false;
                     await load();
-                    if (detailOpen.value && detail.id === quotaUser.id) {
+                    if (detailOpen.value && detail.id === balanceUser.id) {
                         await loadDetail(detail.id);
                     }
                 } catch (e) {
                     ElMessage.error(errMsg(e));
                 } finally {
                     saving.value = false;
+                }
+            }
+
+            async function savePoints() {
+                if (!Number(pointsDelta.value || 0)) {
+                    return ElMessage.warning('请输入要增加或扣减的奇点');
+                }
+                saving.value = true;
+                try {
+                    await api.post('/admin/users/' + pointsUser.id + '/points', {
+                        amount: Number(pointsDelta.value || 0),
+                        remark: pointsRemark.value || undefined,
+                    });
+                    ElMessage.success('奇点已调整');
+                    pointsDialog.value = false;
+                    await load();
+                    if (detailOpen.value && detail.id === pointsUser.id) {
+                        await loadDetail(detail.id);
+                    }
+                } catch (e) {
+                    ElMessage.error(errMsg(e));
+                } finally {
+                    saving.value = false;
+                }
+            }
+
+            async function saveGrant() {
+                if (!grantForm.plan_id) {
+                    return ElMessage.warning('请选择套餐');
+                }
+                saving.value = true;
+                try {
+                    const payload = { plan_id: grantForm.plan_id, days: Number(grantForm.days || 30) };
+                    if (grantForm.token_quota !== null && grantForm.token_quota !== '') {
+                        payload.token_quota = Number(grantForm.token_quota);
+                    }
+                    await api.post('/admin/users/' + grantUser.id + '/subscription', payload);
+                    ElMessage.success('套餐已发放');
+                    grantDialog.value = false;
+                    await load();
+                    if (detailOpen.value && detail.id === grantUser.id) {
+                        await loadDetail(detail.id);
+                    }
+                } catch (e) {
+                    ElMessage.error(errMsg(e));
+                } finally {
+                    saving.value = false;
+                }
+            }
+
+            async function savePassword() {
+                if (!newPassword.value || newPassword.value.length < 6) {
+                    return ElMessage.warning('新密码至少 6 位');
+                }
+                saving.value = true;
+                try {
+                    await api.post('/admin/users/' + passwordUser.id + '/password', { password: newPassword.value });
+                    ElMessage.success('密码已重置');
+                    passwordDialog.value = false;
+                } catch (e) {
+                    ElMessage.error(errMsg(e));
+                } finally {
+                    saving.value = false;
+                }
+            }
+
+            async function cancelSub(subscription) {
+                try {
+                    await ElMessageBox.confirm('取消套餐会立即结束有效期并清空剩余套餐余额，确定继续？', '取消订阅', { type: 'warning' });
+                    await api.post('/admin/users/' + detail.id + '/subscription/' + subscription.id + '/cancel');
+                    ElMessage.success('订阅已取消');
+                    await loadDetail(detail.id);
+                    await load();
+                } catch (e) {
+                    if (e !== 'cancel') ElMessage.error(errMsg(e));
+                }
+            }
+
+            async function extendSub(subscription) {
+                try {
+                    const { value } = await ElMessageBox.prompt('续期天数', '订阅续期', { inputValue: '30', inputPattern: /^\d+$/, inputErrorMessage: '请输入正整数天数' });
+                    await api.post('/admin/users/' + detail.id + '/subscription/' + subscription.id + '/extend', { days: Number(value) });
+                    ElMessage.success('订阅已续期');
+                    await loadDetail(detail.id);
+                } catch (e) {
+                    if (e !== 'cancel') ElMessage.error(errMsg(e));
                 }
             }
 
@@ -2698,9 +3077,20 @@
                 total,
                 dialog,
                 editing,
-                quotaDialog,
-                quotaUser,
-                quotaDelta,
+                balanceDialog,
+                balanceUser,
+                balanceForm,
+                pointsDialog,
+                pointsUser,
+                pointsDelta,
+                pointsRemark,
+                grantDialog,
+                grantUser,
+                grantForm,
+                plans,
+                passwordDialog,
+                passwordUser,
+                newPassword,
                 detailOpen,
                 detailLoading,
                 detail,
@@ -2719,9 +3109,17 @@
                 onPage,
                 openCreate,
                 openEdit,
-                openQuota,
+                openBalance,
+                openPoints,
+                openGrant,
+                openPassword,
                 save,
-                saveQuota,
+                saveBalance,
+                savePoints,
+                saveGrant,
+                savePassword,
+                cancelSub,
+                extendSub,
                 toggleStatus,
                 remove,
             };
@@ -3163,9 +3561,9 @@
         <div class="usage-page token-usage-page">
             <div class="panel usage-head">
                 <div>
-                    <span class="catalog-eyebrow">Token 统计</span>
-                    <h2>{{ adminMode ? '站点 Token 消耗' : '我的 Token 消耗' }}</h2>
-                    <p>统计模型实际输入、输出与总 Token，按模型和每次调用查看明细。Token 是模型计量单位，不是账户余额或积分；余额消耗单独展示。</p>
+                    <span class="catalog-eyebrow">用量统计</span>
+                    <h2>{{ adminMode ? '站点模型用量' : '我的模型用量' }}</h2>
+                    <p>统计模型实际上下文、输入、缓存命中、输出与总 Token，按模型和每次调用查看明细。Token 是模型计量单位；套餐余额、账户余额和奇点是三种独立扣费来源。</p>
                 </div>
                 <div class="usage-head-actions">
                     <el-radio-group v-model="range" size="small" @change="reload">
@@ -3181,7 +3579,7 @@
             <div class="stat-grid usage-stat-grid">
                 <div class="stat-card">
                     <div class="stat-icon"><el-icon><TrendCharts /></el-icon></div>
-                    <div class="stat-main"><div class="label">模型 Token 总量</div><div class="value">{{ fmt(summary.total_tokens) }}</div><div class="sub">输入 {{ fmt(summary.total_prompt_tokens) }} / 输出 {{ fmt(summary.total_completion_tokens) }} · 非账户余额</div></div>
+                    <div class="stat-main"><div class="label">模型 Token 总量</div><div class="value">{{ fmt(summary.total_tokens) }}</div><div class="sub">上下文 {{ fmt(summary.total_context_tokens) }} · 缓存命中 {{ fmt(summary.total_cached_tokens) }}</div></div>
                 </div>
                 <div class="stat-card">
                     <div class="stat-icon"><el-icon><DataLine /></el-icon></div>
@@ -3189,7 +3587,11 @@
                 </div>
                 <div class="stat-card">
                     <div class="stat-icon"><el-icon><Coin /></el-icon></div>
-                    <div class="stat-main"><div class="label">额度消耗</div><div class="value">{{ usd(summary.total_quota) }}</div><div class="sub">按站点售价折算，单独统计</div></div>
+                    <div class="stat-main"><div class="label">套餐余额消耗</div><div class="value">{{ balanceMoney(summary.total_token_quota) }}</div><div class="sub">从套餐发放余额扣除的部分</div></div>
+                </div>
+                <div class="stat-card">
+                    <div class="stat-icon"><el-icon><Coin /></el-icon></div>
+                    <div class="stat-main"><div class="label">实扣余额 / 奇点</div><div class="value">{{ balanceMoney(summary.total_quota_charged) }}</div><div class="sub">奇点消耗 {{ fmt(summary.total_points_charged) }}</div></div>
                 </div>
                 <div class="stat-card">
                     <div class="stat-icon"><el-icon><Grid /></el-icon></div>
@@ -3210,10 +3612,15 @@
                 <el-table :data="models" v-loading="loading" empty-text="当前区间没有调用记录">
                     <el-table-column prop="model" label="模型" min-width="190" show-overflow-tooltip />
                     <el-table-column label="请求" width="86" align="right"><template #default="{ row }">{{ fmt(row.requests) }}</template></el-table-column>
-                    <el-table-column label="输入 Token" width="125" align="right"><template #default="{ row }">{{ fmt(row.prompt_tokens) }}</template></el-table-column>
-                    <el-table-column label="输出 Token" width="125" align="right"><template #default="{ row }">{{ fmt(row.completion_tokens) }}</template></el-table-column>
-                    <el-table-column label="总 Token" width="125" align="right"><template #default="{ row }"><b>{{ fmt(row.tokens) }}</b></template></el-table-column>
-                    <el-table-column label="额度消耗" width="110" align="right"><template #default="{ row }">{{ usd(row.quota) }}</template></el-table-column>
+                    <el-table-column label="上下文" width="105" align="right"><template #default="{ row }">{{ fmt(row.context_tokens) }}</template></el-table-column>
+                    <el-table-column label="输入 Token" width="115" align="right"><template #default="{ row }">{{ fmt(row.prompt_tokens) }}</template></el-table-column>
+                    <el-table-column label="缓存命中" width="110" align="right"><template #default="{ row }">{{ fmt(row.cached_tokens) }}</template></el-table-column>
+                    <el-table-column label="缓存写入" width="110" align="right"><template #default="{ row }">{{ fmt(row.cache_creation_tokens) }}</template></el-table-column>
+                    <el-table-column label="输出 Token" width="115" align="right"><template #default="{ row }">{{ fmt(row.completion_tokens) }}</template></el-table-column>
+                    <el-table-column label="总 Token" width="115" align="right"><template #default="{ row }"><b>{{ fmt(row.tokens) }}</b></template></el-table-column>
+                    <el-table-column label="套餐余额" width="110" align="right"><template #default="{ row }">{{ fmt(row.token_quota) }}</template></el-table-column>
+                    <el-table-column label="实扣余额" width="120" align="right"><template #default="{ row }">{{ balanceMoney(row.quota_charged) }}</template></el-table-column>
+                    <el-table-column label="实扣奇点" width="100" align="right"><template #default="{ row }">{{ fmt(row.points_charged) }}</template></el-table-column>
                     <el-table-column prop="last_called_at" label="最近调用" width="165" />
                 </el-table>
             </div>
@@ -3237,11 +3644,18 @@
                 <el-table :data="logs.data" v-loading="loading" empty-text="暂无调用明细">
                     <el-table-column prop="created_at" label="时间" width="165" />
                     <el-table-column v-if="adminMode" prop="username" label="用户" width="105" show-overflow-tooltip />
-                    <el-table-column prop="model" label="模型" min-width="180" show-overflow-tooltip />
-                    <el-table-column label="输入" width="100" align="right"><template #default="{ row }">{{ fmt(row.prompt_tokens) }}</template></el-table-column>
-                    <el-table-column label="输出" width="100" align="right"><template #default="{ row }">{{ fmt(row.completion_tokens) }}</template></el-table-column>
-                    <el-table-column label="总 Token" width="100" align="right"><template #default="{ row }"><b>{{ fmt(row.total_tokens) }}</b></template></el-table-column>
-                    <el-table-column label="额度" width="100" align="right"><template #default="{ row }">{{ usd(row.quota) }}</template></el-table-column>
+                    <el-table-column prop="model" label="模型" min-width="150" show-overflow-tooltip />
+                    <el-table-column label="上下文" width="95" align="right"><template #default="{ row }">{{ fmt(row.context_tokens) }}</template></el-table-column>
+                    <el-table-column label="输入" width="85" align="right"><template #default="{ row }">{{ fmt(row.prompt_tokens) }}</template></el-table-column>
+                    <el-table-column label="缓存命中" width="95" align="right"><template #default="{ row }">{{ fmt(row.cached_tokens) }}</template></el-table-column>
+                    <el-table-column label="输出" width="85" align="right"><template #default="{ row }">{{ fmt(row.completion_tokens) }}</template></el-table-column>
+                    <el-table-column label="总 Token" width="95" align="right"><template #default="{ row }"><b>{{ fmt(row.total_tokens) }}</b></template></el-table-column>
+                    <el-table-column label="套餐余额" width="95" align="right"><template #default="{ row }">{{ fmt(row.token_quota) }}</template></el-table-column>
+                    <el-table-column label="扣费来源" width="90" align="center">
+                        <template #default="{ row }"><el-tag size="small" :type="row.billing_source === 'token' ? 'success' : (row.billing_source === 'mixed' ? 'warning' : 'info')">{{ billingSourceText(row.billing_source) }}</el-tag></template>
+                    </el-table-column>
+                    <el-table-column label="实扣余额" width="110" align="right"><template #default="{ row }">{{ balanceMoney(row.quota_charged) }}</template></el-table-column>
+                    <el-table-column label="实扣奇点" width="95" align="right"><template #default="{ row }">{{ fmt(row.points_charged) }}</template></el-table-column>
                     <el-table-column label="耗时" width="90" align="right"><template #default="{ row }">{{ row.latency_ms ? row.latency_ms + 'ms' : '—' }}</template></el-table-column>
                     <el-table-column label="状态" width="80" align="center">
                         <template #default="{ row }"><el-tag :type="row.status < 400 ? 'success' : 'danger'" size="small">{{ row.status }}</el-tag></template>
@@ -3272,10 +3686,17 @@
             const series = ref([]);
             const logs = reactive({ data: [], total: 0, page: 1, per_page: 20 });
             const summary = reactive({
-                total_requests: 0, total_prompt_tokens: 0, total_completion_tokens: 0, total_tokens: 0, total_quota: 0,
-                today_requests: 0, today_prompt_tokens: 0, today_completion_tokens: 0, today_tokens: 0, today_quota: 0,
-                period_requests: 0, period_prompt_tokens: 0, period_completion_tokens: 0, period_tokens: 0, period_quota: 0,
+                total_requests: 0, total_prompt_tokens: 0, total_completion_tokens: 0, total_context_tokens: 0,
+                total_cached_tokens: 0, total_cache_creation_tokens: 0, total_tokens: 0, total_token_quota: 0, total_quota: 0, total_quota_charged: 0,
+                today_requests: 0, today_prompt_tokens: 0, today_completion_tokens: 0, today_context_tokens: 0,
+                today_cached_tokens: 0, today_cache_creation_tokens: 0, today_tokens: 0, today_token_quota: 0, today_quota: 0,
+                period_requests: 0, period_prompt_tokens: 0, period_completion_tokens: 0, period_context_tokens: 0,
+                period_cached_tokens: 0, period_cache_creation_tokens: 0, period_tokens: 0, period_token_quota: 0, period_quota: 0,
             });
+
+            function billingSourceText(value) {
+                return { token: '套餐余额', plan_balance: '套餐余额', balance: '账户余额', points: '奇点', mixed: '混合', none: '免费' }[value] || '余额';
+            }
 
             function drawChart() {
                 if (!chartEl.value) return;
@@ -3345,7 +3766,7 @@
             });
             onUnmounted(() => window.removeEventListener('resize', resize));
 
-            return { ...common(), loading, chartEl, adminMode, range, model, status, username, models, series, logs, summary, load, reload, changePage };
+            return { ...common(), loading, chartEl, adminMode, range, model, status, username, models, series, logs, summary, billingSourceText, load, reload, changePage };
         },
     };
     /* ================= 月付套餐 ================= */
@@ -3355,20 +3776,22 @@
         <div class="plans-page">
             <div class="panel plans-hero">
                 <div>
-                    <span class="catalog-eyebrow">月付套餐</span>
+                    <span class="catalog-eyebrow">余额套餐</span>
                     <h2>选择适合你的套餐</h2>
-                    <p>按套餐周期一次购买，到期不自动续费。已有未到期套餐时，续费天数会顺延到当前到期日之后。</p>
+                    <p>套餐按周期发放套餐余额，到期未用完即失效。升级立即生效并按当前套餐剩余价值抵扣，降级需等到当前套餐到期。</p>
                 </div>
                 <div class="plans-hero-side">
-                    <div v-if="subscription.active" class="plans-current">
+                    <div v-if="subscription.active" class="plans-current" :class="['plan-theme-' + (subscription.card_theme || 'white'), 'plan-effect-' + (subscription.card_effect || 'none')]">
                         <span>当前套餐</span>
                         <b>{{ subscription.plan_name }}</b>
-                        <small>剩余 {{ subscription.days_left }} 天 · {{ subscription.expires_at }} 到期</small>
+                        <small v-if="subscription.legacy_token">剩余 {{ subscription.days_left }} 天 · 旧套餐余额已合并到账户余额</small>
+                        <small v-else>剩余 {{ subscription.days_left }} 天 · 套餐余额 {{ fmt(subscription.token_balance) }}</small>
+                        <small>{{ subscription.expires_at }} 到期</small>
                     </div>
                     <div v-else class="plans-current is-empty">
                         <span>当前套餐</span>
                         <b>未订阅</b>
-                        <small>购买后立即生效</small>
+                        <small>套餐余额 {{ fmt(subscription.token_balance) }}</small>
                     </div>
                     <el-button :loading="loading" @click="load">刷新</el-button>
                 </div>
@@ -3382,7 +3805,16 @@
                 <el-select v-model="payType" style="width: 150px">
                     <el-option v-for="method in payment.methods" :key="method" :label="payMethodLabel(method)" :value="method" />
                 </el-select>
-                <span class="muted">支付成功后余额立即到账，套餐有效期从购买时开始计算；已有套餐则顺延。</span>
+                <span class="muted">支付成功后套餐余额立即到账；升级按剩余价值抵扣，续费从当前到期日顺延。</span>
+            </div>
+
+            <div class="panel plans-pay-bar">
+                <span>扣费顺序</span>
+                <el-radio-group v-model="priority" size="small" @change="savePriority">
+                    <el-radio-button label="balance">余额优先</el-radio-button>
+                    <el-radio-button label="points">奇点优先</el-radio-button>
+                </el-radio-group>
+                <span class="muted">余额优先：套餐余额 → 账户余额 → 奇点；奇点优先：奇点 → 套餐余额 → 账户余额。</span>
             </div>
 
             <div class="plan-grid" v-loading="loading">
@@ -3399,17 +3831,17 @@
                         <span class="plan-period">/ {{ plan.duration_days }} 天</span>
                     </div>
                     <div class="plan-quota">
-                        <b>{{ fmt(plan.quota) }}</b>
-                        <span>到账余额 / 周期</span>
+                        <b>{{ fmt(plan.token_quota) }}</b>
+                        <span>套餐余额 / 周期</span>
                     </div>
                     <ul class="plan-features">
                         <li v-for="feature in plan.features" :key="feature"><el-icon><CircleCheck /></el-icon>{{ feature }}</li>
                         <li v-if="!plan.features.length"><el-icon><CircleCheck /></el-icon>全部已启用模型</li>
                     </ul>
-                    <el-button class="plan-buy" :type="plan.code === 'pro' ? 'primary' : 'default'" :disabled="!payment.enabled" :loading="buying === plan.id" @click="buy(plan)">
-                        {{ subscription.plan_name === plan.name && subscription.active ? '续费 ' + plan.duration_days + ' 天' : '购买套餐' }}
+                    <el-button class="plan-buy" :type="plan.code === 'pro' ? 'primary' : 'default'" :disabled="!payment.enabled || (plan.change && !plan.change.allowed)" :loading="buying === plan.id" @click="buy(plan)">
+                        {{ planActionLabel(plan) }}
                     </el-button>
-                    <div class="plan-foot">到期不自动续费<span v-if="state.displayCurrency === 'USD'">，支付按人民币结算</span></div>
+                    <div class="plan-foot">到期未用完套餐余额不滚存<span v-if="state.displayCurrency === 'USD'">，支付按人民币结算</span></div>
                 </article>
                 <div v-if="!loading && !plans.length" class="panel"><el-empty description="管理员还没有配置套餐" /></div>
             </div>
@@ -3419,8 +3851,31 @@
             const buying = ref(0);
             const plans = ref([]);
             const payType = ref('');
+            const priority = ref(state.user?.billing_priority === 'points' ? 'points' : 'balance');
             const payment = reactive({ enabled: false, methods: [], type: 'alipay' });
-            const subscription = reactive({ active: false, plan_name: '', expires_at: '', days_left: 0, expiring: false });
+            const subscription = reactive({ active: false, plan_name: '', expires_at: '', days_left: 0, expiring: false, token_balance: 0, legacy_token: false });
+
+            function planActionLabel(plan) {
+                const change = plan.change || {};
+
+                if (change.type === 'renew') return '续费 ' + plan.duration_days + ' 天';
+                if (change.type === 'upgrade') {
+                    return '升级 · 补差价 ' + moneyFromCny(change.payable_cny || 0);
+                }
+                if (change.type === 'downgrade' && !change.allowed) return '当前套餐到期后可购买';
+
+                return '购买套餐';
+            }
+
+            async function savePriority(value) {
+                try {
+                    const { data } = await api.put('/me/billing-priority', { billing_priority: value });
+                    if (state.user && data.user) Object.assign(state.user, data.user);
+                    ElMessage.success('扣费顺序已更新');
+                } catch (e) {
+                    ElMessage.error(errMsg(e, '扣费顺序更新失败'));
+                }
+            }
 
             function payMethodLabel(value) {
                 return { alipay: '支付宝', wxpay: '微信支付', qqpay: 'QQ 钱包', bank: '银行卡' }[value] || value;
@@ -3433,6 +3888,7 @@
                     plans.value = data.data || [];
                     Object.assign(payment, data.payment || {});
                     Object.assign(subscription, data.subscription || {});
+                    priority.value = data.subscription?.billing_priority === 'points' || state.user?.billing_priority === 'points' ? 'points' : 'balance';
                     if (!payType.value) payType.value = payment.type || payment.methods[0] || '';
                 } catch (e) {
                     ElMessage.error(errMsg(e, '套餐加载失败'));
@@ -3443,19 +3899,30 @@
 
             async function buy(plan) {
                 if (!payment.enabled) return ElMessage.warning('站点尚未开启在线支付');
+                const change = plan.change || {};
+                if (change.allowed === false) return ElMessage.warning('当前套餐到期后才能购买更低档套餐');
+
                 try {
-                    const displayAmount = moneyFromCny(plan.price_cny);
+                    const payable = Number(change.payable_cny ?? plan.price_cny ?? 0);
+                    const displayAmount = moneyFromCny(payable);
                     const actualAmount = state.displayCurrency === 'USD'
-                        ? displayAmount + '（实际支付 ¥' + Number(plan.price_cny).toFixed(2) + '）'
+                        ? displayAmount + '（实际支付 ¥' + payable.toFixed(2) + '）'
                         : displayAmount;
-                    await ElMessageBox.confirm('确认购买 ' + plan.name + ' 套餐，支付 ' + actualAmount + '？', '购买确认', { type: 'warning' });
+                    const credit = Number(change.credit_cny || 0);
+                    const detail = change.type === 'upgrade' && credit > 0
+                        ? '升级立即生效，当前套餐剩余价值抵扣 ¥' + credit.toFixed(2) + '，本次应付 ' + actualAmount + '。'
+                        : '确认购买 ' + plan.name + ' 套餐，支付 ' + actualAmount + '？';
+                    await ElMessageBox.confirm(detail, change.type === 'upgrade' ? '升级确认' : '购买确认', { type: 'warning' });
                 } catch (e) {
                     return;
                 }
                 buying.value = plan.id;
                 try {
                     const { data } = await api.post('/plans/' + plan.id + '/purchase', { pay_type: payType.value || undefined });
-                    if (data.data && data.data.pay_url) {
+                    if (data.data && data.data.delivered) {
+                        ElMessage.success(data.data.message || '套餐已生效');
+                        await load();
+                    } else if (data.data && data.data.pay_url) {
                         location.href = data.data.pay_url;
                     } else {
                         ElMessage.error('未获取到支付地址');
@@ -3469,7 +3936,7 @@
 
             onMounted(load);
 
-            return { ...common(), loading, buying, plans, payType, payment, subscription, payMethodLabel, load, buy };
+            return { ...common(), loading, buying, plans, payType, priority, payment, subscription, payMethodLabel, planActionLabel, savePriority, load, buy };
         },
     };
 
@@ -3481,8 +3948,8 @@
             <div class="panel usage-head">
                 <div>
                     <span class="catalog-eyebrow">套餐管理</span>
-                    <h2>月付套餐</h2>
-                    <p>管理 Lite、Pro、Plus、Max，也可以新增自定义套餐。套餐为一次性购买，不自动续费。</p>
+                    <h2>余额套餐</h2>
+                    <p>管理 Lite、Pro、Plus、Max，也可以新增自定义套餐。套餐按周期发放套餐余额，到期未用完不滚存；升级立即生效并按剩余价值抵扣。</p>
                 </div>
                 <div class="usage-head-actions">
                     <el-button type="primary" @click="openCreate">新增套餐</el-button>
@@ -3502,7 +3969,8 @@
                     <el-table-column prop="code" label="标识" width="90" />
                     <el-table-column prop="name" label="套餐名" width="100" />
                     <el-table-column label="价格" width="95" align="right"><template #default="{ row }">{{ moneyFromCny(row.price_cny) }}</template></el-table-column>
-                    <el-table-column label="到账余额" width="120" align="right"><template #default="{ row }">{{ fmt(row.quota) }}</template></el-table-column>
+                    <el-table-column label="套餐余额 / 周期" width="130" align="right"><template #default="{ row }">{{ fmt(row.token_quota) }}</template></el-table-column>
+                    <el-table-column label="赠送余额" width="115" align="right"><template #default="{ row }">{{ fmt(row.quota) }}</template></el-table-column>
                     <el-table-column label="有效期" width="80" align="right"><template #default="{ row }">{{ row.duration_days }} 天</template></el-table-column>
                     <el-table-column label="外观" width="110">
                         <template #default="{ row }">
@@ -3542,8 +4010,10 @@
                         <el-form-item label="有效期 / 天"><el-input-number v-model="form.duration_days" :min="1" :max="3650" style="width: 100%" /></el-form-item>
                     </div>
                     <div class="hint" style="margin: -6px 0 14px">套餐价格固定以人民币存储，其他页面按当前显示币种换算。</div>
-                    <el-form-item label="到账余额"><el-input-number v-model="form.quota" :min="0" :step="500000" style="width: 100%" /></el-form-item>
-                    <div class="hint" style="margin: -6px 0 14px">直接加到用户账户余额，调用模型时按量扣减，不是独立积分。</div>
+                    <el-form-item label="套餐余额 / 周期"><el-input-number v-model="form.token_quota" :min="0" :step="1000000" style="width: 100%" /></el-form-item>
+                    <div class="hint" style="margin: -6px 0 14px">每周期发放的套餐余额，调用时按扣费顺序从套餐余额扣减，到期未用完不滚存。</div>
+                    <el-form-item label="赠送账户余额"><el-input-number v-model="form.quota" :min="0" :step="500000" style="width: 100%" /></el-form-item>
+                    <div class="hint" style="margin: -6px 0 14px">可选，购买或发放套餐时额外加到账户余额。</div>
                     <el-form-item label="权益"><el-input v-model="form.featuresText" type="textarea" :rows="3" placeholder="每行一条权益" /></el-form-item>
                     <div class="form-grid">
                         <el-form-item label="卡片主题">
@@ -3581,9 +4051,10 @@
                     </el-form-item>
                     <div class="form-grid">
                         <el-form-item label="有效天数"><el-input-number v-model="grantForm.days" :min="1" :max="3650" style="width: 100%" /></el-form-item>
-                        <el-form-item label="增加余额"><el-input-number v-model="grantForm.quota" :min="0" :step="500000" style="width: 100%" /></el-form-item>
+                        <el-form-item label="套餐余额"><el-input-number v-model="grantForm.token_quota" :min="0" :step="1000000" style="width: 100%" /></el-form-item>
                     </div>
-                    <div class="hint">发放后立即增加用户余额，并创建或顺延订阅，不生成支付订单。已有未到期套餐时从原到期日顺延。</div>
+                    <el-form-item label="赠送账户余额"><el-input-number v-model="grantForm.quota" :min="0" :step="500000" style="width: 100%" /></el-form-item>
+                    <div class="hint">发放后立即到账套餐余额；同级套餐顺延到期日，高档套餐立即升级，低档套餐需等当前套餐到期。不生成支付订单。</div>
                 </el-form>
                 <template #footer>
                     <el-button @click="grantDialog = false">取消</el-button>
@@ -3603,9 +4074,9 @@
             const grantSaving = ref(false);
             const userLoading = ref(false);
             const userOptions = ref([]);
-            const grantForm = reactive({ user_id: null, days: 30, quota: 0 });
+            const grantForm = reactive({ user_id: null, days: 30, token_quota: 0, quota: 0 });
             const summary = reactive({ plan_count: 0, active_subscribers: 0, expiring_7d: 0 });
-            const form = reactive({ code: '', name: '', description: '', price_cny: 0, quota: 0, duration_days: 30, featuresText: '', sort: 0, status: true, card_theme: 'white', card_effect: 'none' });
+            const form = reactive({ code: '', name: '', description: '', price_cny: 0, token_quota: 0, quota: 0, duration_days: 30, featuresText: '', sort: 0, status: true, card_theme: 'white', card_effect: 'none' });
 
             function themeLabel(value) {
                 return { white: '白色', blue: '蓝色', gold: '金色', red: '红色' }[value] || '白色';
@@ -3627,7 +4098,7 @@
 
             function openCreate() {
                 editing.value = null;
-                Object.assign(form, { code: '', name: '', description: '', price_cny: 0, quota: 0, duration_days: 30, featuresText: '', sort: 0, status: true, card_theme: 'white', card_effect: 'none' });
+                Object.assign(form, { code: '', name: '', description: '', price_cny: 0, token_quota: 0, quota: 0, duration_days: 30, featuresText: '', sort: 0, status: true, card_theme: 'white', card_effect: 'none' });
                 dialog.value = true;
             }
 
@@ -3638,6 +4109,7 @@
                     name: row.name,
                     description: row.description || '',
                     price_cny: Number(row.price_cny || 0),
+                    token_quota: Number(row.token_quota || 0),
                     quota: Number(row.quota || 0),
                     duration_days: Number(row.duration_days || 30),
                     featuresText: (row.features || []).join('\n'),
@@ -3657,6 +4129,7 @@
                         name: form.name,
                         description: form.description,
                         price_cny: form.price_cny,
+                        token_quota: form.token_quota,
                         quota: form.quota,
                         duration_days: form.duration_days,
                         features: form.featuresText.split('\n').map((line) => line.trim()).filter(Boolean),
@@ -3701,6 +4174,7 @@
                 grantPlan.value = row;
                 grantForm.user_id = null;
                 grantForm.days = Number(row.duration_days || 30);
+                grantForm.token_quota = Number(row.token_quota || 0);
                 grantForm.quota = Number(row.quota || 0);
                 grantDialog.value = true;
                 loadUsers();
@@ -3713,6 +4187,7 @@
                     await api.post('/admin/plans/' + grantPlan.value.id + '/grant', {
                         user_id: grantForm.user_id,
                         days: grantForm.days,
+                        token_quota: grantForm.token_quota,
                         quota: grantForm.quota,
                     });
                     ElMessage.success('套餐已发放');
@@ -3755,7 +4230,7 @@
             <el-alert v-if="summary.unconfigured_models" :title="'有 ' + summary.unconfigured_models + ' 个模型未配置上游成本，成本与毛利会被低估。请到模型价格页补充成本。'" type="warning" :closable="false" show-icon style="margin-bottom: 16px" />
 
             <div class="stat-grid">
-                <div class="stat-card"><div class="stat-icon"><el-icon><Coin /></el-icon></div><div class="stat-main"><div class="label">额度折算收入</div><div class="value">{{ moneyFromCny(summary.revenue_cny) }}</div><div class="sub">按 {{ fmt(rate.quota_per_cny) }} 额度 = 1 元折算</div></div></div>
+                <div class="stat-card"><div class="stat-icon"><el-icon><Coin /></el-icon></div><div class="stat-main"><div class="label">余额折算收入</div><div class="value">{{ moneyFromCny(summary.revenue_cny) }}</div><div class="sub">按 {{ fmt(rate.quota_per_cny) }} 内部额度 = 1 元折算</div></div></div>
                 <div class="stat-card"><div class="stat-icon"><el-icon><Wallet /></el-icon></div><div class="stat-main"><div class="label">实收金额</div><div class="value">{{ moneyFromCny(summary.cash_received_cny) }}</div><div class="sub">已到账支付订单</div></div></div>
                 <div class="stat-card"><div class="stat-icon"><el-icon><Connection /></el-icon></div><div class="stat-main"><div class="label">上游成本</div><div class="value">{{ moneyFromCny(summary.cost_cny) }}</div><div class="sub">按模型成本配置估算</div></div></div>
                 <div class="stat-card"><div class="stat-icon"><el-icon><TrendCharts /></el-icon></div><div class="stat-main"><div class="label">毛利 / 毛利率</div><div class="value">{{ moneyFromCny(summary.profit_cny) }}</div><div class="sub">毛利率 {{ summary.margin === null ? '—' : Number(summary.margin).toFixed(1) + '%' }}</div></div></div>
@@ -4000,7 +4475,7 @@
                     }
                 } catch (e) {
                     if (e.name !== 'AbortError') {
-                        assistant.content = '请求失败：' + (e.message || '网络错误');
+                        assistant.content = '请求失败：' + errMsg(e, '网络错误');
                         ElMessage.error(errMsg(e, '请求失败'));
                     }
                 } finally {
@@ -4174,6 +4649,31 @@
                 </div>
             </div>
 
+            <div class="wallet-flow" v-if="!adminView">
+                <div class="wallet-flow-head">
+                    <div>
+                        <b>扣费顺序</b>
+                        <small>每次调用按当前顺序扣费；余额可充值和后台调整，奇点只能单向兑换。</small>
+                    </div>
+                    <el-button size="small" plain @click="go('/plans')">调整顺序</el-button>
+                </div>
+                <div class="wallet-flow-steps">
+                    <div v-for="(step, index) in billingSteps" :key="step.key" class="wallet-flow-step">
+                        <span class="wallet-flow-num">{{ index + 1 }}</span>
+                        <div>
+                            <b>{{ step.label }}</b>
+                            <small>{{ step.desc }}</small>
+                        </div>
+                    </div>
+                </div>
+                <div class="wallet-flow-note">
+                    当前选择：<b>{{ priority === 'points' ? '奇点优先' : '余额优先' }}</b>。
+                    <span v-if="priority === 'points'">先扣奇点，不足再扣套餐余额、账户余额。</span>
+                    <span v-else>先扣套餐余额，再扣账户余额，最后扣奇点。</span>
+                    余额可以兑换奇点，奇点不能换回余额。
+                </div>
+            </div>
+
             <div class="stat-grid">
                 <div class="stat-card"><div class="stat-icon"><el-icon><UserFilled /></el-icon></div><div class="stat-main"><div class="label">已邀请</div><div class="value">{{ fmt(info.invited_count) }}</div><div class="sub">通过你的链接注册</div></div></div>
                 <div class="stat-card"><div class="stat-icon"><el-icon><Coin /></el-icon></div><div class="stat-main"><div class="label">累计奖励</div><div class="value">{{ rewardText(info.total_reward_amount, info.total_reward_quota, info.reward_unit) }}</div><div class="sub">邀请人奖励合计</div></div></div>
@@ -4239,13 +4739,13 @@
                 <el-tab-pane label="消费账单" name="usage">
                     <div class="stat-grid">
                         <div class="stat-card"><div class="stat-icon"><el-icon><DataLine /></el-icon></div><div class="stat-main"><div class="label">请求数</div><div class="value">{{ fmt(summary.requests) }}</div><div class="sub">{{ rangeText }}</div></div></div>
-                        <div class="stat-card"><div class="stat-icon"><el-icon><TrendCharts /></el-icon></div><div class="stat-main"><div class="label">Token</div><div class="value">{{ fmt(summary.tokens) }}</div><div class="sub">输入与输出合计</div></div></div>
-                        <div class="stat-card"><div class="stat-icon"><el-icon><Coin /></el-icon></div><div class="stat-main"><div class="label">消费额度</div><div class="value">{{ usd(summary.quota) }}</div><div class="sub">{{ state.displayCurrency === 'CNY' ? '内部额度 ' + fmt(summary.quota) : '约 ' + cny(summary.quota) }}</div></div></div>
+                        <div class="stat-card"><div class="stat-icon"><el-icon><TrendCharts /></el-icon></div><div class="stat-main"><div class="label">模型 Token</div><div class="value">{{ fmt(summary.tokens) }}</div><div class="sub">输入与输出合计，仅用于模型计量</div></div></div>
+                        <div class="stat-card"><div class="stat-icon"><el-icon><Coin /></el-icon></div><div class="stat-main"><div class="label">调用价值</div><div class="value">{{ balanceMoney(summary.quota) }}</div><div class="sub">实扣余额 {{ balanceMoney(summary.quota_charged) }} · 奇点 {{ fmt(summary.points_charged) }}</div></div></div>
                         <div class="stat-card"><div class="stat-icon"><el-icon><CircleCheck /></el-icon></div><div class="stat-main"><div class="label">成功率</div><div class="value">{{ Number(summary.success_rate || 0).toFixed(1) }}%</div><div class="sub">按请求状态统计</div></div></div>
                     </div>
 
                     <div class="panel">
-                        <div class="panel-title"><span>每日消费趋势</span><span class="muted">请求数 / Token</span></div>
+                        <div class="panel-title"><span>每日消费趋势</span><span class="muted">请求数 / 调用价值</span></div>
                         <div ref="chartEl" class="usage-chart"></div>
                     </div>
 
@@ -4254,8 +4754,8 @@
                         <el-table :data="models" empty-text="当前日期范围没有消费记录">
                             <el-table-column prop="model" label="模型" min-width="230" show-overflow-tooltip />
                             <el-table-column label="请求" width="100" align="right"><template #default="{ row }">{{ fmt(row.requests) }}</template></el-table-column>
-                            <el-table-column label="Token" width="120" align="right"><template #default="{ row }">{{ fmt(row.tokens) }}</template></el-table-column>
-                            <el-table-column label="额度" width="130" align="right"><template #default="{ row }">{{ usd(row.quota) }}</template></el-table-column>
+                            <el-table-column label="模型 Token" width="120" align="right"><template #default="{ row }">{{ fmt(row.tokens) }}</template></el-table-column>
+                            <el-table-column label="调用价值" width="130" align="right"><template #default="{ row }">{{ balanceMoney(row.quota) }}</template></el-table-column>
                         </el-table>
                     </div>
 
@@ -4265,7 +4765,15 @@
                             <el-table-column label="时间" width="180"><template #default="{ row }">{{ dt(row.created_at) }}</template></el-table-column>
                             <el-table-column prop="model" label="模型" min-width="220" show-overflow-tooltip />
                             <el-table-column label="总 Token" width="110" align="right"><template #default="{ row }">{{ fmt(row.total_tokens) }}</template></el-table-column>
-                            <el-table-column label="额度" width="110" align="right"><template #default="{ row }">{{ usd(row.quota) }}</template></el-table-column>
+                            <el-table-column label="调用价值" width="110" align="right"><template #default="{ row }">{{ balanceMoney(row.quota) }}</template></el-table-column>
+                            <el-table-column label="实扣" width="150" align="right">
+                                <template #default="{ row }">
+                                    <span v-if="row.quota_charged">{{ balanceMoney(row.quota_charged) }}</span>
+                                    <span v-if="row.token_quota" class="muted"> · {{ fmt(row.token_quota) }} 套餐</span>
+                                    <span v-if="row.points_charged" class="muted"> · {{ fmt(row.points_charged) }} 奇点</span>
+                                    <span v-if="!row.quota_charged && !row.token_quota && !row.points_charged" class="muted">未扣费</span>
+                                </template>
+                            </el-table-column>
                             <el-table-column label="状态" width="90"><template #default="{ row }"><el-tag size="small" :type="row.status < 400 ? 'success' : 'danger'">{{ row.status < 400 ? '成功' : '失败' }}</el-tag></template></el-table-column>
                         </el-table>
                         <div class="pager" v-if="logsTotal > logsPerPage">
@@ -4278,7 +4786,7 @@
                     <div class="stat-grid">
                         <div class="stat-card"><div class="stat-icon"><el-icon><Tickets /></el-icon></div><div class="stat-main"><div class="label">已到账订单</div><div class="value">{{ fmt(rechargeSummary.count) }}</div><div class="sub">{{ rangeText }}</div></div></div>
                         <div class="stat-card"><div class="stat-icon"><el-icon><Wallet /></el-icon></div><div class="stat-main"><div class="label">实付人民币</div><div class="value">¥{{ Number(rechargeSummary.amount || 0).toFixed(2) }}</div><div class="sub">支付网关实收</div></div></div>
-                        <div class="stat-card"><div class="stat-icon"><el-icon><Coin /></el-icon></div><div class="stat-main"><div class="label">到账额度</div><div class="value">{{ fmt(rechargeSummary.quota) }}</div><div class="sub">约 {{ usd(rechargeSummary.quota) }}</div></div></div>
+                        <div class="stat-card"><div class="stat-icon"><el-icon><Coin /></el-icon></div><div class="stat-main"><div class="label">到账余额</div><div class="value">{{ balanceMoney(rechargeSummary.quota) }}</div><div class="sub">奇点 {{ fmt(rechargeSummary.points) }} · 套餐订单 {{ fmt(rechargeSummary.plan_count) }} 笔</div></div></div>
                     </div>
                     <div class="panel">
                         <div class="panel-title">充值记录</div>
@@ -4286,7 +4794,16 @@
                             <el-table-column prop="order_no" label="订单号" min-width="210" show-overflow-tooltip />
                             <el-table-column label="充值金额" width="120" align="right"><template #default="{ row }">{{ row.currency === 'USD' ? '$' : '¥' }}{{ Number(row.amount).toFixed(2) }}</template></el-table-column>
                             <el-table-column label="实付人民币" width="120" align="right"><template #default="{ row }">¥{{ Number(row.pay_amount || row.amount).toFixed(2) }}</template></el-table-column>
-                            <el-table-column label="到账额度" width="130" align="right"><template #default="{ row }">{{ fmt(row.quota) }}</template></el-table-column>
+                            <el-table-column label="类型 / 到账" width="190" align="right">
+                                <template #default="{ row }">
+                                    <el-tag v-if="row.order_type === 'plan'" size="small" type="warning">套餐</el-tag>
+                                    <el-tag v-else-if="row.order_type === 'points'" size="small" type="success">奇点</el-tag>
+                                    <el-tag v-else size="small">余额</el-tag>
+                                    <span v-if="row.order_type === 'plan'"> {{ row.plan_name || '套餐' }} · {{ fmt(row.token_quota) }} 套餐余额</span>
+                                    <span v-else-if="row.order_type === 'points'"> {{ fmt(row.points_amount) }} 奇点</span>
+                                    <span v-else> {{ balanceMoney(row.quota) }}</span>
+                                </template>
+                            </el-table-column>
                             <el-table-column label="支付方式" width="100"><template #default="{ row }">{{ payLabel(row.pay_type) }}</template></el-table-column>
                             <el-table-column label="到账时间" width="180"><template #default="{ row }">{{ dt(row.paid_at || row.created_at) }}</template></el-table-column>
                         </el-table>
@@ -4305,7 +4822,7 @@
             const tab = ref('usage');
             const loading = ref(false);
             const exporting = ref(false);
-            const summary = reactive({ requests: 0, tokens: 0, quota: 0, success_rate: 100 });
+            const summary = reactive({ requests: 0, tokens: 0, quota: 0, quota_charged: 0, points_charged: 0, token_quota: 0, success_rate: 100 });
             const models = ref([]);
             const series = ref([]);
             const logs = ref([]);
@@ -4313,7 +4830,7 @@
             const logPage = ref(1);
             const logsPerPage = 20;
             const recharges = ref([]);
-            const rechargeSummary = reactive({ count: 0, amount: 0, quota: 0 });
+            const rechargeSummary = reactive({ count: 0, amount: 0, quota: 0, points: 0, plan_count: 0 });
             const rechargeTotal = ref(0);
             const rechargePage = ref(1);
             const rechargePerPage = 20;
@@ -4331,13 +4848,13 @@
                 if (!chart) chart = echarts.init(chartEl.value);
                 chart.setOption({
                     tooltip: { trigger: 'axis' },
-                    legend: { data: ['请求数', 'Token'], top: 0, right: 0 },
+                    legend: { data: ['请求数', '调用价值'], top: 0, right: 0 },
                     grid: { left: 44, right: 52, top: 40, bottom: 28 },
                     xAxis: { type: 'category', data: series.value.map((item) => String(item.date).slice(5)), axisTick: { show: false }, axisLine: { lineStyle: { color: '#e2e8f0' } } },
                     yAxis: [{ type: 'value', splitLine: { lineStyle: { color: '#f1f5f9' } } }, { type: 'value', splitLine: { show: false } }],
                     series: [
                         { name: '请求数', type: 'bar', barMaxWidth: 18, itemStyle: { color: '#2563eb', borderRadius: [4, 4, 0, 0] }, data: series.value.map((item) => item.requests) },
-                        { name: 'Token', type: 'line', yAxisIndex: 1, smooth: true, symbol: 'none', lineStyle: { color: '#0ea5e9', width: 2 }, areaStyle: { color: 'rgba(14,165,233,.08)' }, data: series.value.map((item) => item.tokens) },
+                        { name: '调用价值', type: 'line', yAxisIndex: 1, smooth: true, symbol: 'none', lineStyle: { color: '#0ea5e9', width: 2 }, areaStyle: { color: 'rgba(14,165,233,.08)' }, data: series.value.map((item) => item.quota) },
                     ],
                 });
             }
@@ -4457,7 +4974,16 @@
                             <el-table-column prop="order_no" label="订单号" min-width="220" show-overflow-tooltip />
                             <el-table-column label="充值金额" width="120" align="right"><template #default="{ row }">{{ row.currency === 'USD' ? '$' : '¥' }}{{ Number(row.amount).toFixed(2) }}</template></el-table-column>
                             <el-table-column label="实付人民币" width="120" align="right"><template #default="{ row }">¥{{ Number(row.pay_amount || row.amount).toFixed(2) }}</template></el-table-column>
-                            <el-table-column label="到账额度" width="130" align="right"><template #default="{ row }">{{ fmt(row.quota) }}</template></el-table-column>
+                            <el-table-column label="类型 / 到账" width="190" align="right">
+                                <template #default="{ row }">
+                                    <el-tag v-if="row.order_type === 'plan'" size="small" type="warning">套餐</el-tag>
+                                    <el-tag v-else-if="row.order_type === 'points'" size="small" type="success">奇点</el-tag>
+                                    <el-tag v-else size="small">余额</el-tag>
+                                    <span v-if="row.order_type === 'plan'"> {{ row.plan_name || '套餐' }} · {{ fmt(row.token_quota) }} 套餐余额</span>
+                                    <span v-else-if="row.order_type === 'points'"> {{ fmt(row.points_amount) }} 奇点</span>
+                                    <span v-else> {{ balanceMoney(row.quota) }}</span>
+                                </template>
+                            </el-table-column>
                             <el-table-column label="到账时间" width="180"><template #default="{ row }">{{ dt(row.paid_at || row.created_at) }}</template></el-table-column>
                             <el-table-column label="操作" width="100" fixed="right"><template #default="{ row }"><el-button link type="primary" @click="openApply(row)">申请开票</el-button></template></el-table-column>
                         </el-table>
@@ -5202,8 +5728,16 @@
                     <el-table-column label="输入 / 输出" width="140" align="right">
                         <template #default="{ row }">{{ fmt(row.prompt_tokens) }} / {{ fmt(row.completion_tokens) }}</template>
                     </el-table-column>
-                    <el-table-column label="消耗" width="100" align="right">
-                        <template #default="{ row }">{{ usd(row.quota) }}</template>
+                    <el-table-column label="调用价值" width="110" align="right">
+                        <template #default="{ row }">{{ balanceMoney(row.quota) }}</template>
+                    </el-table-column>
+                    <el-table-column label="实扣" width="130" align="right">
+                        <template #default="{ row }">
+                            <span v-if="row.quota_charged">{{ balanceMoney(row.quota_charged) }}</span>
+                            <span v-else-if="row.token_quota">{{ fmt(row.token_quota) }} 套餐</span>
+                            <span v-else-if="row.points_charged">{{ fmt(row.points_charged) }} 奇点</span>
+                            <span v-else class="muted">未扣费</span>
+                        </template>
                     </el-table-column>
                     <el-table-column label="耗时" width="90" align="right">
                         <template #default="{ row }">{{ row.latency_ms }}ms</template>
@@ -5337,8 +5871,11 @@
                             <div class="key-cell"><span class="key-text">{{ row.code }}</span><el-button link type="primary" @click="copyText(row.code)">复制</el-button></div>
                         </template>
                     </el-table-column>
-                    <el-table-column label="额度" width="120" align="right">
-                        <template #default="{ row }">{{ usd(row.quota) }}</template>
+                    <el-table-column label="奖励" width="170" align="right">
+                        <template #default="{ row }">
+                            <el-tag size="small" :type="row.reward_type === 'points' ? 'success' : 'info'">{{ row.reward_type === 'points' ? '奇点' : '余额' }}</el-tag>
+                            <span> {{ row.reward_type === 'points' ? fmt(row.quota) + ' 奇点' : balanceMoney(row.quota) }}</span>
+                        </template>
                     </el-table-column>
                     <el-table-column label="状态" width="100" align="center">
                         <template #default="{ row }">
@@ -5361,9 +5898,15 @@
 
             <el-dialog v-model="dialog" title="生成兑换码" width="480px">
                 <el-form label-width="96px">
-                    <el-form-item label="单个额度">
-                        <el-input-number v-model="genForm.quota" :min="1" :step="500000" style="width: 100%" />
-                        <div class="hint">约 {{ usd(genForm.quota) }} / 个</div>
+                    <el-form-item label="奖励类型">
+                        <el-radio-group v-model="genForm.reward_type">
+                            <el-radio-button label="balance">账户余额</el-radio-button>
+                            <el-radio-button label="points">奇点</el-radio-button>
+                        </el-radio-group>
+                    </el-form-item>
+                    <el-form-item :label="genForm.reward_type === 'points' ? '单个奇点' : '单个余额'">
+                        <el-input-number v-model="genForm.quota" :min="1" :step="genForm.reward_type === 'points' ? 100 : 10000" style="width: 100%" />
+                        <div class="hint">{{ genForm.reward_type === 'points' ? '每个兑换码发放的奇点数' : '每个兑换码发放的内部余额，按当前换算比例形成账户余额' }}</div>
                     </el-form-item>
                     <el-form-item label="生成数量">
                         <el-input-number v-model="genForm.count" :min="1" :max="100" style="width: 100%" />
@@ -5394,7 +5937,7 @@
             const dialog = ref(false);
             const resultDialog = ref(false);
             const resultCodes = ref([]);
-            const genForm = reactive({ quota: 1000000, count: 1 });
+            const genForm = reactive({ quota: 1000000, reward_type: 'balance', count: 1 });
 
             async function load() {
                 loading.value = true;
@@ -5457,17 +6000,17 @@
         template: `
         <div>
             <div class="panel" style="max-width: 640px">
-                <div class="panel-title">兑换额度</div>
-                <div class="muted" style="margin-bottom: 14px">输入管理员提供的兑换码，额度会立即充入当前账户。</div>
+                <div class="panel-title">兑换中心</div>
+                <div class="muted" style="margin-bottom: 14px">输入管理员提供的兑换码，余额会进入账户余额，奇点会进入奇点余额。</div>
                 <div class="toolbar">
                     <el-input v-model="code" placeholder="ZZ-XXXX-XXXX-XXXX-XXXX" size="large" style="flex: 1" @keyup.enter="redeem" />
                     <el-button type="primary" size="large" :loading="loading" @click="redeem">兑换</el-button>
                 </div>
                 <el-alert v-if="message" :title="message" :type="success ? 'success' : 'error'" :closable="false" show-icon />
                 <el-descriptions :column="2" border style="margin-top: 18px">
-                    <el-descriptions-item label="当前余额">{{ state.user ? usd(state.user.quota) : '-' }}</el-descriptions-item>
-                    <el-descriptions-item label="累计使用">{{ state.user ? usd(state.user.used_quota) : '-' }}</el-descriptions-item>
-                    <el-descriptions-item label="额度单位">{{ fmt(state.quotaPerUsd) }} = 1 美元</el-descriptions-item>
+                    <el-descriptions-item label="账户余额">{{ state.user ? balanceMoney(state.user.balance) : '-' }}</el-descriptions-item>
+                    <el-descriptions-item label="奇点余额">{{ state.user ? fmt(state.user.points) : '-' }}</el-descriptions-item>
+                    <el-descriptions-item label="累计调用价值">{{ state.user ? balanceMoney(state.user.used_quota) : '-' }}</el-descriptions-item>
                     <el-descriptions-item label="账号">{{ state.user ? state.user.username : '-' }}</el-descriptions-item>
                 </el-descriptions>
             </div>
@@ -5486,7 +6029,12 @@
                 message.value = '';
                 try {
                     const { data } = await api.post('/redeem', { code: code.value.trim() });
-                    state.user.quota = data.quota;
+                    if (data.user) Object.assign(state.user, data.user);
+                    else {
+                        state.user.quota = data.quota;
+                        state.user.balance = data.quota;
+                        state.user.points = data.points;
+                    }
                     success.value = true;
                     message.value = data.message;
                     code.value = '';
@@ -5508,25 +6056,44 @@
     const RechargePage = {
         template: `
         <div class="recharge-page">
-            <div class="panel" style="max-width: 720px">
-                <div class="panel-title">在线充值</div>
-                <el-alert v-if="!options.enabled" title="管理员还没有开启在线充值，请先使用兑换码" type="warning" :closable="false" show-icon />
-                <template v-else>
-                    <div class="muted" style="margin-bottom: 14px">
-                        充值到账余额按站点额度换算比例计算。当前余额 {{ state.user ? usd(state.user.quota) : '-' }}。
-                    </div>
+            <div class="panel" style="max-width: 820px">
+                <div class="panel-title">充值中心</div>
+                <el-alert v-if="!options.enabled" title="管理员还没有开启在线充值，可先使用兑换码" type="warning" :closable="false" show-icon />
+                <el-tabs v-model="walletTab" class="wallet-tabs">
+                    <el-tab-pane label="余额充值" name="balance">
+                        <div class="wallet-intro">
+                            <b>账户余额</b>
+                            <span>用于 API 调用扣费，可按人民币或美元充值；后台也可以直接按币种调整。当前余额 {{ balanceMoney(state.user ? state.user.balance : 0) }}。</span>
+                        </div>
+                    </el-tab-pane>
+                    <el-tab-pane label="奇点充值" name="points">
+                        <div class="wallet-intro">
+                            <b>奇点</b>
+                            <span>独立积分，可用于奇点优先扣费，也可以购买套餐；最低 1 CNY，美元按汇率折算。当前奇点 {{ fmt(state.user ? state.user.points : 0) }}。</span>
+                        </div>
+                    </el-tab-pane>
+                    <el-tab-pane label="余额兑换奇点" name="convert">
+                        <div class="wallet-intro">
+                            <b>余额 → 奇点</b>
+                            <span>用账户余额兑换奇点，兑换后立即到账。余额可以换奇点，奇点不能换回余额。</span>
+                        </div>
+                    </el-tab-pane>
+                </el-tabs>
+
+                <template v-if="walletTab !== 'convert'">
                     <div class="amount-presets">
                         <button v-for="item in options.presets" :key="item" type="button" :class="['amount-preset', { active: Number(amount) === Number(item) }]" @click="amount = item">{{ currencySymbol }}{{ item }}</button>
                     </div>
-                    <el-form label-width="96px" style="margin-top: 18px">
+                    <el-form label-width="100px" style="margin-top: 18px">
                         <el-form-item label="充值币种">
                             <el-radio-group v-model="currency">
                                 <el-radio-button v-for="item in currencies" :key="item" :label="item">{{ currencyLabel(item) }}</el-radio-button>
                             </el-radio-group>
                         </el-form-item>
-                        <el-form-item :label="'充值金额'">
+                        <el-form-item label="充值金额">
                             <el-input-number v-model="amount" :min="amountMin" :max="amountMax" :precision="2" :step="10" style="width: 220px" />
                             <span class="form-tip">{{ currencySymbol }}</span>
+                            <div class="hint">单笔最低 1 CNY；美元按 1 USD = {{ options.usd_rate }} CNY 折算后不得低于 1 CNY。</div>
                         </el-form-item>
                         <el-form-item label="支付方式">
                             <el-select v-if="methods.length > 1" v-model="payType" style="width: 220px">
@@ -5535,28 +6102,62 @@
                             <el-tag v-else type="info">{{ methodLabel(payType) }}</el-tag>
                         </el-form-item>
                         <el-form-item>
-                            <div class="recharge-preview">预计到账 <b>{{ fmt(previewQuota) }}</b> 额度，约 {{ usd(previewQuota) }}</div>
-                            <div v-if="currency === 'USD'" class="hint" style="margin-top: 6px">支付网关按 1 USD = {{ options.usd_rate }} CNY 折算实付人民币；到账额度按美元额度计算。</div>
+                            <div class="recharge-preview" v-if="walletTab === 'points'">预计到账 <b>{{ fmt(previewPoints) }}</b> 奇点</div>
+                            <div class="recharge-preview" v-else>预计到账余额 <b>{{ currencySymbol }}{{ Number(amount || 0).toFixed(2) }}</b></div>
+                            <div v-if="currency === 'USD'" class="hint" style="margin-top: 6px">支付网关按 1 USD = {{ options.usd_rate }} CNY 折算实付人民币。</div>
                         </el-form-item>
                         <el-form-item>
                             <el-button type="primary" size="large" :loading="creating" @click="create">去支付</el-button>
                         </el-form-item>
                     </el-form>
                 </template>
+
+                <template v-else>
+                    <el-form label-width="100px" style="margin-top: 18px">
+                        <el-form-item label="兑换币种">
+                            <el-radio-group v-model="currency">
+                                <el-radio-button v-for="item in currencies" :key="item" :label="item">{{ currencyLabel(item) }}</el-radio-button>
+                            </el-radio-group>
+                        </el-form-item>
+                        <el-form-item label="兑换金额">
+                            <el-input-number v-model="convertAmount" :min="1" :max="1000000" :precision="2" :step="10" style="width: 220px" />
+                            <span class="form-tip">{{ currencySymbol }}</span>
+                            <div class="hint">从账户余额扣除对应金额，按当前换算比例发放奇点。</div>
+                        </el-form-item>
+                        <el-form-item>
+                            <div class="recharge-preview">预计获得 <b>{{ fmt(convertPoints) }}</b> 奇点</div>
+                            <div class="hint" style="margin-top: 6px">余额可以兑换奇点，奇点不能反向兑换余额。</div>
+                        </el-form-item>
+                        <el-form-item>
+                            <el-button type="primary" size="large" :loading="converting" @click="convert">确认兑换</el-button>
+                        </el-form-item>
+                    </el-form>
+                </template>
             </div>
 
             <div class="panel">
-                <div class="panel-title">最近订单</div>
+                <div class="panel-title"><span>最近订单</span><span class="muted">余额、奇点、套餐订单都在这里</span></div>
                 <el-table :data="orders" v-loading="loading" empty-text="还没有充值订单">
                     <el-table-column prop="order_no" label="订单号" min-width="190" show-overflow-tooltip />
-                    <el-table-column label="充值金额" width="110" align="right">
+                    <el-table-column label="类型" width="90">
+                        <template #default="{ row }">
+                            <el-tag v-if="row.order_type === 'plan'" size="small" type="warning">套餐</el-tag>
+                            <el-tag v-else-if="row.order_type === 'points'" size="small" type="success">奇点</el-tag>
+                            <el-tag v-else size="small">余额</el-tag>
+                        </template>
+                    </el-table-column>
+                    <el-table-column label="支付金额" width="110" align="right">
                         <template #default="{ row }">{{ orderMoney(row) }}</template>
                     </el-table-column>
                     <el-table-column label="实付人民币" width="110" align="right">
                         <template #default="{ row }">¥{{ Number(row.pay_amount || row.amount || 0).toFixed(2) }}</template>
                     </el-table-column>
-                    <el-table-column label="到账额度" width="130" align="right">
-                        <template #default="{ row }">{{ fmt(row.quota) }}</template>
+                    <el-table-column label="到账内容" width="190" align="right">
+                        <template #default="{ row }">
+                            <span v-if="row.order_type === 'plan'">{{ row.plan_name || '套餐' }} · {{ fmt(row.token_quota) }} 套餐余额</span>
+                            <span v-else-if="row.order_type === 'points'">{{ fmt(row.points_amount) }} 奇点</span>
+                            <span v-else>{{ balanceMoney(row.quota) }}</span>
+                        </template>
                     </el-table-column>
                     <el-table-column label="状态" width="100">
                         <template #default="{ row }"><el-tag :type="statusType(row.status)" size="small">{{ statusText(row.status) }}</el-tag></template>
@@ -5570,24 +6171,38 @@
                     </el-table-column>
                 </el-table>
             </div>
+
+            <div class="panel">
+                <div class="panel-title"><span>奇点流水</span><el-button link type="primary" @click="loadPoints">刷新</el-button></div>
+                <el-table :data="pointTransactions" size="small" empty-text="暂无奇点流水">
+                    <el-table-column prop="created_at" label="时间" width="170" />
+                    <el-table-column label="变动" width="110" align="right"><template #default="{ row }"><span :class="row.amount >= 0 ? 'text-success' : 'text-danger'">{{ row.amount >= 0 ? '+' : '' }}{{ fmt(row.amount) }}</span></template></el-table-column>
+                    <el-table-column prop="balance_after" label="变动后" width="110" align="right"><template #default="{ row }">{{ fmt(row.balance_after) }}</template></el-table-column>
+                    <el-table-column prop="source_label" label="来源" width="110" />
+                    <el-table-column prop="remark" label="备注" min-width="180" show-overflow-tooltip />
+                </el-table>
+            </div>
         </div>`,
         setup() {
-            const options = reactive({ enabled: false, presets: [10, 30, 50, 100], min: 0.01, max: 10000, quota_per_cny: 70000, quota_per_usd: 500000, usd_rate: 7.2, currencies: ['CNY', 'USD'], currency: 'CNY' });
+            const options = reactive({ enabled: false, presets: [1, 10, 30, 50, 100, 200, 500], min: 1, max: 10000, quota_per_cny: 70000, quota_per_usd: 504000, usd_rate: 7.2, currencies: ['CNY', 'USD'], currency: 'CNY' });
+            const walletTab = ref('balance');
             const amount = ref(10);
+            const convertAmount = ref(10);
             const payType = ref('alipay');
             const currency = ref('CNY');
             const orders = ref([]);
+            const pointTransactions = ref([]);
             const loading = ref(false);
             const creating = ref(false);
+            const converting = ref(false);
 
             const currencies = computed(() => (Array.isArray(options.currencies) && options.currencies.length ? options.currencies : ['CNY']));
             const currencySymbol = computed(() => (currency.value === 'USD' ? '$' : '¥'));
-            const previewQuota = computed(() => {
-                const unit = currency.value === 'USD' ? Number(options.quota_per_usd || state.quotaPerUsd || 0) : Number(options.quota_per_cny || 0);
-                return Math.round(Number(amount.value || 0) * unit);
-            });
+            const pointUnit = computed(() => currency.value === 'USD' ? Number(options.quota_per_usd || 0) : Number(options.quota_per_cny || 0));
+            const previewPoints = computed(() => Math.round(Number(amount.value || 0) * pointUnit.value));
+            const convertPoints = computed(() => Math.round(Number(convertAmount.value || 0) * pointUnit.value));
             const methods = computed(() => (Array.isArray(options.methods) && options.methods.length ? options.methods : ['alipay']));
-            const amountMin = computed(() => currency.value === 'USD' ? Math.max(0.01, Number(options.min || 0.01) / Number(options.usd_rate || 7.2)) : Number(options.min || 0.01));
+            const amountMin = computed(() => currency.value === 'USD' ? Math.max(0.01, 1 / Number(options.usd_rate || 7.2)) : 1);
             const amountMax = computed(() => currency.value === 'USD' ? Math.max(amountMin.value, Number(options.max || 10000) / Number(options.usd_rate || 7.2)) : Number(options.max || 10000));
 
             function currencyLabel(value) {
@@ -5595,8 +6210,8 @@
             }
 
             function orderMoney(row) {
-                const currency = row.currency || 'CNY';
-                return (currency === 'USD' ? '$' : '¥') + Number(row.amount || 0).toFixed(2);
+                const unit = row.currency || 'CNY';
+                return (unit === 'USD' ? '$' : '¥') + Number(row.amount || 0).toFixed(2);
             }
 
             function methodLabel(value) {
@@ -5610,11 +6225,21 @@
                 return { pending: 'warning', paid: 'primary', delivered: 'success', closed: 'info' }[status] || 'info';
             }
 
+            async function loadPoints() {
+                try {
+                    const { data } = await api.get('/points/transactions');
+                    pointTransactions.value = data.data || [];
+                } catch (e) {
+                    ElMessage.error(errMsg(e, '奇点流水加载失败'));
+                }
+            }
+
             async function load() {
                 loading.value = true;
                 try {
                     const [opt, list] = await Promise.all([api.get('/recharge/options'), api.get('/recharge/orders')]);
                     Object.assign(options, opt.data.data || {});
+                    options.presets = Array.isArray(options.presets) && options.presets.includes(1) ? options.presets : [1, 10, 30, 50, 100, 200, 500];
                     orders.value = list.data.data || [];
                     if (options.enabled) {
                         payType.value = methods.value.includes(options.type) ? options.type : methods.value[0];
@@ -5626,7 +6251,9 @@
                     const me = await api.get('/me');
                     state.user = me.data.user;
                     state.usdCnyRate = Number(me.data.usd_cny_rate || state.usdCnyRate);
+                    state.quotaPerCny = Number(me.data.quota_per_cny || state.quotaPerCny || 70000);
                     applyPricingMode(me.data.pricing_mode || state.pricingMode);
+                    await loadPoints();
                 } catch (e) {
                     ElMessage.error(errMsg(e));
                 } finally {
@@ -5634,11 +6261,21 @@
                 }
             }
 
+            async function refreshUser() {
+                const me = await api.get('/me');
+                state.user = me.data.user;
+            }
+
             async function create() {
                 if (!options.enabled) return;
+                const cnyValue = currency.value === 'USD' ? Number(amount.value || 0) * Number(options.usd_rate || 7.2) : Number(amount.value || 0);
+                if (cnyValue < 1) {
+                    return ElMessage.warning('单笔最低 1 CNY');
+                }
                 creating.value = true;
                 try {
-                    const { data } = await api.post('/recharge/orders', { amount: amount.value, pay_type: payType.value, currency: currency.value });
+                    const wallet = walletTab.value === 'points' ? 'points' : 'balance';
+                    const { data } = await api.post('/recharge/orders', { amount: amount.value, pay_type: payType.value, currency: currency.value, wallet });
                     if (data.data && data.data.pay_url) {
                         location.href = data.data.pay_url;
                     }
@@ -5649,6 +6286,30 @@
                 }
             }
 
+            async function convert() {
+                const cnyValue = currency.value === 'USD' ? Number(convertAmount.value || 0) * Number(options.usd_rate || 7.2) : Number(convertAmount.value || 0);
+                if (cnyValue < 1) {
+                    return ElMessage.warning('单次最低兑换 1 CNY');
+                }
+                converting.value = true;
+                try {
+                    const { data } = await api.post('/points/convert', { amount: convertAmount.value, currency: currency.value });
+                    ElMessage.success(data.message || '兑换成功');
+                    await refreshUser();
+                    await loadPoints();
+                    await loadOrders();
+                } catch (e) {
+                    ElMessage.error(errMsg(e));
+                } finally {
+                    converting.value = false;
+                }
+            }
+
+            async function loadOrders() {
+                const { data } = await api.get('/recharge/orders');
+                orders.value = data.data || [];
+            }
+
             function goPay(order) {
                 if (order.pay_url) {
                     location.href = order.pay_url;
@@ -5657,7 +6318,7 @@
 
             onMounted(load);
 
-            return { ...common(), options, amount, amountMin, amountMax, payType, currency, currencies, currencySymbol, currencyLabel, orderMoney, methods, methodLabel, orders, loading, creating, previewQuota, statusText, statusType, load, create, goPay };
+            return { ...common(), options, walletTab, amount, convertAmount, amountMin, amountMax, payType, currency, currencies, currencySymbol, currencyLabel, orderMoney, methods, methodLabel, orders, pointTransactions, loading, creating, converting, previewPoints, convertPoints, statusText, statusType, load, loadOrders, loadPoints, create, convert, goPay };
         },
     };
 
@@ -5709,12 +6370,12 @@
                     </el-form-item>
                     <el-form-item label="1 元到账额度">
                         <el-input-number v-model="form.quota_per_cny" :min="1" :step="10000" style="width: 220px" />
-                        <span class="form-tip">额度</span>
+                        <span class="form-tip">余额 / 奇点通用</span>
                     </el-form-item>
                     <el-form-item label="1 美元到账额度">
                         <el-input-number v-model="form.quota_per_usd" :min="1" :step="100000" style="width: 220px" disabled />
                         <span class="form-tip">额度</span>
-                        <div class="hint">美元充值直接按这个额度到账；在这里只展示，修改请到「系统设置 → 额度换算」。</div>
+                        <div class="hint">美元充值按这个额度到账；余额和奇点共用同一换算，修改请到「系统设置 → 额度换算」。</div>
                     </el-form-item>
                     <el-form-item label="单笔限额（CNY）">
                         <el-input-number v-model="form.min" :min="0.01" :precision="2" style="width: 140px" />
@@ -5723,7 +6384,7 @@
                         <span class="form-tip">元</span>
                     </el-form-item>
                     <el-form-item label="商品名">
-                        <el-input v-model="form.shop_name" placeholder="奇点充值" />
+                        <el-input v-model="form.shop_name" placeholder="ZZ 中转站充值" />
                     </el-form-item>
                     <el-form-item label="异步回调地址">
                         <el-input v-model="form.notify_url" placeholder="留空使用 /api/pay/notify" />
@@ -5779,7 +6440,7 @@
                         </template>
                     </el-table-column>
                     <el-table-column label="类型" width="110">
-                        <template #default="{ row }"><el-tag :type="row.order_type === 'plan' ? 'success' : 'info'" size="small">{{ row.order_type === 'plan' ? (row.plan_name || '套餐') : '充值' }}</el-tag></template>
+                        <template #default="{ row }"><el-tag :type="row.order_type === 'plan' ? 'warning' : (row.order_type === 'points' ? 'success' : 'info')" size="small">{{ row.order_type === 'plan' ? (row.plan_name || '套餐') : (row.order_type === 'points' ? '奇点' : '余额') }}</el-tag></template>
                     </el-table-column>
                     <el-table-column prop="username" label="用户" width="100" />
                     <el-table-column label="订单金额" width="110" align="right">
@@ -5788,8 +6449,12 @@
                     <el-table-column label="实付人民币" width="110" align="right">
                         <template #default="{ row }">¥{{ Number(row.pay_amount || row.amount).toFixed(2) }}</template>
                     </el-table-column>
-                    <el-table-column label="额度" width="120" align="right">
-                        <template #default="{ row }">{{ fmt(row.quota) }}</template>
+                    <el-table-column label="到账内容" width="190" align="right">
+                        <template #default="{ row }">
+                            <span v-if="row.order_type === 'plan'">{{ row.plan_name || '套餐' }} · {{ fmt(row.token_quota) }} 套餐余额</span>
+                            <span v-else-if="row.order_type === 'points'">{{ fmt(row.points_amount) }} 奇点</span>
+                            <span v-else>{{ balanceMoney(row.quota) }}</span>
+                        </template>
                     </el-table-column>
                     <el-table-column label="状态" width="100">
                         <template #default="{ row }"><el-tag :type="statusType(row.status)" size="small">{{ statusText(row.status) }}</el-tag></template>
@@ -5828,9 +6493,9 @@
                 usd_rate: 7.2,
                 quota_per_cny: 70000,
                 quota_per_usd: 500000,
-                min: 0.01,
+                min: 1,
                 max: 10000,
-                shop_name: '奇点充值',
+                shop_name: 'ZZ 中转站充值',
                 notify_url: '',
                 return_url: '',
             });
@@ -5973,10 +6638,10 @@
                         <el-input-number v-model="form.default_quota" :min="0" :step="500000" style="width: 240px" />
                         <div class="hint">约 {{ usd(form.default_quota) }}，注册后自动到账。</div>
                     </el-form-item>
-                    <el-form-item label="额度换算">
+                    <el-form-item label="奇点换算">
                         <el-input-number v-model="form.quota_per_usd" :min="1000" :max="100000000" :step="100000" style="width: 240px" />
-                        <span class="form-tip">1 美元 = 多少额度</span>
-                        <div class="hint">默认 500000。额度就是账户余额，调用模型时直接扣减，不是独立积分；修改后新的调用按新比例计费，历史日志不重算。</div>
+                        <span class="form-tip">1 美元 = 多少奇点</span>
+                        <div class="hint">默认 70000。账户余额和奇点共用这一换算比例；套餐余额是独立额度。修改后新的调用按新比例计费，历史日志不重算。</div>
                     </el-form-item>
                     <el-form-item label="计费币种">
                         <el-radio-group v-model="form.pricing_mode">
@@ -6056,7 +6721,7 @@
                         <div class="hint" v-if="currentMailPreset && currentMailPreset.fromHint">{{ currentMailPreset.fromHint }}</div>
                     </el-form-item>
                     <el-form-item label="发件人名称">
-                        <el-input v-model="form.mail_from_name" placeholder="例如 奇点" />
+                        <el-input v-model="form.mail_from_name" placeholder="例如 ZZ 中转站" />
                     </el-form-item>
                     <el-form-item>
                         <el-button type="primary" :loading="saving" @click="save">保存设置</el-button>
@@ -6525,14 +7190,25 @@
                 <el-descriptions :column="2" border>
                     <el-descriptions-item label="用户名">{{ state.user ? state.user.username : '-' }}</el-descriptions-item>
                     <el-descriptions-item label="角色">{{ state.user && state.user.role === 'admin' ? '管理员' : '普通用户' }}</el-descriptions-item>
-                    <el-descriptions-item label="账户余额">{{ state.user ? usd(state.user.quota) : '-' }}</el-descriptions-item>
-                    <el-descriptions-item label="累计使用">{{ state.user ? usd(state.user.used_quota) : '-' }}</el-descriptions-item>
+                    <el-descriptions-item label="账户余额">{{ state.user ? balanceMoney(state.user.balance) : '-' }}</el-descriptions-item>
+                    <el-descriptions-item label="奇点余额">{{ state.user ? fmt(state.user.points) : '-' }}</el-descriptions-item>
+                    <el-descriptions-item label="套餐余额">{{ state.user ? fmt(state.user.plan_balance) : '-' }}</el-descriptions-item>
+                    <el-descriptions-item label="累计调用价值">{{ state.user ? balanceMoney(state.user.used_quota) : '-' }}</el-descriptions-item>
                     <el-descriptions-item label="邀请码">
                         <span v-if="inviteCode" class="key-cell"><span class="mono">{{ inviteCode }}</span><el-button link type="primary" @click="copyText(inviteCode)">复制</el-button></span>
                         <span v-else class="muted">-</span>
                     </el-descriptions-item>
                     <el-descriptions-item label="注册时间">{{ state.user ? dt(state.user.created_at) : '-' }}</el-descriptions-item>
                 </el-descriptions>
+            </div>
+
+            <div class="panel" style="max-width: 760px">
+                <div class="panel-title">扣费顺序</div>
+                <el-radio-group v-model="priority" @change="savePriority">
+                    <el-radio-button label="balance">余额优先</el-radio-button>
+                    <el-radio-button label="points">奇点优先</el-radio-button>
+                </el-radio-group>
+                <p class="muted" style="margin: 12px 0 0">余额优先：套餐余额 → 账户余额 → 奇点；奇点优先：奇点 → 套餐余额 → 账户余额。余额可以兑换奇点，奇点不能换回余额。</p>
             </div>
 
             <div class="panel" style="max-width: 760px">
@@ -6553,6 +7229,17 @@
         setup() {
             const saving = ref(false);
             const pwd = reactive({ old_password: '', new_password: '' });
+            const priority = ref(state.user?.billing_priority === 'points' ? 'points' : 'balance');
+
+            async function savePriority(value) {
+                try {
+                    const { data } = await api.put('/me/billing-priority', { billing_priority: value });
+                    if (state.user && data.user) Object.assign(state.user, data.user);
+                    ElMessage.success('扣费顺序已更新');
+                } catch (e) {
+                    ElMessage.error(errMsg(e, '扣费顺序更新失败'));
+                }
+            }
             const inviteCode = computed(() => {
                 return state.user && state.user.invite_code ? state.user.invite_code : '';
             });
@@ -6574,7 +7261,7 @@
                 }
             }
 
-            return { ...common(), saving, pwd, inviteCode, changePassword };
+            return { ...common(), saving, pwd, inviteCode, priority, savePriority, changePassword };
         },
     };
 
@@ -6786,7 +7473,7 @@ export ANTHROPIC_AUTH_TOKEN=sk-你的令牌</pre>
         <div v-else class="layout">
             <aside class="sidebar">
                 <a class="side-brand" href="/">
-                    <span class="brand-mark">奇</span>
+                    <span class="brand-mark">Z</span>
                     <span class="side-brand-text">
                         <strong>{{ state.siteName }}</strong>
                         <small>{{ adminEntry ? '站点后台' : 'API 中转平台' }}</small>
@@ -6813,7 +7500,7 @@ export ANTHROPIC_AUTH_TOKEN=sk-你的令牌</pre>
                         <el-icon><HomeFilled /></el-icon>
                         <span>返回官网</span>
                     </a>
-                    <div class="side-version">奇点 v1.0</div>
+                    <div class="side-version">ZZ 中转站 v1.0</div>
                 </div>
             </aside>
 
@@ -6870,7 +7557,8 @@ export ANTHROPIC_AUTH_TOKEN=sk-你的令牌</pre>
                             <button type="button" :class="{ active: state.displayCurrency === 'CNY' }" :disabled="state.pricingMode !== 'USER'" @click="setDisplayCurrency('CNY')">CNY</button>
                             <button type="button" :class="{ active: state.displayCurrency === 'USD' }" :disabled="state.pricingMode !== 'USER'" @click="setDisplayCurrency('USD')">USD</button>
                         </div>
-                        <div class="quota-chip" v-if="!adminEntry"><span>余额</span><b>{{ balance }}</b></div>
+                        <div class="quota-chip" v-if="!adminEntry"><span>余额</span><b>{{ balanceMoney(state.user ? state.user.balance : 0) }}</b></div>
+                        <div class="quota-chip" v-if="!adminEntry"><span>奇点</span><b>{{ balance }}</b></div>
                         <el-dropdown @command="onCommand">
                             <span class="user-btn">
                                 <span class="avatar">{{ avatar }}</span>
@@ -6907,7 +7595,7 @@ export ANTHROPIC_AUTH_TOKEN=sk-你的令牌</pre>
                     return [
                         { group: '站点管理' },
                         { path: '/dashboard', title: '仪表盘', icon: 'Odometer' },
-                        { path: '/usage', title: 'Token 统计', icon: 'TrendCharts' },
+                        { path: '/usage', title: '用量统计', icon: 'TrendCharts' },
                         { path: '/channels', title: '渠道管理', icon: 'Connection' },
                         { path: '/balances', title: 'API 余额', icon: 'Coin' },
                         { path: '/prices', title: '模型与价格', icon: 'PriceTag' },
@@ -6935,7 +7623,7 @@ export ANTHROPIC_AUTH_TOKEN=sk-你的令牌</pre>
                     { path: '/playground', title: 'Playground', icon: 'ChatDotRound' },
                     { path: '/tokens', title: '令牌管理', icon: 'Key' },
                     { group: '使用记录' },
-                    { path: '/usage', title: 'Token 统计', icon: 'TrendCharts' },
+                    { path: '/usage', title: '用量统计', icon: 'TrendCharts' },
                     { path: '/logs', title: '调用日志', icon: 'Document' },
                     { path: '/billing', title: '账单中心', icon: 'Tickets' },
                     { path: '/docs', title: '接入文档', icon: 'Reading' },
@@ -6952,7 +7640,7 @@ export ANTHROPIC_AUTH_TOKEN=sk-你的令牌</pre>
 
             const pageTitle = computed(() => {
                 const hit = menus.value.find((item) => item.path === state.route);
-                const extra = { '/plans': '月付套餐', '/playground': 'Playground', '/usage': 'Token 统计', '/admin-plans': '套餐管理', '/profit': '成本利润' };
+                const extra = { '/plans': '月付套餐', '/playground': 'Playground', '/usage': '用量统计', '/admin-plans': '套餐管理', '/profit': '成本利润' };
                 return hit ? hit.title : (extra[state.route] || '仪表盘');
             });
 
@@ -7079,7 +7767,7 @@ export ANTHROPIC_AUTH_TOKEN=sk-你的令牌</pre>
             }
 
             const currentView = computed(() => views[state.route] || DashboardPage);
-            const balance = computed(() => (state.user ? usd(state.user.quota) : '-'));
+            const balance = computed(() => (state.user ? fmt(state.user.points) : '-'));
             const avatar = computed(() => (state.user ? state.user.username.slice(0, 1).toUpperCase() : 'U'));
 
             function guard() {

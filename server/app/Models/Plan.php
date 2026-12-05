@@ -7,7 +7,7 @@ use Illuminate\Database\Eloquent\Model;
 class Plan extends Model
 {
     protected $fillable = [
-        'code', 'name', 'description', 'price_cny', 'quota',
+        'code', 'name', 'description', 'price_cny', 'quota', 'token_quota',
         'duration_days', 'features', 'status', 'sort', 'card_theme', 'card_effect',
     ];
 
@@ -16,6 +16,7 @@ class Plan extends Model
         return [
             'price_cny' => 'float',
             'quota' => 'integer',
+            'token_quota' => 'integer',
             'duration_days' => 'integer',
             'status' => 'boolean',
             'sort' => 'integer',
@@ -46,6 +47,7 @@ class Plan extends Model
             'description' => $this->description,
             'price_cny' => (float) $this->price_cny,
             'quota' => (int) $this->quota,
+            'token_quota' => (int) $this->token_quota,
             'duration_days' => (int) $this->duration_days,
             'features' => $this->featureList(),
             'status' => (bool) $this->status,

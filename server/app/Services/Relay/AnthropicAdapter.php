@@ -278,13 +278,16 @@ class AnthropicAdapter
 
     public static function usageFromResponse(array $response): array
     {
-        $prompt = (int) ($response['usage']['input_tokens'] ?? 0)
-            + (int) ($response['usage']['cache_creation_input_tokens'] ?? 0)
-            + (int) ($response['usage']['cache_read_input_tokens'] ?? 0);
+        $cacheRead = (int) ($response['usage']['cache_read_input_tokens'] ?? 0);
+        $cacheCreation = (int) ($response['usage']['cache_creation_input_tokens'] ?? 0);
+        $prompt = (int) ($response['usage']['input_tokens'] ?? 0) + $cacheCreation + $cacheRead;
         $completion = (int) ($response['usage']['output_tokens'] ?? 0);
 
         return [
             'prompt_tokens' => $prompt,
+            'context_tokens' => $prompt,
+            'cached_tokens' => $cacheRead,
+            'cache_creation_tokens' => $cacheCreation,
             'completion_tokens' => $completion,
             'total_tokens' => $prompt + $completion,
         ];
@@ -313,10 +316,14 @@ class AnthropicAdapter
 
         if ($type === 'message_start') {
             $message = $event['message'] ?? [];
+            $cacheRead = (int) ($message['usage']['cache_read_input_tokens'] ?? 0);
+            $cacheCreation = (int) ($message['usage']['cache_creation_input_tokens'] ?? 0);
             $ctx['id'] = $message['id'] ?? $ctx['id'];
             $ctx['usage']['prompt_tokens'] = (int) ($message['usage']['input_tokens'] ?? 0)
-                + (int) ($message['usage']['cache_creation_input_tokens'] ?? 0)
-                + (int) ($message['usage']['cache_read_input_tokens'] ?? 0);
+                + $cacheCreation + $cacheRead;
+            $ctx['usage']['context_tokens'] = $ctx['usage']['prompt_tokens'];
+            $ctx['usage']['cached_tokens'] = $cacheRead;
+            $ctx['usage']['cache_creation_tokens'] = $cacheCreation;
             $ctx['started'] = true;
             $chunks[] = self::chunk($ctx, ['role' => 'assistant', 'content' => ''], null);
         }

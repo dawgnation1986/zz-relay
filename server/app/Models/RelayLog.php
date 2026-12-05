@@ -10,8 +10,9 @@ class RelayLog extends Model
 
     protected $fillable = [
         'user_id', 'token_id', 'channel_id', 'model', 'prompt_tokens',
-        'completion_tokens', 'total_tokens', 'quota', 'amount', 'latency_ms',
-        'is_stream', 'is_estimated', 'status', 'error', 'ip', 'created_at',
+        'context_tokens', 'cached_tokens', 'cache_creation_tokens',
+        'completion_tokens', 'total_tokens', 'quota', 'quota_charged', 'points_charged', 'token_quota', 'billing_source',
+        'amount', 'latency_ms', 'is_stream', 'is_estimated', 'status', 'error', 'ip', 'created_at',
     ];
 
     protected function casts(): array
@@ -41,6 +42,9 @@ class RelayLog extends Model
 
     public function toApiArray(): array
     {
+        $contextTokens = (int) ($this->context_tokens ?: $this->prompt_tokens);
+        $cachedTokens = (int) $this->cached_tokens;
+
         return [
             'id' => $this->id,
             'user_id' => $this->user_id,
@@ -49,9 +53,17 @@ class RelayLog extends Model
             'channel_name' => $this->relationLoaded('channel') ? $this->channel?->name : null,
             'model' => $this->model,
             'prompt_tokens' => $this->prompt_tokens,
+            'context_tokens' => $contextTokens,
+            'cached_tokens' => $cachedTokens,
+            'cache_creation_tokens' => (int) $this->cache_creation_tokens,
+            'cache_hit_rate' => $contextTokens > 0 ? round($cachedTokens * 100 / $contextTokens, 1) : 0,
             'completion_tokens' => $this->completion_tokens,
             'total_tokens' => $this->total_tokens,
             'quota' => $this->quota,
+            'quota_charged' => (int) $this->quota_charged,
+            'points_charged' => (int) $this->points_charged,
+            'token_quota' => (int) $this->token_quota,
+            'billing_source' => $this->billing_source ?: 'balance',
             'amount' => (float) $this->amount,
             'latency_ms' => $this->latency_ms,
             'is_stream' => $this->is_stream,

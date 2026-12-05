@@ -52,7 +52,8 @@ export async function authenticate(req, db, config) {
 
   const token = await db.get(
     `SELECT t.*, u.id AS account_id, u.status AS account_status, u.quota AS account_quota,
-            u.used_quota AS account_used_quota
+            u.used_quota AS account_used_quota, u.points AS account_points, u.points_used AS account_points_used,
+            u.billing_priority AS account_billing_priority, u.token_used AS account_token_used
      FROM tokens t
      INNER JOIN users u ON u.id = t.user_id
      WHERE t.key = ?
@@ -92,7 +93,11 @@ export async function authenticate(req, db, config) {
       id: token.user_id,
       status: asBool(token.account_status),
       quota: Number(token.account_quota || 0),
+      points: Number(token.account_points || 0),
       used_quota: Number(token.account_used_quota || 0),
+      points_used: Number(token.account_points_used || 0),
+      token_used: Number(token.account_token_used || 0),
+      billing_priority: token.account_billing_priority === 'points' ? 'points' : 'balance',
     },
     ip,
   };

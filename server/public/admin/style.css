@@ -1,5 +1,5 @@
 /* ============================================================
-   奇点 · 控制台
+   ZZ 中转站 · 控制台
    白底为主，蓝色强调
    ============================================================ */
 
@@ -2307,11 +2307,38 @@ a {
     }
 
     .side-brand {
+        flex-direction: column;
+        align-items: center;
         justify-content: center;
-        padding: 4px 0 14px;
+        gap: 4px;
+        padding: 4px 0 12px;
     }
 
-    .side-brand-text,
+    .side-brand .brand-mark {
+        width: 32px;
+        height: 32px;
+        flex-basis: 32px;
+        border-radius: 9px;
+    }
+
+    .side-brand-text {
+        align-items: center;
+        width: 100%;
+    }
+
+    .side-brand-text strong {
+        max-width: 100%;
+        font-size: 9.5px;
+        text-align: center;
+        letter-spacing: 0;
+    }
+
+    .side-brand-text small {
+        font-size: 7px;
+        letter-spacing: 0;
+        margin-top: 2px;
+    }
+
     .side-menu .el-menu-item span,
     .side-link span,
     .side-version,
@@ -3199,6 +3226,7 @@ a {
 }
 
 .plans-current {
+    position: relative;
     display: flex;
     flex-direction: column;
     gap: 3px;
@@ -3207,6 +3235,32 @@ a {
     border: 1px solid var(--line);
     border-radius: 10px;
     background: #f8fafc;
+    overflow: hidden;
+    isolation: isolate;
+}
+
+.plans-current > * {
+    position: relative;
+    z-index: 2;
+}
+
+.plans-current.plan-theme-blue {
+    border-color: #93c5fd;
+    background: linear-gradient(155deg, #f8fbff 0%, #dbeafe 100%);
+}
+
+.plans-current.plan-theme-gold {
+    --sand-a: rgba(180, 83, 9, .30);
+    --sand-b: rgba(251, 191, 36, .24);
+    border-color: #fcd34d;
+    background: linear-gradient(155deg, #fffdf5 0%, #fef3c7 100%);
+}
+
+.plans-current.plan-theme-red {
+    --sand-a: rgba(185, 28, 28, .25);
+    --sand-b: rgba(251, 113, 133, .20);
+    border-color: #fca5a5;
+    background: linear-gradient(155deg, #fff8f8 0%, #ffe4e6 100%);
 }
 
 .plans-current span,
@@ -3594,7 +3648,8 @@ a {
 }
 
 .plan-card.plan-effect-sand::before,
-.stat-card.plan-effect-sand::before {
+.stat-card.plan-effect-sand::before,
+.plans-current.plan-effect-sand::before {
     content: "";
     position: absolute;
     z-index: 0;
@@ -3611,7 +3666,8 @@ a {
 }
 
 .plan-card.plan-effect-sand::after,
-.stat-card.plan-effect-sand::after {
+.stat-card.plan-effect-sand::after,
+.plans-current.plan-effect-sand::after {
     content: "";
     position: absolute;
     z-index: 1;
@@ -3672,7 +3728,9 @@ a {
     .plan-card.plan-effect-sand::before,
     .plan-card.plan-effect-sand::after,
     .stat-card.plan-effect-sand::before,
-    .stat-card.plan-effect-sand::after {
+    .stat-card.plan-effect-sand::after,
+    .plans-current.plan-effect-sand::before,
+    .plans-current.plan-effect-sand::after {
         animation: none;
     }
 }
@@ -3702,14 +3760,16 @@ a {
 }
 
 .plan-card.plan-effect-sand::before,
-.stat-card.plan-effect-sand::before {
+.stat-card.plan-effect-sand::before,
+.plans-current.plan-effect-sand::before {
     inset: 0;
     border-radius: inherit;
     animation: plan-sand-pan 18s linear infinite;
 }
 
 .plan-card.plan-effect-sand::after,
-.stat-card.plan-effect-sand::after {
+.stat-card.plan-effect-sand::after,
+.plans-current.plan-effect-sand::after {
     inset: 0;
     border-radius: inherit;
     background-size: 240% 100%;
@@ -3729,8 +3789,41 @@ a {
     100% { background-position: 220% 0; opacity: 0; }
 }
 
-/* 品牌标记使用文字“奇”，不再显示旧字标图片。 */
-.brand-mark {
-    background: linear-gradient(135deg, #2563eb 0%, #0ea5e9 100%);
-    color: #fff;
+
+
+/* ===== 余额 / 奇点双钱包 ===== */
+.wallet-flow {
+    position: relative;
+    margin-bottom: 18px;
+    padding: 20px 22px;
+    border: 1px solid #dbe7f5;
+    border-radius: 18px;
+    background:
+        radial-gradient(900px 280px at 0% -20%, rgba(37, 99, 235, .14), transparent 60%),
+        radial-gradient(700px 240px at 100% 120%, rgba(14, 165, 233, .12), transparent 60%),
+        #f8fbff;
+    box-shadow: 0 14px 36px rgba(37, 99, 235, .08);
+}
+.wallet-flow-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
+.wallet-flow-head b { display: block; font-size: 17px; color: #10233f; letter-spacing: .02em; }
+.wallet-flow-head small { display: block; margin-top: 5px; color: #64748b; font-size: 13px; line-height: 1.7; }
+.wallet-flow-steps { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-top: 16px; }
+.wallet-flow-step { display: flex; gap: 11px; align-items: flex-start; padding: 13px 14px; border-radius: 13px; background: rgba(255, 255, 255, .78); border: 1px solid rgba(203, 221, 242, .9); }
+.wallet-flow-step b { display: block; font-size: 14px; color: #1e3a5f; }
+.wallet-flow-step small { display: block; margin-top: 4px; color: #7b8ca3; font-size: 12px; line-height: 1.6; }
+.wallet-flow-num { flex: 0 0 26px; width: 26px; height: 26px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; background: #2563eb; color: #fff; font-size: 13px; font-weight: 700; box-shadow: 0 6px 14px rgba(37, 99, 235, .28); }
+.wallet-flow-note { margin-top: 14px; padding-top: 12px; border-top: 1px dashed #d5e3f2; color: #64748b; font-size: 13px; line-height: 1.8; }
+.wallet-flow-note b { color: #1d4ed8; }
+
+.wallet-tabs .el-tabs__header { margin-bottom: 18px; }
+.wallet-intro { display: flex; flex-direction: column; gap: 6px; padding: 14px 16px; margin-bottom: 14px; border-radius: 12px; background: #f5f9ff; border: 1px solid #e2edfb; }
+.wallet-intro b { color: #1e3a5f; font-size: 15px; }
+.wallet-intro span { color: #64748b; font-size: 13px; line-height: 1.8; }
+
+.text-success { color: #16a34a !important; }
+.text-danger { color: #dc2626 !important; }
+
+@media (max-width: 760px) {
+    .wallet-flow-steps { grid-template-columns: 1fr; }
+    .wallet-flow-head { flex-direction: column; }
 }

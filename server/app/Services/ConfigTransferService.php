@@ -28,7 +28,7 @@ class ConfigTransferService
      * 即使某个配置项还没保存过，导出文件也保留完整字段，迁移后不会丢分类。
      */
     private const DEFAULT_SETTINGS = [
-        'site_name' => '奇点',
+        'site_name' => 'ZZ 中转站',
         'registration_enabled' => '1',
         'email_verification_required' => '0',
         'default_quota' => '500000',
@@ -67,7 +67,7 @@ class ConfigTransferService
         'payment_quota_per_cny' => '70000',
         'payment_min' => '0.01',
         'payment_max' => '10000',
-        'payment_shop_name' => '奇点充值',
+        'payment_shop_name' => 'ZZ 中转站充值',
         'payment_notify_url' => '',
         'payment_return_url' => '',
     ];
@@ -141,7 +141,7 @@ class ConfigTransferService
             'version' => self::VERSION,
             'exported_at' => now()->toIso8601String(),
             'site' => [
-                'name' => Setting::get('site_name', '奇点'),
+                'name' => Setting::get('site_name', 'ZZ 中转站'),
             ],
             'settings' => $settings,
             'secrets' => $secrets,
@@ -156,7 +156,7 @@ class ConfigTransferService
     public function import(array $data): array
     {
         if (($data['format'] ?? '') !== self::FORMAT) {
-            throw new \InvalidArgumentException('不是奇点配置文件');
+            throw new \InvalidArgumentException('不是ZZ 中转站配置文件');
         }
 
         if ((int) ($data['version'] ?? 0) > self::VERSION) {

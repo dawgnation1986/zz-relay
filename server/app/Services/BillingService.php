@@ -3,14 +3,20 @@
 namespace App\Services;
 
 use App\Models\ModelPrice;
+use App\Models\PointTransaction;
 use App\Models\RelayLog;
 use App\Models\Setting;
 use App\Models\Token;
 use App\Models\User;
+use App\Models\UserSubscription;
 use Illuminate\Support\Facades\DB;
 
 class BillingService
 {
+    public function __construct(private readonly TokenGrantService $tokenGrants)
+    {
+    }
+
     public function calculate(ModelPrice $price, int $promptTokens, int $completionTokens): int
     {
         if ((int) $price->fixed_quota > 0) {
@@ -31,8 +37,9 @@ class BillingService
             return '账号不存在';
         }
 
-        if ((int) $user->quota <= 0) {
-            return '账户额度不足，请先充值或兑换兑换码';
+        $planBalance = $this->tokenGrants->available($user);
+        if ((int) $user->quota <= 0 && $planBalance <= 0 && (int) $user->points <= 0) {
+            return '账户余额、套餐余额和奇点均已用完，请先充值、兑换或购买套餐';
         }
 
         if (! $token->unlimited && $token->quota_limit !== null && (int) $token->used_quota >= (int) $token->quota_limit) {
@@ -42,17 +49,120 @@ class BillingService
         return null;
     }
 
-    public function charge(User $user, Token $token, int $cost): void
+    /**
+     * 按用户选择的顺序扣费。余额优先时先扣会过期的套餐余额，再扣钱包余额；
+     * 奇点优先时先扣奇点，不足再按套餐余额、钱包余额补齐。1 奇点 = 1 内部额度。
+     *
+     * @return array{
+     *   quota_cost: int, quota_charged: int, quota_remaining: int,
+     *   token_used: int, token_remaining: int, points_charged: int, points_remaining: int,
+     *   billing_source: string, billing_priority: string
+     * }
+     */
+    public function charge(User $user, Token $token, int $cost, int $totalTokens = 0): array
     {
-        DB::transaction(function () use ($user, $token, $cost) {
-            User::query()->whereKey($user->id)->update([
-                'quota' => DB::raw('quota - '.(int) $cost),
+        $cost = max(0, $cost);
+
+        return DB::transaction(function () use ($user, $token, $cost) {
+            $fresh = User::query()->whereKey($user->id)->lockForUpdate()->firstOrFail();
+            $priority = ($fresh->billing_priority === 'points') ? 'points' : 'balance';
+            $availableQuota = max(0, (int) $fresh->quota);
+            $availablePlan = $this->tokenGrants->available($fresh);
+            $availablePoints = max(0, (int) $fresh->points);
+
+            $remaining = $cost;
+            $quotaCharged = 0;
+            $planUsed = 0;
+            $pointsCharged = 0;
+
+            if ($cost > 0) {
+                if ($priority === 'points') {
+                    $pointsCharged = min($availablePoints, $remaining);
+                    $remaining -= $pointsCharged;
+                    $planUsed = min($availablePlan, $remaining);
+                    $remaining -= $planUsed;
+                    $quotaCharged = min($availableQuota, $remaining);
+                } else {
+                    $planUsed = min($availablePlan, $remaining);
+                    $remaining -= $planUsed;
+                    $quotaCharged = min($availableQuota, $remaining);
+                    $remaining -= $quotaCharged;
+                    $pointsCharged = min($availablePoints, $remaining);
+                }
+            }
+
+            $consumed = $planUsed > 0
+                ? $this->tokenGrants->consume($fresh, $planUsed)
+                : ['used' => 0, 'by_subscription' => []];
+            $actualPlanUsed = (int) $consumed['used'];
+
+            // 并发下套餐余额可能少扣，剩余价值优先从同类余额补，再从奇点补。
+            if ($actualPlanUsed < $planUsed) {
+                $short = $planUsed - $actualPlanUsed;
+                $quotaRoom = max(0, $availableQuota - $quotaCharged);
+                $quotaAdd = min($quotaRoom, $short);
+                $quotaCharged += $quotaAdd;
+                $short -= $quotaAdd;
+                $pointsCharged += min(max(0, $availablePoints - $pointsCharged), $short);
+                $planUsed = $actualPlanUsed;
+            }
+
+            $quotaCharged = min($quotaCharged, $availableQuota);
+            $pointsCharged = min($pointsCharged, $availablePoints);
+
+            User::query()->whereKey($fresh->id)->update([
+                'quota' => DB::raw('quota - '.(int) $quotaCharged),
+                'points' => DB::raw('points - '.(int) $pointsCharged),
                 'used_quota' => DB::raw('used_quota + '.(int) $cost),
+                'points_used' => DB::raw('points_used + '.(int) $pointsCharged),
+                'token_used' => DB::raw('token_used + '.(int) $planUsed),
             ]);
+
+            if ($pointsCharged > 0) {
+                PointTransaction::query()->create([
+                    'user_id' => $fresh->id,
+                    'type' => 'consume',
+                    'amount' => -1 * $pointsCharged,
+                    'balance_after' => max(0, (int) $availablePoints - $pointsCharged),
+                    'remark' => 'API 调用扣费',
+                ]);
+            }
 
             Token::query()->whereKey($token->id)->update([
                 'used_quota' => DB::raw('used_quota + '.(int) $cost),
             ]);
+
+            foreach ($consumed['by_subscription'] as $subscriptionId => $units) {
+                UserSubscription::query()
+                    ->whereKey($subscriptionId)
+                    ->update(['token_used' => DB::raw('token_used + '.(int) $units)]);
+            }
+
+            $fresh->refresh();
+
+            $sources = [];
+            if ($planUsed > 0) {
+                $sources[] = 'plan_balance';
+            }
+            if ($quotaCharged > 0) {
+                $sources[] = 'balance';
+            }
+            if ($pointsCharged > 0) {
+                $sources[] = 'points';
+            }
+            $source = count($sources) === 0 ? 'none' : (count($sources) === 1 ? $sources[0] : 'mixed');
+
+            return [
+                'quota_cost' => $cost,
+                'quota_charged' => $quotaCharged,
+                'quota_remaining' => (int) $fresh->quota,
+                'token_used' => $planUsed,
+                'token_remaining' => $this->tokenGrants->available($fresh),
+                'points_charged' => $pointsCharged,
+                'points_remaining' => (int) $fresh->points,
+                'billing_source' => $source,
+                'billing_priority' => $priority,
+            ];
         });
     }
 
@@ -72,5 +182,10 @@ class BillingService
     public function amount(int $quota): float
     {
         return round($quota / max(1, Setting::quotaPerUsd()), 6);
+    }
+
+    public function availableTokens(?User $user): int
+    {
+        return $user ? $this->tokenGrants->available($user) : 0;
     }
 }

@@ -57,7 +57,7 @@ export class Relay {
       return;
     }
 
-    const preflight = this.billing.preflightError(token, user);
+    const preflight = await this.billing.preflightError(token, user);
 
     if (preflight) {
       sendError(res, 402, preflight, 'insufficient_quota');
@@ -176,9 +176,9 @@ export class Relay {
 
         const transformed = transformJson(result.json, upstream.adapter, endpoint, model, payload);
 
-        await this.finishSuccess({ token, user, price, model, channel, usage: transformed.usage, estimated: transformed.estimated, stream: false, start, ip });
+        const billing = await this.finishSuccess({ token, user, price, model, channel, usage: transformed.usage, estimated: transformed.estimated, stream: false, start, ip });
 
-        sendJson(res, 200, transformed.body);
+        sendJson(res, 200, this.attachBilling(transformed.body, transformed.usage, billing), this.billingHeaders(billing));
         return;
       } catch (error) {
         lastError = error.message || '上游返回异常';
@@ -234,13 +234,15 @@ export class Relay {
           }
 
           const transformed = transformJson(parsed, upstream.adapter, endpoint, model, payload);
+          const usage = this.finalUsage({ usage: transformed.usage, text: '' }, payload);
+          const billing = await this.finishSuccess({ token, user, price, model, channel, usage, estimated: transformed.estimated, stream: true, start, ip });
 
           openSse(res);
           await writeSseData(res, this.messageToChunk(transformed.body, model));
+          await writeSseData(res, this.billingChunk({ model }, usage, billing));
           await writeSseDone(res);
           res.end();
 
-          await this.finishSuccess({ token, user, price, model, channel, usage: transformed.usage, estimated: transformed.estimated, stream: true, start, ip });
           return;
         }
 
@@ -278,7 +280,6 @@ export class Relay {
             }
 
             if (data === '[DONE]') {
-              await writeSseDone(res);
               upstreamDone = true;
               return;
             }
@@ -331,13 +332,12 @@ export class Relay {
           setDeadline(null);
         }
 
-        for (const chunk of translator.finalize()) {
+        const finalChunks = translator.finalize();
+        const usage = this.finalUsage(translator.ctx, payload);
+
+        for (const chunk of finalChunks) {
           await writeSseData(res, chunk);
           sent = true;
-        }
-
-        if (!upstreamDone) {
-          await writeSseDone(res);
         }
 
         if (!sent) {
@@ -350,10 +350,11 @@ export class Relay {
           return;
         }
 
-        const usage = this.finalUsage(translator.ctx, payload);
+        const billing = await this.finishSuccess({ token, user, price, model, channel, usage, estimated: usage.estimated, stream: true, start, ip });
 
+        await writeSseData(res, this.billingChunk(translator.ctx, usage, billing));
+        await writeSseDone(res);
         res.end();
-        await this.finishSuccess({ token, user, price, model, channel, usage, estimated: usage.estimated, stream: true, start, ip });
         return;
       } catch (error) {
         lastError = error.message || '上游返回异常';
@@ -383,6 +384,9 @@ export class Relay {
   finalUsage(ctx, payload) {
     const usage = {
       prompt_tokens: asInt(ctx.usage?.prompt_tokens, 0),
+      context_tokens: asInt(ctx.usage?.context_tokens, 0),
+      cached_tokens: asInt(ctx.usage?.cached_tokens, 0),
+      cache_creation_tokens: asInt(ctx.usage?.cache_creation_tokens, 0),
       completion_tokens: asInt(ctx.usage?.completion_tokens, 0),
       total_tokens: asInt(ctx.usage?.total_tokens, 0),
     };
@@ -391,6 +395,10 @@ export class Relay {
     if (usage.prompt_tokens === 0) {
       usage.prompt_tokens = estimatePrompt(payload);
       estimated = true;
+    }
+
+    if (usage.context_tokens === 0) {
+      usage.context_tokens = usage.prompt_tokens;
     }
 
     if (usage.completion_tokens === 0 && ctx.text !== '') {
@@ -406,6 +414,9 @@ export class Relay {
   async finishSuccess({ token, user, price, model, channel, usage, estimated, stream, start, ip }) {
     const normalized = {
       prompt_tokens: asInt(usage.prompt_tokens, 0),
+      context_tokens: asInt(usage.context_tokens ?? usage.prompt_tokens, 0),
+      cached_tokens: asInt(usage.cached_tokens, 0),
+      cache_creation_tokens: asInt(usage.cache_creation_tokens, 0),
       completion_tokens: asInt(usage.completion_tokens, 0),
       total_tokens: asInt(usage.total_tokens, 0),
     };
@@ -415,10 +426,21 @@ export class Relay {
     }
 
     const cost = this.billing.calculate(price, normalized.prompt_tokens, normalized.completion_tokens);
+    let billing = {
+      quota_cost: cost,
+      quota_charged: 0,
+      quota_remaining: Number(user.quota || 0),
+      points_charged: 0,
+      points_remaining: Number(user.points || 0),
+      token_used: 0,
+      token_remaining: await this.billing.availableTokens(user.id),
+      billing_source: 'none',
+      billing_priority: user.billing_priority === 'points' ? 'points' : 'balance',
+    };
 
     if (cost > 0) {
       try {
-        await this.billing.charge(token, user, cost);
+        billing = await this.billing.charge(token, user, cost, normalized.total_tokens);
       } catch (error) {
         this.logger.error(`[billing] charge failed for token ${token.id}: ${error.message}`);
       }
@@ -430,9 +452,16 @@ export class Relay {
       channel_id: channel.id,
       model,
       prompt_tokens: normalized.prompt_tokens,
+      context_tokens: normalized.context_tokens,
+      cached_tokens: normalized.cached_tokens,
+      cache_creation_tokens: normalized.cache_creation_tokens,
       completion_tokens: normalized.completion_tokens,
       total_tokens: normalized.total_tokens,
       quota: cost,
+      quota_charged: billing.quota_charged || 0,
+      token_quota: billing.token_used || 0,
+      points_charged: billing.points_charged || 0,
+      billing_source: billing.billing_source || 'none',
       latency_ms: Math.max(0, Date.now() - start),
       is_stream: stream,
       is_estimated: estimated,
@@ -440,6 +469,108 @@ export class Relay {
       error: null,
       ip,
     });
+
+    return billing;
+  }
+
+  attachBilling(body, usage, billing) {
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+      return body;
+    }
+
+    const contextTokens = asInt(usage?.context_tokens ?? usage?.prompt_tokens, 0);
+    const cachedTokens = asInt(usage?.cached_tokens, 0);
+
+    if (!body.usage || typeof body.usage !== 'object' || Array.isArray(body.usage)) {
+      body.usage = {};
+    }
+
+    Object.assign(body.usage, {
+      context_tokens: contextTokens,
+      cached_tokens: cachedTokens,
+      cache_creation_tokens: asInt(usage?.cache_creation_tokens, 0),
+      quota_cost: asInt(billing.quota_cost, 0),
+      quota_charged: asInt(billing.quota_charged, 0),
+      quota_remaining: asInt(billing.quota_remaining, 0),
+      points_charged: asInt(billing.points_charged, 0),
+      points_remaining: asInt(billing.points_remaining, 0),
+      token_quota_used: asInt(billing.token_used, 0),
+      token_quota_remaining: asInt(billing.token_remaining, 0),
+      billing_source: billing.billing_source || 'none',
+      billing_priority: billing.billing_priority || 'balance',
+    });
+
+    if (cachedTokens > 0) {
+      body.usage.prompt_tokens_details = {
+        ...(body.usage.prompt_tokens_details || {}),
+        cached_tokens: cachedTokens,
+      };
+    }
+
+    body.billing = {
+      quota_cost: asInt(billing.quota_cost, 0),
+      quota_charged: asInt(billing.quota_charged, 0),
+      quota_remaining: asInt(billing.quota_remaining, 0),
+      points_charged: asInt(billing.points_charged, 0),
+      points_remaining: asInt(billing.points_remaining, 0),
+      token_quota_used: asInt(billing.token_used, 0),
+      token_quota_remaining: asInt(billing.token_remaining, 0),
+      source: billing.billing_source || 'none',
+      priority: billing.billing_priority || 'balance',
+    };
+
+    return body;
+  }
+
+  billingHeaders(billing) {
+    return {
+      'X-Quota-Cost': String(asInt(billing.quota_cost, 0)),
+      'X-Quota-Remaining': String(asInt(billing.quota_remaining, 0)),
+      'X-Token-Quota-Used': String(asInt(billing.token_used, 0)),
+      'X-Token-Quota-Remaining': String(asInt(billing.token_remaining, 0)),
+      'X-Points-Charged': String(asInt(billing.points_charged, 0)),
+      'X-Points-Remaining': String(asInt(billing.points_remaining, 0)),
+      'X-Billing-Source': billing.billing_source || 'none',
+      'X-Billing-Priority': billing.billing_priority || 'balance',
+    };
+  }
+
+  billingChunk(ctx, usage, billing) {
+    return {
+      id: ctx.id || `chatcmpl-${Date.now()}`,
+      object: 'chat.completion.chunk',
+      created: ctx.created || Math.floor(Date.now() / 1000),
+      model: ctx.model || '',
+      choices: [],
+      usage: {
+        prompt_tokens: asInt(usage.prompt_tokens, 0),
+        context_tokens: asInt(usage.context_tokens ?? usage.prompt_tokens, 0),
+        cached_tokens: asInt(usage.cached_tokens, 0),
+        cache_creation_tokens: asInt(usage.cache_creation_tokens, 0),
+        completion_tokens: asInt(usage.completion_tokens, 0),
+        total_tokens: asInt(usage.total_tokens, 0),
+        quota_cost: asInt(billing.quota_cost, 0),
+        quota_charged: asInt(billing.quota_charged, 0),
+        quota_remaining: asInt(billing.quota_remaining, 0),
+        points_charged: asInt(billing.points_charged, 0),
+        points_remaining: asInt(billing.points_remaining, 0),
+        token_quota_used: asInt(billing.token_used, 0),
+        token_quota_remaining: asInt(billing.token_remaining, 0),
+        billing_source: billing.billing_source || 'none',
+        billing_priority: billing.billing_priority || 'balance',
+      },
+      billing: {
+        quota_cost: asInt(billing.quota_cost, 0),
+        quota_charged: asInt(billing.quota_charged, 0),
+        quota_remaining: asInt(billing.quota_remaining, 0),
+        points_charged: asInt(billing.points_charged, 0),
+        points_remaining: asInt(billing.points_remaining, 0),
+        token_quota_used: asInt(billing.token_used, 0),
+        token_quota_remaining: asInt(billing.token_remaining, 0),
+        source: billing.billing_source || 'none',
+        priority: billing.billing_priority || 'balance',
+      },
+    };
   }
 
   preparePayload(payload, price, endpoint) {

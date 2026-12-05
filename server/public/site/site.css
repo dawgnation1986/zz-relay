@@ -1,5 +1,5 @@
 /* ============================================================
-   奇点 - 官网
+   ZZ 中转站 - 官网
    白底为主，蓝色为辅
    ============================================================ */
 
@@ -1542,8 +1542,80 @@ img, svg {
     }
 }
 
-/* 品牌标记使用文字“奇”，不再显示旧字标图片。 */
-.brand-mark {
-    background: linear-gradient(135deg, #2563eb 0%, #0ea5e9 100%);
-    color: #fff;
+
+
+/* ===== API 返回结果说明 ===== */
+.response-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 16px;
+}
+.response-card {
+    position: relative;
+    padding: 22px 20px 20px;
+    border: 1px solid #e1ebf7;
+    border-radius: 16px;
+    background: #fff;
+    box-shadow: 0 12px 30px rgba(30, 64, 175, .05);
+}
+.response-card.is-ok {
+    border-color: #bbf7d0;
+    background: linear-gradient(180deg, #f7fff9, #fff);
+}
+.response-code {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 52px;
+    height: 28px;
+    padding: 0 10px;
+    border-radius: 999px;
+    background: #eef4ff;
+    color: #1d4ed8;
+    font-size: 13px;
+    font-weight: 800;
+    letter-spacing: .04em;
+}
+.response-card.is-ok .response-code { background: #dcfce7; color: #15803d; }
+.response-card h3 { margin: 13px 0 7px; font-size: 17px; color: #10233f; }
+.response-card p { margin: 0; color: #64748b; font-size: 13px; line-height: 1.8; }
+.response-example {
+    margin-top: 18px;
+    border: 1px solid #1e3a5f;
+    border-radius: 16px;
+    overflow: hidden;
+    background: #0b1b33;
+    color: #dbeafe;
+}
+.response-example-head {
+    display: flex;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 13px 18px;
+    background: #10233f;
+    color: #cfe3ff;
+    font-size: 13px;
+}
+.response-example-head span { color: #8fb3dd; }
+.response-example pre { margin: 0; padding: 18px; overflow-x: auto; font-size: 13px; line-height: 1.75; }
+.response-example code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; color: #dbeafe; }
+.response-note {
+    display: grid;
+    gap: 6px;
+    margin-top: 16px;
+    padding: 15px 18px;
+    border: 1px dashed #cfe0f4;
+    border-radius: 13px;
+    background: #f8fbff;
+    color: #64748b;
+    font-size: 13px;
+    line-height: 1.75;
+}
+.response-note code { color: #1d4ed8; }
+
+@media (max-width: 900px) {
+    .response-grid { grid-template-columns: 1fr 1fr; }
+}
+@media (max-width: 620px) {
+    .response-grid { grid-template-columns: 1fr; }
 }

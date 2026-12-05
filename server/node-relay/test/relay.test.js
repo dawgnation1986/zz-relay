@@ -24,7 +24,8 @@ function createSchemaSql() {
     `CREATE TABLE users (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       username TEXT, email TEXT, password TEXT, role TEXT DEFAULT 'user',
-      quota INTEGER DEFAULT 0, used_quota INTEGER DEFAULT 0, status INTEGER DEFAULT 1,
+      quota INTEGER DEFAULT 0, points INTEGER DEFAULT 0, used_quota INTEGER DEFAULT 0, points_used INTEGER DEFAULT 0, status INTEGER DEFAULT 1,
+      billing_priority TEXT DEFAULT 'balance', token_used INTEGER DEFAULT 0,
       created_at TEXT, updated_at TEXT
     )`,
     `CREATE TABLE tokens (
@@ -54,10 +55,28 @@ function createSchemaSql() {
     `CREATE TABLE relay_logs (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       user_id INTEGER NOT NULL, token_id INTEGER, channel_id INTEGER, model TEXT,
-      prompt_tokens INTEGER DEFAULT 0, completion_tokens INTEGER DEFAULT 0,
-      total_tokens INTEGER DEFAULT 0, quota INTEGER DEFAULT 0, amount NUMERIC DEFAULT 0,
+      prompt_tokens INTEGER DEFAULT 0, context_tokens INTEGER DEFAULT 0,
+      cached_tokens INTEGER DEFAULT 0, cache_creation_tokens INTEGER DEFAULT 0,
+      completion_tokens INTEGER DEFAULT 0, total_tokens INTEGER DEFAULT 0,
+      quota INTEGER DEFAULT 0, quota_charged INTEGER DEFAULT 0, token_quota INTEGER DEFAULT 0, points_charged INTEGER DEFAULT 0, billing_source TEXT DEFAULT 'none',
+      amount NUMERIC DEFAULT 0,
       latency_ms INTEGER DEFAULT 0, is_stream INTEGER DEFAULT 0, is_estimated INTEGER DEFAULT 0,
       status INTEGER DEFAULT 200, error TEXT, ip TEXT, created_at TEXT
+    )`,
+    `CREATE TABLE point_transactions (
+      id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, type TEXT DEFAULT 'admin',
+      amount INTEGER NOT NULL, balance_after INTEGER DEFAULT 0, remark TEXT, operator_id INTEGER,
+      created_at TEXT, updated_at TEXT
+    )`,
+    `CREATE TABLE token_grants (
+      id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, subscription_id INTEGER,
+      source TEXT DEFAULT 'plan', source_id INTEGER, amount INTEGER DEFAULT 0, remaining INTEGER DEFAULT 0,
+      starts_at TEXT, expires_at TEXT, created_at TEXT, updated_at TEXT
+    )`,
+    `CREATE TABLE user_subscriptions (
+      id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, plan_id INTEGER, plan_name TEXT,
+      status TEXT DEFAULT 'active', token_quota INTEGER DEFAULT 0, token_used INTEGER DEFAULT 0,
+      created_at TEXT, updated_at TEXT
     )`,
     `CREATE TABLE settings (\`key\` TEXT PRIMARY KEY, value TEXT)`,
     `CREATE TABLE rate_limit_counters (\`key\` TEXT PRIMARY KEY, value INTEGER DEFAULT 0, expires_at TEXT)`,
@@ -351,6 +370,7 @@ test('non-streaming chat is proxied, charged and logged', async () => {
   assert.equal(log.status, 200);
   assert.equal(Number(log.total_tokens), 15);
   assert.equal(Number(log.quota), 15);
+  assert.equal(Number(log.quota_charged), 15);
 
   const upstream = mockBodies[mockBodies.length - 1];
   assert.equal(upstream.headers.authorization, 'Bearer test-channel-key');
@@ -566,6 +586,34 @@ test('model restrictions and quota preflight are enforced', async () => {
   assert.equal(noQuota.response.status, 402);
 
   await relay.db.run('UPDATE users SET quota = 100000 WHERE id = 1');
+});
+
+test('points-first billing deducts points and writes a point transaction', async () => {
+  await relay.db.run("UPDATE users SET quota = 100000, points = 50000, billing_priority = 'points' WHERE id = 1");
+
+  const response = await request('/v1/chat/completions', {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${TOKEN_KEY}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ model: 'test-model', messages: [{ role: 'user', content: 'points' }] }),
+  });
+
+  assert.equal(response.response.status, 200);
+
+  const user = await relay.db.get('SELECT quota, points, points_used FROM users WHERE id = 1');
+  assert.ok(Number(user.points) < 50000, 'points should be deducted first');
+  assert.ok(Number(user.points_used) > 0);
+  assert.equal(Number(user.quota), 100000);
+
+  const transaction = await relay.db.get("SELECT type, amount, balance_after FROM point_transactions WHERE user_id = 1 ORDER BY id DESC LIMIT 1");
+  assert.equal(transaction.type, 'consume');
+  assert.ok(Number(transaction.amount) < 0);
+  assert.equal(Number(transaction.balance_after), Number(user.points));
+
+  await relay.db.run("UPDATE users SET points = 0, points_used = 0, quota = 100000, billing_priority = 'balance' WHERE id = 1");
+  await relay.db.run('DELETE FROM point_transactions');
 });
 
 test('idle timeout starts after the upstream response headers', async () => {

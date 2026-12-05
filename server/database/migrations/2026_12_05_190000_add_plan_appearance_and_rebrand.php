@@ -25,12 +25,12 @@ return new class extends Migration
             DB::table('settings')
                 ->where('key', 'site_name')
                 ->whereIn('value', ['ZZ 中转站', 'ZZ Relay'])
-                ->update(['value' => '奇点']);
+                ->update(['value' => 'ZZ 中转站']);
 
             DB::table('settings')
                 ->where('key', 'payment_shop_name')
                 ->where('value', 'ZZ 中转站充值')
-                ->update(['value' => '奇点充值']);
+                ->update(['value' => 'ZZ 中转站充值']);
         }
     }
 
