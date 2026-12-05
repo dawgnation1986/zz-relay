@@ -81,7 +81,41 @@ RewriteCond %{REQUEST_FILENAME} !-d
 RewriteRule ^ index.php [L]
 ```
 
-### 4. PHP 扩展
+### 4. 默认文档
+
+`public/` 下同时有 `index.php` 和 `index.html`。正式环境推荐 `index.php` 优先，让 Laravel 处理路由和首页：
+
+```text
+index.php
+index.html
+versions.php
+index.htm
+default.php
+default.htm
+default.html
+```
+
+如果主机没有开启 `fileinfo`，首页的 `response()->file()` 会返回 500；测试阶段可以临时把 `index.html` 放到第一位，让静态首页绕过 PHP：
+
+```text
+index.html
+index.php
+versions.php
+index.htm
+default.php
+default.htm
+default.html
+```
+
+这不是正式修复。正式环境应开启 `fileinfo`，恢复 `index.php` 优先。Nginx 对应配置：
+
+```nginx
+index index.php index.html;
+```
+
+Apache 对应 `DirectoryIndex index.php index.html`。`index.php` 不能删除，API、安装器和后台路由都依赖它。
+
+### 5. PHP 扩展
 
 至少启用：
 
@@ -96,7 +130,7 @@ RewriteRule ^ index.php [L]
 
 `fileinfo` 不能关闭。没有它时，首页的 `response()->file()` 会在猜 MIME 时返回 500，API 仍可能是 200。测试阶段的绕过方式见 [共享虚拟主机部署](SHARED_HOSTING.md)。
 
-### 5. 安装
+### 6. 安装
 
 浏览器打开：
 
@@ -112,7 +146,7 @@ storage/app/install.key
 
 安装器会把配置写到根目录的 `.env`，把 SQLite 文件写到 `database/relay.sqlite`，把锁文件写到 `storage/app/install.lock`。
 
-### 6. 命令
+### 7. 命令
 
 在包根目录执行，不要再进入 `server`：
 

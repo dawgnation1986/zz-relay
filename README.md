@@ -180,7 +180,7 @@ export ANTHROPIC_AUTH_TOKEN=sk-你的Key
 - Web 根目录：源码仓库指向 `server/public`；GitHub 扁平发布包指向包根目录下的 `public`。不要把 Web 根目录指向项目根目录。
 - Nginx / Apache 配置参考 `deploy/` 目录，关键是关闭 `fastcgi_buffering` / `gzip`，并把超时调到 600 秒，否则流式输出会被缓冲成一次性返回
 
-共享虚拟主机不能把根目录指向 `server/public` 时，按实际运行目录补伪静态；规则目标都是该目录下的 `index.php`：
+共享虚拟主机不能把根目录指向 `server/public`（扁平发布包对应 `public`）时，按实际运行目录补伪静态；规则目标都是该目录下的 `index.php`：
 
 ```nginx
 location / {
@@ -211,7 +211,7 @@ default.html
 
 Nginx 对应配置是 `index index.html index.php;`。
 
-`index.php` 不能删除，API、安装器和后台路由还要使用它。正式环境开启 `fileinfo` 后，应恢复 `index.php` 优先，或直接把根目录指向 `server/public`。完整说明见 [共享虚拟主机部署](docs/SHARED_HOSTING.md)。
+`index.php` 不能删除，API、安装器和后台路由还要使用它。正式环境开启 `fileinfo` 后，应恢复 `index.php` 优先，或直接把根目录指向 `server/public`（扁平发布包为 `public`）。完整说明见 [共享虚拟主机部署](docs/SHARED_HOSTING.md)。
 
 - PHP 建议关闭 `output_buffering`，`max_execution_time=0`
 - 正式环境请把 `.env` 里的 `APP_DEBUG` 改为 `false`，并修改默认账号密码
