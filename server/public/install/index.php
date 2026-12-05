@@ -159,7 +159,8 @@ a:hover{text-decoration:underline}
 .top{background:#0f172a;color:#fff;padding:30px 24px}
 .top-inner{max-width:980px;margin:0 auto;display:flex;align-items:center;justify-content:space-between;gap:20px}
 .brand{display:flex;align-items:center;gap:12px;font-weight:700;font-size:18px;letter-spacing:.02em}
-.mark{width:38px;height:38px;border-radius:11px;background:#2563eb;display:grid;place-items:center;font-weight:800;font-size:17px;color:#fff}
+.mark{width:38px;height:38px;border-radius:11px;background:#2563eb;display:grid;place-items:center;font-weight:800;font-size:17px;color:#fff;overflow:hidden}
+.mark img{width:100%;height:100%;object-fit:contain;display:block}
 .top small{display:block;color:#94a3b8;font-size:12px;font-weight:400;margin-top:1px}
 .top-meta{color:#94a3b8;font-size:12px;text-align:right}
 .wrap{max-width:980px;margin:24px auto 48px;padding:0 18px}
@@ -205,7 +206,7 @@ pre{background:#0f172a;color:#dbeafe;padding:14px;border-radius:10px;overflow:au
 <body>
 <div class="top">
   <div class="top-inner">
-    <div class="brand"><span class="mark">Z</span><span>ZZ Relay<small>首次安装向导</small></span></div>
+    <div class="brand"><span class="mark"><?php if (is_file(dirname(__DIR__).'/assets/logo-mark.png')): ?><img src="../assets/logo-mark.png" alt="ZZ Relay"><?php else: ?>Z<?php endif; ?></span><span>ZZ Relay<small>首次安装向导</small></span></div>
     <div class="top-meta">不需要命令行<br>安装完成后自动锁定</div>
   </div>
 </div>

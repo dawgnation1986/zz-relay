@@ -356,6 +356,7 @@ admin / admin123456
 | 返回 403 | 已有 `server/.env`，且没有 `install.in-progress` | 新站点先备份并重命名 `.env`；正式站点不要重装 |
 | 返回 404 且提示安装已完成 | `server/storage/app/install.lock` 存在 | 已安装站点正常锁定；重装需先备份并移走 lock |
 | 提示数据库已经有表 | 目标库不是空库 | 换空库；或备份后清空表；安装器不会覆盖 |
+| `1071 Specified key was too long; max key length is 1000 bytes` | MySQL 默认表引擎是 MyISAM，或老版本 InnoDB；`utf8mb4` 下 `varchar(255)` 索引需要 1020 字节，超过 1000 字节 | 已修复：`password_reset_tokens`、`sessions`、`cache`、`jobs` 等默认迁移改用 120/191 长度，并增加 `Schema::hasTable` 判断，失败后可以直接重试 |
 | MySQL 连接失败 | 主机/端口/库名/用户名/密码错误，或用户没有权限 | 用面板或 `mysql` 客户端先验证连接；确认库已创建 |
 | 安装后登录失败 | 用了默认 `admin/admin123456`，但网页安装器已改成你填的账号 | 用安装表单里的管理员账号；忘记密码走找回或重建测试库 |
 | 页面 500 | PHP 扩展缺失、目录不可写、日志有错 | 看 `server/storage/logs/laravel.log` 和 PHP 错误日志；检查 storage 权限 |
