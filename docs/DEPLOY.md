@@ -18,7 +18,7 @@
 ### 方式 A：网页安装器（共享虚拟主机，推荐）
 
 1. 浏览器打开 `https://你的域名/install/`。Apache 会读取目录内的 `.htaccess`；Nginx 需要 `index index.php;`，并保证 `/install/` 能正常执行 PHP。
-2. 部署包已预置 `server/storage/app/install.key`，用主机文件管理器打开并复制其中的随机字符串。源码包没有这个文件时，手动新建 `server/storage/app/install.key`，内容填一段随机字符串。
+2. 部署包不预置安装密钥。用主机文件管理器新建 `server/storage/app/install.key`，内容填一段随机字符串；源码包同样按这个方式创建。
 3. 填写站点名称、站点地址、数据库类型和管理员账号：
    - SQLite：自动使用 `server/database/relay.sqlite`，适合单机或小流量。
    - MySQL / MariaDB：填主机、端口、空数据库名、用户名和密码；安装器会先测试连接，库里有表会拒绝覆盖。
