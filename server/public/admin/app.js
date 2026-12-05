@@ -7,7 +7,7 @@
     const state = reactive({
         token: localStorage.getItem('zz_token') || '',
         user: null,
-        siteName: 'ZZ 中转站',
+        siteName: '奇点',
         announcement: '',
         registrationEnabled: true,
         oauthProviders: { github: false, google: false },
@@ -393,7 +393,7 @@
             <div class="login-shell">
                 <aside class="login-aside">
                     <a class="login-brand" href="/">
-                        <span class="brand-mark">Z</span>
+                        <span class="brand-mark">奇</span>
                         <span class="login-brand-text"><strong>{{ state.siteName }}</strong><small>AI API Relay</small></span>
                     </a>
 
@@ -594,17 +594,8 @@
                 </div>
             </div>
 
-            <div class="panel subscription-banner" v-if="!adminView && state.subscription && state.subscription.active" :class="{ 'is-expiring': state.subscription.expiring }">
-                <div>
-                    <b>{{ state.subscription.plan_name }} 套餐</b>
-                    <span class="muted" v-if="state.subscription.expiring">将在 {{ state.subscription.days_left }} 天后到期，到期后不再自动续费，请及时续费。</span>
-                    <span class="muted" v-else>有效期至 {{ state.subscription.expires_at }}，剩余 {{ state.subscription.days_left }} 天。</span>
-                </div>
-                <el-button :type="state.subscription.expiring ? 'warning' : 'primary'" plain @click="go('/plans')">查看套餐</el-button>
-            </div>
-
             <div class="stat-grid">
-                <div class="stat-card" v-for="card in cards" :key="card.label" :class="{ 'stat-clickable': card.to || card.action }" @click="onCard(card)">
+                <div class="stat-card" v-for="card in cards" :key="card.label" :class="[card.theme ? 'plan-theme-' + card.theme : '', card.effect ? 'plan-effect-' + card.effect : '', { 'stat-clickable': card.to || card.action }]" @click="onCard(card)">
                     <div class="stat-icon"><el-icon><component :is="card.icon" /></el-icon></div>
                     <div class="stat-main">
                         <div class="label">{{ card.label }}</div>
@@ -717,7 +708,7 @@
                     </div>
                     <div class="quick-step" @click="go('/settings')">
                         <span class="qs-num">4</span>
-                        <div class="qs-text"><b>站点设置</b><small>站点名称、注册开关与积分比例</small></div>
+                        <div class="qs-text"><b>站点设置</b><small>站点名称、注册开关与额度换算</small></div>
                         <el-icon><ArrowRight /></el-icon>
                     </div>
                 </div>
@@ -905,10 +896,17 @@
                         { label: '平均响应', value: data.avg_latency_ms ? fmt(data.avg_latency_ms) + ' ms' : '—', sub: data.avg_latency_ms ? '今日成功调用均值' : '今日暂无成功调用', icon: 'Timer' },
                     ];
                 }
+                const subscription = state.subscription || {};
+                const planActive = !!subscription.active;
+                const planExpires = subscription.expires_at ? String(subscription.expires_at).slice(0, 10) : '';
+                const planSub = planActive
+                    ? (subscription.expiring ? '将在 ' + subscription.days_left + ' 天后到期' : '剩余 ' + subscription.days_left + ' 天 · ' + planExpires + ' 到期')
+                    : '购买套餐后余额立即到账';
                 return [
-                    { label: '账户余额', value: state.user ? usd(state.user.quota) : '-', sub: '可用额度 ' + fmt(state.user ? state.user.quota : 0), icon: 'Wallet' },
-                    { label: '今日请求', value: fmt(data.today.requests), sub: '今日 Token ' + fmt(data.today.tokens), icon: 'DataLine' },
+                    { label: '账户余额', value: state.user ? usd(state.user.quota) : '-', sub: '可用余额 ' + fmt(state.user ? state.user.quota : 0) + ' · 调用直接扣', icon: 'Wallet' },
+                    { label: '今日请求', value: fmt(data.today.requests), sub: '今日模型 Token ' + fmt(data.today.tokens), icon: 'DataLine' },
                     { label: '今日消耗', value: usd(data.today.quota), sub: '累计消耗 ' + usd(data.total_quota), icon: 'Coin' },
+                    { label: '当前套餐', value: planActive ? (subscription.plan_name || '-') : '未订阅', sub: planSub, icon: 'Present', to: '/plans', theme: planActive ? (subscription.card_theme || 'white') : 'white', effect: planActive ? (subscription.card_effect || 'none') : 'none' },
                 ];
             });
 
@@ -3165,9 +3163,9 @@
         <div class="usage-page token-usage-page">
             <div class="panel usage-head">
                 <div>
-                    <span class="catalog-eyebrow">Token 用量</span>
+                    <span class="catalog-eyebrow">Token 统计</span>
                     <h2>{{ adminMode ? '站点 Token 消耗' : '我的 Token 消耗' }}</h2>
-                    <p>统计输入、输出与总 Token，并按模型和每次调用查看明细。额度消耗单独展示，不与 Token 混算。</p>
+                    <p>统计模型实际输入、输出与总 Token，按模型和每次调用查看明细。Token 是模型计量单位，不是账户余额或积分；余额消耗单独展示。</p>
                 </div>
                 <div class="usage-head-actions">
                     <el-radio-group v-model="range" size="small" @change="reload">
@@ -3183,7 +3181,7 @@
             <div class="stat-grid usage-stat-grid">
                 <div class="stat-card">
                     <div class="stat-icon"><el-icon><TrendCharts /></el-icon></div>
-                    <div class="stat-main"><div class="label">总 Token</div><div class="value">{{ fmt(summary.total_tokens) }}</div><div class="sub">输入 {{ fmt(summary.total_prompt_tokens) }} / 输出 {{ fmt(summary.total_completion_tokens) }}</div></div>
+                    <div class="stat-main"><div class="label">模型 Token 总量</div><div class="value">{{ fmt(summary.total_tokens) }}</div><div class="sub">输入 {{ fmt(summary.total_prompt_tokens) }} / 输出 {{ fmt(summary.total_completion_tokens) }} · 非账户余额</div></div>
                 </div>
                 <div class="stat-card">
                     <div class="stat-icon"><el-icon><DataLine /></el-icon></div>
@@ -3384,11 +3382,11 @@
                 <el-select v-model="payType" style="width: 150px">
                     <el-option v-for="method in payment.methods" :key="method" :label="payMethodLabel(method)" :value="method" />
                 </el-select>
-                <span class="muted">支付成功后额度立即到账，套餐有效期从购买时开始计算；已有套餐则顺延。</span>
+                <span class="muted">支付成功后余额立即到账，套餐有效期从购买时开始计算；已有套餐则顺延。</span>
             </div>
 
             <div class="plan-grid" v-loading="loading">
-                <article v-for="plan in plans" :key="plan.id" class="plan-card" :class="{ 'is-recommended': plan.code === 'pro', 'is-current': subscription.plan_name === plan.name && subscription.active }">
+                <article v-for="plan in plans" :key="plan.id" class="plan-card" :class="['plan-theme-' + (plan.card_theme || 'white'), 'plan-effect-' + (plan.card_effect || 'none'), { 'is-recommended': plan.code === 'pro', 'is-current': subscription.plan_name === plan.name && subscription.active }]">
                     <div class="plan-badge" v-if="plan.code === 'pro'">推荐</div>
                     <div class="plan-badge current" v-else-if="subscription.plan_name === plan.name && subscription.active">当前套餐</div>
                     <div class="plan-head">
@@ -3402,7 +3400,7 @@
                     </div>
                     <div class="plan-quota">
                         <b>{{ fmt(plan.quota) }}</b>
-                        <span>额度 / 周期</span>
+                        <span>到账余额 / 周期</span>
                     </div>
                     <ul class="plan-features">
                         <li v-for="feature in plan.features" :key="feature"><el-icon><CircleCheck /></el-icon>{{ feature }}</li>
@@ -3501,14 +3499,19 @@
             <div class="panel">
                 <div class="panel-title"><span>套餐列表</span><span class="muted">价格按人民币存储，按当前币种展示</span></div>
                 <el-table :data="plans" v-loading="loading" empty-text="暂无套餐">
-                    <el-table-column prop="code" label="标识" width="110" />
-                    <el-table-column prop="name" label="套餐名" width="120" />
-                    <el-table-column label="价格" width="110" align="right"><template #default="{ row }">{{ moneyFromCny(row.price_cny) }}</template></el-table-column>
-                    <el-table-column label="额度" width="140" align="right"><template #default="{ row }">{{ fmt(row.quota) }}</template></el-table-column>
-                    <el-table-column label="有效期" width="100" align="right"><template #default="{ row }">{{ row.duration_days }} 天</template></el-table-column>
-                    <el-table-column prop="description" label="说明" min-width="200" show-overflow-tooltip />
-                    <el-table-column label="状态" width="90" align="center"><template #default="{ row }"><el-tag :type="row.status ? 'success' : 'info'" size="small">{{ row.status ? '上架' : '下架' }}</el-tag></template></el-table-column>
-                    <el-table-column label="操作" width="170" align="center">
+                    <el-table-column prop="code" label="标识" width="90" />
+                    <el-table-column prop="name" label="套餐名" width="100" />
+                    <el-table-column label="价格" width="95" align="right"><template #default="{ row }">{{ moneyFromCny(row.price_cny) }}</template></el-table-column>
+                    <el-table-column label="到账余额" width="120" align="right"><template #default="{ row }">{{ fmt(row.quota) }}</template></el-table-column>
+                    <el-table-column label="有效期" width="80" align="right"><template #default="{ row }">{{ row.duration_days }} 天</template></el-table-column>
+                    <el-table-column label="外观" width="110">
+                        <template #default="{ row }">
+                            <span class="plan-appearance"><i class="plan-theme-dot" :class="'is-' + (row.card_theme || 'white')"></i>{{ themeLabel(row.card_theme) }}<em v-if="row.card_effect === 'sand'">流沙</em></span>
+                        </template>
+                    </el-table-column>
+                    <el-table-column prop="description" label="说明" min-width="160" show-overflow-tooltip />
+                    <el-table-column label="状态" width="70" align="center"><template #default="{ row }"><el-tag :type="row.status ? 'success' : 'info'" size="small">{{ row.status ? '上架' : '下架' }}</el-tag></template></el-table-column>
+                    <el-table-column label="操作" width="130" align="center">
                         <template #default="{ row }">
                             <el-button link type="primary" @click="openGrant(row)">发放</el-button>
                             <el-button link type="primary" @click="openEdit(row)">编辑</el-button>
@@ -3539,8 +3542,25 @@
                         <el-form-item label="有效期 / 天"><el-input-number v-model="form.duration_days" :min="1" :max="3650" style="width: 100%" /></el-form-item>
                     </div>
                     <div class="hint" style="margin: -6px 0 14px">套餐价格固定以人民币存储，其他页面按当前显示币种换算。</div>
-                    <el-form-item label="额度"><el-input-number v-model="form.quota" :min="0" :step="500000" style="width: 100%" /></el-form-item>
+                    <el-form-item label="到账余额"><el-input-number v-model="form.quota" :min="0" :step="500000" style="width: 100%" /></el-form-item>
+                    <div class="hint" style="margin: -6px 0 14px">直接加到用户账户余额，调用模型时按量扣减，不是独立积分。</div>
                     <el-form-item label="权益"><el-input v-model="form.featuresText" type="textarea" :rows="3" placeholder="每行一条权益" /></el-form-item>
+                    <div class="form-grid">
+                        <el-form-item label="卡片主题">
+                            <el-select v-model="form.card_theme" style="width: 100%">
+                                <el-option label="白色" value="white" />
+                                <el-option label="蓝色" value="blue" />
+                                <el-option label="金色" value="gold" />
+                                <el-option label="红色" value="red" />
+                            </el-select>
+                        </el-form-item>
+                        <el-form-item label="卡片动效">
+                            <el-select v-model="form.card_effect" style="width: 100%">
+                                <el-option label="无动效" value="none" />
+                                <el-option label="流沙动效" value="sand" />
+                            </el-select>
+                        </el-form-item>
+                    </div>
                     <div class="form-grid">
                         <el-form-item label="排序"><el-input-number v-model="form.sort" :min="0" style="width: 100%" /></el-form-item>
                         <el-form-item label="上架"><el-switch v-model="form.status" /></el-form-item>
@@ -3561,9 +3581,9 @@
                     </el-form-item>
                     <div class="form-grid">
                         <el-form-item label="有效天数"><el-input-number v-model="grantForm.days" :min="1" :max="3650" style="width: 100%" /></el-form-item>
-                        <el-form-item label="增加额度"><el-input-number v-model="grantForm.quota" :min="0" :step="500000" style="width: 100%" /></el-form-item>
+                        <el-form-item label="增加余额"><el-input-number v-model="grantForm.quota" :min="0" :step="500000" style="width: 100%" /></el-form-item>
                     </div>
-                    <div class="hint">发放后立即增加用户额度，并创建或顺延订阅，不生成支付订单。已有未到期套餐时从原到期日顺延。</div>
+                    <div class="hint">发放后立即增加用户余额，并创建或顺延订阅，不生成支付订单。已有未到期套餐时从原到期日顺延。</div>
                 </el-form>
                 <template #footer>
                     <el-button @click="grantDialog = false">取消</el-button>
@@ -3585,7 +3605,11 @@
             const userOptions = ref([]);
             const grantForm = reactive({ user_id: null, days: 30, quota: 0 });
             const summary = reactive({ plan_count: 0, active_subscribers: 0, expiring_7d: 0 });
-            const form = reactive({ code: '', name: '', description: '', price_cny: 0, quota: 0, duration_days: 30, featuresText: '', sort: 0, status: true });
+            const form = reactive({ code: '', name: '', description: '', price_cny: 0, quota: 0, duration_days: 30, featuresText: '', sort: 0, status: true, card_theme: 'white', card_effect: 'none' });
+
+            function themeLabel(value) {
+                return { white: '白色', blue: '蓝色', gold: '金色', red: '红色' }[value] || '白色';
+            }
 
             async function load() {
                 loading.value = true;
@@ -3603,7 +3627,7 @@
 
             function openCreate() {
                 editing.value = null;
-                Object.assign(form, { code: '', name: '', description: '', price_cny: 0, quota: 0, duration_days: 30, featuresText: '', sort: 0, status: true });
+                Object.assign(form, { code: '', name: '', description: '', price_cny: 0, quota: 0, duration_days: 30, featuresText: '', sort: 0, status: true, card_theme: 'white', card_effect: 'none' });
                 dialog.value = true;
             }
 
@@ -3619,6 +3643,8 @@
                     featuresText: (row.features || []).join('\n'),
                     sort: Number(row.sort || 0),
                     status: !!row.status,
+                    card_theme: row.card_theme || 'white',
+                    card_effect: row.card_effect || 'none',
                 });
                 dialog.value = true;
             }
@@ -3636,6 +3662,8 @@
                         features: form.featuresText.split('\n').map((line) => line.trim()).filter(Boolean),
                         sort: form.sort,
                         status: form.status,
+                        card_theme: form.card_theme,
+                        card_effect: form.card_effect,
                     };
                     if (editing.value) {
                         await api.put('/admin/plans/' + editing.value, payload);
@@ -3699,7 +3727,7 @@
 
             onMounted(load);
 
-            return { ...common(), loading, saving, dialog, editing, plans, expiring, summary, form, openCreate, openEdit, save, load, grantDialog, grantPlan, grantSaving, userLoading, userOptions, grantForm, searchUsers, openGrant, submitGrant };
+            return { ...common(), loading, saving, dialog, editing, plans, expiring, summary, form, themeLabel, openCreate, openEdit, save, load, grantDialog, grantPlan, grantSaving, userLoading, userOptions, grantForm, searchUsers, openGrant, submitGrant };
         },
     };
 
@@ -5485,7 +5513,7 @@
                 <el-alert v-if="!options.enabled" title="管理员还没有开启在线充值，请先使用兑换码" type="warning" :closable="false" show-icon />
                 <template v-else>
                     <div class="muted" style="margin-bottom: 14px">
-                        充值到账额度按站点积分比例计算。当前余额 {{ state.user ? usd(state.user.quota) : '-' }}。
+                        充值到账余额按站点额度换算比例计算。当前余额 {{ state.user ? usd(state.user.quota) : '-' }}。
                     </div>
                     <div class="amount-presets">
                         <button v-for="item in options.presets" :key="item" type="button" :class="['amount-preset', { active: Number(amount) === Number(item) }]" @click="amount = item">{{ currencySymbol }}{{ item }}</button>
@@ -5686,7 +5714,7 @@
                     <el-form-item label="1 美元到账额度">
                         <el-input-number v-model="form.quota_per_usd" :min="1" :step="100000" style="width: 220px" disabled />
                         <span class="form-tip">额度</span>
-                        <div class="hint">美元充值直接按这个额度到账；在这里只展示，修改请到「系统设置 → 积分比例」。</div>
+                        <div class="hint">美元充值直接按这个额度到账；在这里只展示，修改请到「系统设置 → 额度换算」。</div>
                     </el-form-item>
                     <el-form-item label="单笔限额（CNY）">
                         <el-input-number v-model="form.min" :min="0.01" :precision="2" style="width: 140px" />
@@ -5695,7 +5723,7 @@
                         <span class="form-tip">元</span>
                     </el-form-item>
                     <el-form-item label="商品名">
-                        <el-input v-model="form.shop_name" placeholder="ZZ 中转站充值" />
+                        <el-input v-model="form.shop_name" placeholder="奇点充值" />
                     </el-form-item>
                     <el-form-item label="异步回调地址">
                         <el-input v-model="form.notify_url" placeholder="留空使用 /api/pay/notify" />
@@ -5802,7 +5830,7 @@
                 quota_per_usd: 500000,
                 min: 0.01,
                 max: 10000,
-                shop_name: 'ZZ 中转站充值',
+                shop_name: '奇点充值',
                 notify_url: '',
                 return_url: '',
             });
@@ -5945,10 +5973,10 @@
                         <el-input-number v-model="form.default_quota" :min="0" :step="500000" style="width: 240px" />
                         <div class="hint">约 {{ usd(form.default_quota) }}，注册后自动到账。</div>
                     </el-form-item>
-                    <el-form-item label="积分比例">
+                    <el-form-item label="额度换算">
                         <el-input-number v-model="form.quota_per_usd" :min="1000" :max="100000000" :step="100000" style="width: 240px" />
-                        <span class="form-tip">额度 = 1 美元</span>
-                        <div class="hint">默认 500000。修改后新的调用按新比例计费，页面金额同步换算；历史日志不重算。</div>
+                        <span class="form-tip">1 美元 = 多少额度</span>
+                        <div class="hint">默认 500000。额度就是账户余额，调用模型时直接扣减，不是独立积分；修改后新的调用按新比例计费，历史日志不重算。</div>
                     </el-form-item>
                     <el-form-item label="计费币种">
                         <el-radio-group v-model="form.pricing_mode">
@@ -6028,7 +6056,7 @@
                         <div class="hint" v-if="currentMailPreset && currentMailPreset.fromHint">{{ currentMailPreset.fromHint }}</div>
                     </el-form-item>
                     <el-form-item label="发件人名称">
-                        <el-input v-model="form.mail_from_name" placeholder="例如 ZZ Relay" />
+                        <el-input v-model="form.mail_from_name" placeholder="例如 奇点" />
                     </el-form-item>
                     <el-form-item>
                         <el-button type="primary" :loading="saving" @click="save">保存设置</el-button>
@@ -6758,7 +6786,7 @@ export ANTHROPIC_AUTH_TOKEN=sk-你的令牌</pre>
         <div v-else class="layout">
             <aside class="sidebar">
                 <a class="side-brand" href="/">
-                    <span class="brand-mark">Z</span>
+                    <span class="brand-mark">奇</span>
                     <span class="side-brand-text">
                         <strong>{{ state.siteName }}</strong>
                         <small>{{ adminEntry ? '站点后台' : 'API 中转平台' }}</small>
@@ -6785,7 +6813,7 @@ export ANTHROPIC_AUTH_TOKEN=sk-你的令牌</pre>
                         <el-icon><HomeFilled /></el-icon>
                         <span>返回官网</span>
                     </a>
-                    <div class="side-version">ZZ Relay v1.0</div>
+                    <div class="side-version">奇点 v1.0</div>
                 </div>
             </aside>
 
@@ -6879,7 +6907,7 @@ export ANTHROPIC_AUTH_TOKEN=sk-你的令牌</pre>
                     return [
                         { group: '站点管理' },
                         { path: '/dashboard', title: '仪表盘', icon: 'Odometer' },
-                        { path: '/usage', title: 'Token 用量', icon: 'TrendCharts' },
+                        { path: '/usage', title: 'Token 统计', icon: 'TrendCharts' },
                         { path: '/channels', title: '渠道管理', icon: 'Connection' },
                         { path: '/balances', title: 'API 余额', icon: 'Coin' },
                         { path: '/prices', title: '模型与价格', icon: 'PriceTag' },
@@ -6907,7 +6935,7 @@ export ANTHROPIC_AUTH_TOKEN=sk-你的令牌</pre>
                     { path: '/playground', title: 'Playground', icon: 'ChatDotRound' },
                     { path: '/tokens', title: '令牌管理', icon: 'Key' },
                     { group: '使用记录' },
-                    { path: '/usage', title: 'Token 用量', icon: 'TrendCharts' },
+                    { path: '/usage', title: 'Token 统计', icon: 'TrendCharts' },
                     { path: '/logs', title: '调用日志', icon: 'Document' },
                     { path: '/billing', title: '账单中心', icon: 'Tickets' },
                     { path: '/docs', title: '接入文档', icon: 'Reading' },
@@ -6924,7 +6952,7 @@ export ANTHROPIC_AUTH_TOKEN=sk-你的令牌</pre>
 
             const pageTitle = computed(() => {
                 const hit = menus.value.find((item) => item.path === state.route);
-                const extra = { '/plans': '月付套餐', '/playground': 'Playground', '/usage': 'Token 用量', '/admin-plans': '套餐管理', '/profit': '成本利润' };
+                const extra = { '/plans': '月付套餐', '/playground': 'Playground', '/usage': 'Token 统计', '/admin-plans': '套餐管理', '/profit': '成本利润' };
                 return hit ? hit.title : (extra[state.route] || '仪表盘');
             });
 

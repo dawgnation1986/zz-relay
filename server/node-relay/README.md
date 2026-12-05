@@ -1,4 +1,4 @@
-# ZZ Relay Node 中继
+# 奇点 Node 中继
 
 这是混合部署中的 Node.js 中转层，只处理：
 

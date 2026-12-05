@@ -43,11 +43,14 @@ class SubscriptionService
                 'days_left' => 0,
                 'expiring' => false,
                 'reminder_days' => $reminderDays,
+                'card_theme' => 'white',
+                'card_effect' => 'none',
             ];
         }
 
         $active = $subscription->isActive();
         $daysLeft = $subscription->daysLeft();
+        $plan = $subscription->plan;
 
         return [
             'active' => $active,
@@ -57,6 +60,8 @@ class SubscriptionService
             'expiring' => $active && $daysLeft <= $reminderDays,
             'reminder_days' => $reminderDays,
             'quota' => (int) $subscription->quota,
+            'card_theme' => $plan?->card_theme ?: 'white',
+            'card_effect' => $plan?->card_effect ?: 'none',
         ];
     }
 

@@ -46,6 +46,8 @@ class UserSubscription extends Model
 
     public function toApiArray(): array
     {
+        $plan = $this->plan;
+
         return [
             'id' => $this->id,
             'plan_id' => $this->plan_id,
@@ -56,6 +58,8 @@ class UserSubscription extends Model
             'expires_at' => $this->expires_at?->toDateTimeString(),
             'active' => $this->isActive(),
             'days_left' => $this->daysLeft(),
+            'card_theme' => $plan?->card_theme ?: 'white',
+            'card_effect' => $plan?->card_effect ?: 'none',
         ];
     }
 }

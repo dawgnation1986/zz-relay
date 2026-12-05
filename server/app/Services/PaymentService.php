@@ -25,7 +25,7 @@ class PaymentService
         'payment_quota_per_cny' => '70000',
         'payment_min' => '0.01',
         'payment_max' => '10000',
-        'payment_shop_name' => 'ZZ 中转站充值',
+        'payment_shop_name' => '奇点充值',
         'payment_notify_url' => '',
         'payment_return_url' => '',
     ];
@@ -451,7 +451,7 @@ class PaymentService
             'payment_quota_per_cny' => (string) max(1, (int) ($data['quota_per_cny'] ?? 70000)),
             'payment_min' => (string) max(0.01, (float) ($data['min'] ?? 0.01)),
             'payment_max' => (string) max(0.01, (float) ($data['max'] ?? 10000)),
-            'payment_shop_name' => trim((string) ($data['shop_name'] ?? 'ZZ 中转站充值')),
+            'payment_shop_name' => trim((string) ($data['shop_name'] ?? '奇点充值')),
             'payment_notify_url' => trim((string) ($data['notify_url'] ?? '')),
             'payment_return_url' => trim((string) ($data['return_url'] ?? '')),
         ];

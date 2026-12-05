@@ -8,7 +8,7 @@ class Plan extends Model
 {
     protected $fillable = [
         'code', 'name', 'description', 'price_cny', 'quota',
-        'duration_days', 'features', 'status', 'sort',
+        'duration_days', 'features', 'status', 'sort', 'card_theme', 'card_effect',
     ];
 
     protected function casts(): array
@@ -50,6 +50,8 @@ class Plan extends Model
             'features' => $this->featureList(),
             'status' => (bool) $this->status,
             'sort' => (int) $this->sort,
+            'card_theme' => $this->card_theme ?: 'white',
+            'card_effect' => $this->card_effect ?: 'none',
         ];
     }
 }

@@ -1,5 +1,5 @@
 /* ============================================================
-   ZZ 中转站 · 控制台
+   奇点 · 控制台
    白底为主，蓝色强调
    ============================================================ */
 
@@ -3528,4 +3528,209 @@ a {
         align-items: stretch;
         flex-direction: column;
     }
+}
+
+/* ================= 套餐外观主题（后台可配置） ================= */
+
+.plan-card,
+.stat-card.plan-theme-white,
+.stat-card.plan-theme-blue,
+.stat-card.plan-theme-gold,
+.stat-card.plan-theme-red {
+    position: relative;
+    overflow: hidden;
+    isolation: isolate;
+}
+
+.plan-card > * {
+    position: relative;
+    z-index: 2;
+}
+
+.plan-card.plan-theme-white,
+.stat-card.plan-theme-white {
+    border-color: var(--line);
+    background: #fff;
+}
+
+.plan-card.plan-theme-blue,
+.stat-card.plan-theme-blue {
+    border-color: #93c5fd;
+    background: linear-gradient(155deg, #f8fbff 0%, #dbeafe 100%);
+}
+
+.plan-card.plan-theme-gold,
+.stat-card.plan-theme-gold {
+    --sand-a: rgba(180, 83, 9, .30);
+    --sand-b: rgba(251, 191, 36, .24);
+    border-color: #fcd34d;
+    background: linear-gradient(155deg, #fffdf5 0%, #fef3c7 100%);
+}
+
+.plan-card.plan-theme-red,
+.stat-card.plan-theme-red {
+    --sand-a: rgba(185, 28, 28, .25);
+    --sand-b: rgba(251, 113, 133, .20);
+    border-color: #fca5a5;
+    background: linear-gradient(155deg, #fff8f8 0%, #ffe4e6 100%);
+}
+
+.plan-card.plan-theme-gold .plan-head h3,
+.plan-card.plan-theme-gold .plan-price,
+.stat-card.plan-theme-gold .value {
+    color: #92400e;
+}
+
+.plan-card.plan-theme-red .plan-head h3,
+.plan-card.plan-theme-red .plan-price,
+.stat-card.plan-theme-red .value {
+    color: #9f1239;
+}
+
+.plan-card.plan-theme-blue .plan-head h3,
+.plan-card.plan-theme-blue .plan-price,
+.stat-card.plan-theme-blue .value {
+    color: #1e40af;
+}
+
+.plan-card.plan-effect-sand::before,
+.stat-card.plan-effect-sand::before {
+    content: "";
+    position: absolute;
+    z-index: 0;
+    inset: -65%;
+    background:
+        radial-gradient(circle at 22% 28%, var(--sand-a) 0 2px, transparent 3px),
+        radial-gradient(circle at 72% 64%, var(--sand-b) 0 1.5px, transparent 2.5px),
+        radial-gradient(circle at 44% 82%, var(--sand-a) 0 1.5px, transparent 2.5px),
+        radial-gradient(circle at 84% 18%, var(--sand-b) 0 2px, transparent 3px);
+    background-size: 64px 64px, 48px 48px, 56px 56px, 72px 72px;
+    opacity: .9;
+    animation: plan-sand-drift 16s linear infinite;
+    pointer-events: none;
+}
+
+.plan-card.plan-effect-sand::after,
+.stat-card.plan-effect-sand::after {
+    content: "";
+    position: absolute;
+    z-index: 1;
+    inset: 0;
+    background: linear-gradient(115deg, transparent 30%, rgba(255, 255, 255, .34) 50%, transparent 70%);
+    transform: translateX(-100%);
+    animation: plan-sand-shimmer 7s ease-in-out infinite;
+    pointer-events: none;
+}
+
+.plan-card.is-current {
+    border-color: #16a34a;
+}
+
+.plan-appearance {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    color: #475569;
+    font-size: 12px;
+}
+
+.plan-appearance em {
+    padding: 1px 6px;
+    border-radius: 999px;
+    background: #fef3c7;
+    color: #92400e;
+    font-style: normal;
+    font-size: 11px;
+}
+
+.plan-theme-dot {
+    display: inline-block;
+    width: 10px;
+    height: 10px;
+    border: 1px solid #cbd5e1;
+    border-radius: 50%;
+    background: #fff;
+}
+
+.plan-theme-dot.is-blue { background: #3b82f6; border-color: #2563eb; }
+.plan-theme-dot.is-gold { background: #fbbf24; border-color: #d97706; }
+.plan-theme-dot.is-red { background: #fb7185; border-color: #e11d48; }
+
+@keyframes plan-sand-drift {
+    0% { transform: translate3d(-2%, -1%, 0) rotate(0deg); }
+    50% { transform: translate3d(2%, 1.5%, 0) rotate(3deg); }
+    100% { transform: translate3d(-1%, 2%, 0) rotate(0deg); }
+}
+
+@keyframes plan-sand-shimmer {
+    0%, 55% { transform: translateX(-110%); opacity: 0; }
+    70% { opacity: .65; }
+    100% { transform: translateX(110%); opacity: 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .plan-card.plan-effect-sand::before,
+    .plan-card.plan-effect-sand::after,
+    .stat-card.plan-effect-sand::before,
+    .stat-card.plan-effect-sand::after {
+        animation: none;
+    }
+}
+
+.plan-card > .plan-badge {
+    position: absolute;
+    z-index: 3;
+}
+
+.stat-card.plan-effect-sand > * {
+    position: relative;
+    z-index: 2;
+}
+
+.plan-card.is-current {
+    box-shadow: 0 0 0 2px rgba(22, 163, 74, .20), 0 12px 30px rgba(15, 23, 42, .06);
+}
+
+.plan-card.is-current.plan-theme-white { border-color: var(--line); }
+.plan-card.is-current.plan-theme-blue { border-color: #93c5fd; }
+.plan-card.is-current.plan-theme-gold { border-color: #fcd34d; }
+.plan-card.is-current.plan-theme-red { border-color: #fca5a5; }
+
+/* 卡片角标需要露出，流沙只限制在卡片自身范围内。 */
+.plan-card {
+    overflow: visible;
+}
+
+.plan-card.plan-effect-sand::before,
+.stat-card.plan-effect-sand::before {
+    inset: 0;
+    border-radius: inherit;
+    animation: plan-sand-pan 18s linear infinite;
+}
+
+.plan-card.plan-effect-sand::after,
+.stat-card.plan-effect-sand::after {
+    inset: 0;
+    border-radius: inherit;
+    background-size: 240% 100%;
+    background-position: -120% 0;
+    transform: none;
+    animation: plan-sand-sheen 7s ease-in-out infinite;
+}
+
+@keyframes plan-sand-pan {
+    0% { background-position: 0 0, 0 0, 0 0, 0 0; }
+    100% { background-position: 128px 96px, -96px 64px, 112px -80px, -144px -48px; }
+}
+
+@keyframes plan-sand-sheen {
+    0%, 55% { background-position: -120% 0; opacity: 0; }
+    70% { opacity: .65; }
+    100% { background-position: 220% 0; opacity: 0; }
+}
+
+/* 品牌标记使用文字“奇”，不再显示旧字标图片。 */
+.brand-mark {
+    background: linear-gradient(135deg, #2563eb 0%, #0ea5e9 100%);
+    color: #fff;
 }

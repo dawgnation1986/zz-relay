@@ -106,6 +106,8 @@ class SubscriptionController extends Controller
             'features' => ['nullable'],
             'status' => ['sometimes', 'boolean'],
             'sort' => ['sometimes', 'integer', 'min:0'],
+            'card_theme' => ['sometimes', 'in:white,blue,gold,red'],
+            'card_effect' => ['sometimes', 'in:none,sand'],
         ]);
 
         if (array_key_exists('features', $data)) {
@@ -129,6 +131,8 @@ class SubscriptionController extends Controller
             'features' => ['nullable'],
             'status' => ['nullable', 'boolean'],
             'sort' => ['nullable', 'integer', 'min:0'],
+            'card_theme' => ['nullable', 'in:white,blue,gold,red'],
+            'card_effect' => ['nullable', 'in:none,sand'],
         ]);
 
         $code = trim((string) ($data['code'] ?? ''));
@@ -148,6 +152,8 @@ class SubscriptionController extends Controller
             'features' => $this->normalizeFeatures($data['features'] ?? []),
             'status' => $data['status'] ?? true,
             'sort' => $data['sort'] ?? 0,
+            'card_theme' => $data['card_theme'] ?? 'white',
+            'card_effect' => $data['card_effect'] ?? 'none',
         ]);
 
         return response()->json(['data' => $plan->toApiArray(), 'message' => '套餐已创建'], 201);
