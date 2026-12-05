@@ -145,6 +145,7 @@
         return (error && error.message) || fallback || '操作失败';
     }
 
+    // Clipboard API 只在 HTTPS / localhost 等安全上下文可用；HTTP 内网域名走 execCommand 回退。
     function copyWithTextarea(text) {
         const textarea = document.createElement('textarea');
         textarea.value = text;
