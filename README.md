@@ -2,7 +2,9 @@
 
 基于 **PHP 8.2 + Laravel 12 + Vue 3 + Element Plus** 的 AI 模型 API 中转站，交互与计费口径参考 New API / One API。
 
-前端全部本地化（Vue、Element Plus、ECharts、Axios 都在 `server/public/vendor`），不依赖 CDN，断网也能打开。
+前端全部本地化（Vue、Element Plus、ECharts、Axios 都在 `server/public/vendor`；扁平发布包在 `public/vendor`），不依赖 CDN，断网也能打开。
+
+> GitHub 发布包已经改为扁平结构：包根目录就是 Laravel 根目录，没有 `server/`，Web 根目录是 `public/`。本文路径默认按源码仓库的 `server/` 结构编写。发布包安装见 [发布包结构](docs/PACKAGE_LAYOUT.md)。
 
 > 共享虚拟主机无法把网站根目录指向 `server/public`，或无法开启 `fileinfo` 时，先看 [共享虚拟主机部署](docs/SHARED_HOSTING.md)。固定根目录的测试包不能直接当生产部署。
 
