@@ -3347,7 +3347,7 @@
                     </div>
                     <div class="plan-price">
                         <span class="plan-currency">¥</span>
-                        <span class="plan-amount">{{ Number(plan.price_cny).toFixed(0) }}</span>
+                        <span class="plan-amount">{{ Number(plan.price_cny).toFixed(2).replace(/\.00$/, '') }}</span>
                         <span class="plan-period">/ {{ plan.duration_days }} 天</span>
                     </div>
                     <div class="plan-quota">
