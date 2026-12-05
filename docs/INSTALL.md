@@ -1,5 +1,7 @@
 # 安装与初始化
 
+> 目录布局说明：源码仓库的 Laravel 根目录是 `server/`；GitHub 发布包已经改为扁平结构，解压后的包根目录就是 Laravel 根目录，Web 根目录是 `public/`。本文命令和路径以源码仓库为例，发布包把开头的 `server/` 去掉即可。发布包安装步骤见 [发布包结构](PACKAGE_LAYOUT.md)。
+
 项目支持两种初始化方式，二选一：
 
 - 网页安装器 `/install/`：适合共享虚拟主机，不需要 SSH、Composer 或 `php artisan`。
@@ -11,7 +13,7 @@
 
 ### 1. Web 根目录
 
-必须把网站根目录指向：
+源码仓库的 Web 根目录是：
 
 ```text
 D:\ZhongZhuan\server\public
@@ -23,14 +25,26 @@ Linux 示例：
 /var/www/zhongzhuan/server/public
 ```
 
-不要指向 `D:\ZhongZhuan` 或 `D:\ZhongZhuan\server`，否则 `.env`、`storage`、`vendor` 可能被公网访问，Laravel 路由也不会正常工作。
+GitHub 扁平发布包的 Web 根目录是包根目录下的：
 
-如果共享虚拟主机面板不允许把根目录指向 `server/public`，或者无法开启 `fileinfo`，先阅读 [共享虚拟主机部署](SHARED_HOSTING.md)。不要把固定根目录的测试包直接当成生产部署。
+```text
+public
+```
 
-Nginx 站点还必须配置 Laravel 的前端控制器回退。项目已经预置：
+不要把 Web 根目录指向项目根目录或 Laravel 根目录，否则 `.env`、`storage`、`vendor` 可能被公网访问，Laravel 路由也不会正常工作。
+
+如果共享虚拟主机面板不允许把根目录指向 `server/public`，或者无法开启 `fileinfo`，先阅读 [共享虚拟主机部署](SHARED_HOSTING.md)。不要把固定根目录的测试包直接当成生产部署。扁平发布包的目录和安装步骤见 [发布包结构](PACKAGE_LAYOUT.md)。
+
+Nginx 站点还必须配置 Laravel 的前端控制器回退。源码仓库预置：
 
 ```text
 server/public/nginx.htaccess
+```
+
+扁平发布包对应：
+
+```text
+public/nginx.htaccess
 ```
 
 内容为：

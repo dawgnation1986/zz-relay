@@ -1,5 +1,7 @@
 # ZZ 中转站源码结构
 
+> 本文讲源码仓库结构：Laravel 在 `server/`。GitHub 发布包已经改为扁平结构，包根目录就是 Laravel 根目录，没有 `server/`，Web 根目录是 `public/`。发布包说明见 [PACKAGE_LAYOUT.md](PACKAGE_LAYOUT.md)。
+
 本文按目录说明每个部分负责什么，以及一个请求从入口到业务代码的走向。路径以当前 Windows 工作区 `D:\ZhongZhuan` 为准，部署到 Linux 时把盘符和反斜杠换掉即可。
 
 ## 一、先看整体

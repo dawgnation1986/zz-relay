@@ -1,6 +1,8 @@
 # 云服务器部署
 
-项目支持两种首次初始化方式：共享虚拟主机优先用网页安装器（`server/public/install/`，不需要 SSH 或 Composer 命令），有 SSH 的服务器也可以用 CLI。网页安装器只在没有 `storage/app/install.lock` 时可用，安装完成后自动锁定。更完整的步骤和 404/403 排查见 [INSTALL.md](INSTALL.md)，目录职责见 [PROJECT_STRUCTURE.md](PROJECT_STRUCTURE.md)。
+> 目录布局说明：源码仓库的 Laravel 根目录是 `server/`；GitHub 发布包已经改为扁平结构，包根目录就是 Laravel 根目录，Web 根目录是 `public/`。本文以源码仓库路径为例，发布包把开头的 `server/` 去掉即可。发布包安装步骤见 [发布包结构](PACKAGE_LAYOUT.md)。
+
+项目支持两种首次初始化方式：共享虚拟主机优先用网页安装器（源码仓库是 `server/public/install/`，扁平发布包是 `public/install/`，不需要 SSH 或 Composer 命令），有 SSH 的服务器也可以用 CLI。网页安装器只在没有 `storage/app/install.lock` 时可用，安装完成后自动锁定。更完整的步骤和 404/403 排查见 [INSTALL.md](INSTALL.md)，目录职责见 [PROJECT_STRUCTURE.md](PROJECT_STRUCTURE.md)。
 
 ## 一、环境
 
@@ -8,8 +10,8 @@
 - GD 图像库：可选；后台“自动生成电子收据”需要
 - Node.js 18+：仅 `start.bat` 本地并发启动和 Realtime WebSocket 转发需要；生产环境普通 HTTP 中转可以不用
 - Nginx 或 Apache（推荐 Nginx）
-- 可写目录：`server/storage`、`server/bootstrap/cache`、`server/database`、`server/public/invoices`
-- 部署包已内置 `server/vendor`；源码包需要自行执行 `composer install`
+- 可写目录：源码仓库为 `server/storage`、`server/bootstrap/cache`、`server/database`、`server/public/invoices`；扁平发布包去掉 `server/` 前缀
+- 部署包内置 `vendor`；源码包需要自行执行 `composer install`
 
 ## 二、上传与初始化（二选一）
 

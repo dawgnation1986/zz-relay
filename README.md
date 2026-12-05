@@ -25,6 +25,7 @@
 - [源码结构](docs/PROJECT_STRUCTURE.md)：根目录、`server`、`public`、`app`、`config`、`database`、`storage` 等逐项说明。
 - [安装与初始化](docs/INSTALL.md)：网页安装器、CLI 初始化、MySQL 建库、404/403 排查。
 - [部署说明](docs/DEPLOY.md)：Nginx / Apache、PHP-FPM、Node 可选代理和支付上线检查。
+- [发布包结构](docs/PACKAGE_LAYOUT.md)：源码仓库 `server/` 与 GitHub 扁平发布包 `public/` 的区别、安装和迁移。
 - [共享虚拟主机部署](docs/SHARED_HOSTING.md)：固定运行目录、Nginx / Apache 伪静态、fileinfo 缺失导致的 500 排查与测试绕过。
 - [接口文档](docs/API.md)：中转接口和管理 API。
 
@@ -174,7 +175,7 @@ export ANTHROPIC_AUTH_TOKEN=sk-你的Key
 ## 生产部署
 
 - 云服务器部署步骤见 `docs/DEPLOY.md`：共享虚拟主机优先用 `/install/` 网页安装器，有 SSH 也可以用 CLI；Nginx、Node 可选代理和支付回调检查都在里面。业务全部由 PHP 执行，Nginx/Apache + PHP-FPM 不需要 Node。
-- Web 根目录必须指向 `server/public`，不要指向项目根目录
+- Web 根目录：源码仓库指向 `server/public`；GitHub 扁平发布包指向包根目录下的 `public`。不要把 Web 根目录指向项目根目录。
 - Nginx / Apache 配置参考 `deploy/` 目录，关键是关闭 `fastcgi_buffering` / `gzip`，并把超时调到 600 秒，否则流式输出会被缓冲成一次性返回
 
 共享虚拟主机不能把根目录指向 `server/public` 时，按实际运行目录补伪静态；规则目标都是该目录下的 `index.php`：
