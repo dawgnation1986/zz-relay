@@ -236,7 +236,7 @@ class BalanceAlertService
             ];
         }
 
-        $siteName = (string) Setting::get('site_name', 'ZZ Relay');
+        $siteName = (string) Setting::get('site_name', '奇点');
         $lines = ["{$siteName} API 余额预警", ''];
         foreach ($alerts as $alert) {
             /** @var Channel $channel */

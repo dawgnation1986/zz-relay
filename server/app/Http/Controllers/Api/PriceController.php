@@ -49,7 +49,7 @@ class PriceController extends Controller
         return response()->json([
             'data' => $prices->map->toApiArray(),
             'quota_per_usd' => Setting::quotaPerUsd(),
-            'site_name' => Setting::get('site_name', 'ZZ 中转站'),
+            'site_name' => Setting::get('site_name', '奇点'),
             'announcement' => (string) Setting::get('announcement', ''),
         ]);
     }

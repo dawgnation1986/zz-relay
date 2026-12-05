@@ -131,7 +131,7 @@ class AuthController extends Controller
             'quota_per_cny' => max(1, (int) Setting::get('payment_quota_per_cny', 70000)),
             'usd_cny_rate' => (float) Setting::get('payment_usd_rate', 7.2),
             'pricing_mode' => (string) Setting::get('pricing_mode', 'USER'),
-            'site_name' => Setting::get('site_name', config('app.name')),
+            'site_name' => Setting::get('site_name', '奇点'),
             'announcement' => Setting::get('announcement', ''),
             'announcement_unread' => $announcementUnread,
             'pending_invoices' => $pendingInvoices,

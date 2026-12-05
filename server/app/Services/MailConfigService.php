@@ -50,7 +50,7 @@ class MailConfigService
             'mail.mailers.smtp.password' => $password !== '' ? $password : null,
             'mail.mailers.smtp.timeout' => 15,
             'mail.from.address' => $fromAddress !== '' ? $fromAddress : ($username !== '' ? $username : config('mail.from.address')),
-            'mail.from.name' => $fromName !== '' ? $fromName : config('app.name', 'ZZ Relay'),
+            'mail.from.name' => $fromName !== '' ? $fromName : config('app.name', '奇点'),
         ]);
 
         return true;

@@ -69,7 +69,7 @@ class ModelCatalogController extends Controller
                 'provider_count' => $models->flatMap(fn ($model) => $model['providers'])->unique()->count(),
                 'calls_total' => $models->sum('calls_total'),
             ],
-            'site_name' => Setting::get('site_name', 'ZZ 中转站'),
+            'site_name' => Setting::get('site_name', '奇点'),
             'announcement' => (string) Setting::get('announcement', ''),
             'quota_per_usd' => Setting::quotaPerUsd(),
         ]);

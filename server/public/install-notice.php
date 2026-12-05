@@ -28,7 +28,7 @@ $escape = static fn (mixed $value): string => htmlspecialchars((string) $value, 
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex,nofollow">
-<title>首次安装 - ZZ Relay</title>
+<title>首次安装 - 奇点</title>
 <style>
 :root{--ink:#0f172a;--muted:#64748b;--line:#dbe6f5;--blue:#2563eb;--bg:#f4f7fb}
 *{box-sizing:border-box}
@@ -48,7 +48,7 @@ code{background:#f1f5f9;border-radius:5px;padding:1px 5px;color:#334155}
 </head>
 <body>
 <main class="card">
-    <div class="brand"><span class="mark"><?php if (is_file(__DIR__.'/assets/logo-mark.png')): ?><img src="assets/logo-mark.png" alt="ZZ Relay"><?php else: ?>ZZ<?php endif; ?></span><span>ZZ Relay</span></div>
+    <div class="brand"><span class="mark"><?php if (is_file(__DIR__.'/assets/logo-mark.png')): ?><img src="assets/logo-mark.png" alt="奇点"><?php else: ?>ZZ<?php endif; ?></span><span>奇点</span></div>
     <h1>首次安装</h1>
     <p>检测到系统尚未完成初始化，暂时不能打开首页。</p>
     <div class="box">首次使用请执行初始化操作。点击下面的按钮进入安装向导，填写数据库和管理员信息。</div>
