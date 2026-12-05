@@ -10,6 +10,7 @@ class ModelPrice extends Model
         'model', 'type', 'prompt_ratio', 'completion_ratio',
         'fixed_quota', 'enabled', 'remark',
         'context_window', 'max_output', 'supports_tools', 'supports_vision', 'supports_reasoning',
+        'cost_prompt_per_m', 'cost_completion_per_m',
     ];
 
     protected function casts(): array
@@ -24,6 +25,8 @@ class ModelPrice extends Model
             'supports_tools' => 'boolean',
             'supports_vision' => 'boolean',
             'supports_reasoning' => 'boolean',
+            'cost_prompt_per_m' => 'float',
+            'cost_completion_per_m' => 'float',
         ];
     }
 
@@ -56,6 +59,8 @@ class ModelPrice extends Model
             'supports_tools' => $this->supports_tools,
             'supports_vision' => $this->supports_vision,
             'supports_reasoning' => $this->supports_reasoning,
+            'cost_prompt_per_m' => (float) $this->cost_prompt_per_m,
+            'cost_completion_per_m' => (float) $this->cost_completion_per_m,
         ];
     }
 }

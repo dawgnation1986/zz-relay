@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Models\PaymentOrder;
+use App\Models\Plan;
 use App\Models\Setting;
 use App\Models\User;
 use Illuminate\Support\Facades\Crypt;
@@ -231,6 +232,45 @@ class PaymentService
             'pay_amount' => $payAmount,
             'exchange_rate' => $rate,
             'quota' => $quota,
+            'order_type' => 'recharge',
+            'status' => 'pending',
+            'pay_type' => $type,
+            'pay_token' => Str::random(48),
+        ]);
+    }
+
+    public function createPlanOrder(User $user, Plan $plan, ?string $payType = null): PaymentOrder
+    {
+        if (! $this->enabled()) {
+            throw new \InvalidArgumentException('在线支付暂未开启');
+        }
+
+        if (! $plan->status) {
+            throw new \InvalidArgumentException('该套餐已下架');
+        }
+
+        $amount = round((float) $plan->price_cny, 2);
+        if ($amount < $this->minAmount() || $amount > $this->maxAmount()) {
+            throw new \InvalidArgumentException('套餐价格不在支付允许范围内');
+        }
+
+        $type = $payType ?: $this->payType();
+        if (! in_array($type, $this->methods(), true)) {
+            throw new \InvalidArgumentException('该支付方式未开通');
+        }
+
+        return PaymentOrder::query()->create([
+            'order_no' => PaymentOrder::newOrderNo(),
+            'user_id' => $user->id,
+            'amount' => $amount,
+            'currency' => 'CNY',
+            'pay_amount' => $amount,
+            'exchange_rate' => 1,
+            'quota' => (int) $plan->quota,
+            'order_type' => 'plan',
+            'plan_id' => $plan->id,
+            'plan_name' => $plan->name,
+            'subscription_days' => (int) $plan->duration_days,
             'status' => 'pending',
             'pay_type' => $type,
             'pay_token' => Str::random(48),
@@ -239,13 +279,17 @@ class PaymentService
 
     public function checkoutParams(PaymentOrder $order): array
     {
+        $subject = $order->order_type === 'plan'
+            ? (($order->plan_name ?: '订阅套餐').' 月付')
+            : (number_format((float) $order->amount, 2, '.', '').' '.($order->currency ?: 'CNY'));
+
         $params = [
             'pid' => $this->pid(),
             'type' => $order->pay_type ?: $this->payType(),
             'out_trade_no' => $order->order_no,
             'notify_url' => $this->notifyUrl(),
             'return_url' => $this->returnUrl(),
-            'name' => $this->setting('payment_shop_name').' '.number_format((float) $order->amount, 2, '.', '').' '.($order->currency ?: 'CNY'),
+            'name' => $this->setting('payment_shop_name').' '.$subject,
             'money' => number_format((float) ($order->pay_amount ?: $order->amount), 2, '.', ''),
         ];
 
@@ -313,6 +357,10 @@ class PaymentService
                 ])->save();
 
                 User::query()->whereKey($fresh->user_id)->increment('quota', (int) $fresh->quota);
+
+                if (($fresh->order_type ?: 'recharge') === 'plan') {
+                    app(SubscriptionService::class)->activateFromOrder($fresh);
+                }
 
                 $fresh->forceFill([
                     'status' => 'delivered',

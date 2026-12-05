@@ -9,6 +9,7 @@ class PaymentOrder extends Model
 {
     protected $fillable = [
         'order_no', 'user_id', 'amount', 'currency', 'pay_amount', 'exchange_rate', 'quota', 'status', 'pay_type',
+        'order_type', 'plan_id', 'plan_name', 'subscription_days',
         'trade_no', 'pay_token', 'notify_raw', 'paid_at', 'delivered_at',
     ];
 
@@ -19,9 +20,15 @@ class PaymentOrder extends Model
             'pay_amount' => 'decimal:2',
             'exchange_rate' => 'decimal:6',
             'quota' => 'integer',
+            'subscription_days' => 'integer',
             'paid_at' => 'datetime',
             'delivered_at' => 'datetime',
         ];
+    }
+
+    public function plan()
+    {
+        return $this->belongsTo(Plan::class);
     }
 
     public function user()
@@ -50,6 +57,10 @@ class PaymentOrder extends Model
             'pay_amount' => (float) ($this->pay_amount ?: $this->amount),
             'exchange_rate' => (float) ($this->exchange_rate ?: 1),
             'quota' => $this->quota,
+            'order_type' => $this->order_type ?: 'recharge',
+            'plan_id' => $this->plan_id,
+            'plan_name' => $this->plan_name,
+            'subscription_days' => $this->subscription_days,
             'status' => $this->status,
             'pay_type' => $this->pay_type,
             'trade_no' => $this->trade_no,

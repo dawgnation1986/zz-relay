@@ -10,6 +10,7 @@ use App\Models\Setting;
 use App\Models\User;
 use App\Services\InviteService;
 use App\Services\MailConfigService;
+use App\Services\SubscriptionService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
@@ -134,6 +135,7 @@ class AuthController extends Controller
             'announcement' => Setting::get('announcement', ''),
             'announcement_unread' => $announcementUnread,
             'pending_invoices' => $pendingInvoices,
+            'subscription' => app(SubscriptionService::class)->summary($user),
         ]);
     }
 

@@ -18,6 +18,7 @@
         displayCurrency: localStorage.getItem('zz_display_currency') === 'USD' ? 'USD' : 'CNY',
         announcementUnread: 0,
         pendingInvoices: 0,
+        subscription: null,
         route: normalizeRoute(),
     });
 
@@ -429,6 +430,7 @@
                     state.quotaPerCny = Number(me.quota_per_cny || state.quotaPerCny || 70000);
                     state.announcementUnread = Number(me.announcement_unread || 0);
                     state.pendingInvoices = Number(me.pending_invoices || 0);
+                    state.subscription = me.subscription || null;
                 }).catch(() => {});
             }
 
@@ -520,6 +522,15 @@
                     <el-button plain @click="go('/redeem')">兑换额度</el-button>
                     <el-button plain @click="go('/docs')">接入文档</el-button>
                 </div>
+            </div>
+
+            <div class="panel subscription-banner" v-if="!adminView && state.subscription && state.subscription.active" :class="{ 'is-expiring': state.subscription.expiring }">
+                <div>
+                    <b>{{ state.subscription.plan_name }} 套餐</b>
+                    <span class="muted" v-if="state.subscription.expiring">将在 {{ state.subscription.days_left }} 天后到期，到期后不再自动续费，请及时续费。</span>
+                    <span class="muted" v-else>有效期至 {{ state.subscription.expires_at }}，剩余 {{ state.subscription.days_left }} 天。</span>
+                </div>
+                <el-button :type="state.subscription.expiring ? 'warning' : 'primary'" plain @click="go('/plans')">查看套餐</el-button>
             </div>
 
             <div class="stat-grid">
@@ -807,7 +818,6 @@
                         { label: '启用渠道', value: fmt(data.channel_count), sub: '当前可用上游', icon: 'Connection' },
                         { label: 'API 总余额', value: data.balance_summary && data.balance_summary.known_count ? balanceText(data.balance_summary.total, data.balance_summary.currency) : '未填写', sub: data.balance_summary && data.balance_summary.known_count ? ('低余额 ' + fmt(data.balance_summary.low_count) + ' / 已过期 ' + fmt(data.balance_summary.expired_count) + ' · 点击查看') : '尚未填写渠道余额 · 点击去填写', icon: 'Wallet', to: '/balances' },
                         { label: '今日请求', value: fmt(data.today.requests), sub: '今日 Token ' + fmt(data.today.tokens), icon: 'DataLine' },
-                        { label: '总 Token 消耗', value: fmt(data.total_tokens), sub: '累计请求 ' + fmt(data.total_requests), icon: 'TrendCharts' },
                         { label: '今日消耗', value: usd(data.today.quota), sub: '累计 ' + usd(data.total_quota), icon: 'Wallet' },
                         { label: '今日收入', value: '¥' + Number(data.today_revenue || 0).toFixed(2), sub: '已到账 ' + fmt(data.today_orders) + ' 笔', icon: 'Coin' },
                         { label: '待处理订单', value: fmt(data.pending_orders), sub: '待支付充值订单', icon: 'Ticket' },
@@ -822,7 +832,6 @@
                     { label: '账户余额', value: state.user ? usd(state.user.quota) : '-', sub: '可用额度 ' + fmt(state.user ? state.user.quota : 0), icon: 'Wallet' },
                     { label: '今日请求', value: fmt(data.today.requests), sub: '今日 Token ' + fmt(data.today.tokens), icon: 'DataLine' },
                     { label: '今日消耗', value: usd(data.today.quota), sub: '累计消耗 ' + usd(data.total_quota), icon: 'Coin' },
-                    { label: '总 Token 消耗', value: fmt(data.total_tokens), sub: '累计请求 ' + fmt(data.total_requests), icon: 'TrendCharts' },
                 ];
             });
 
@@ -2689,6 +2698,12 @@
                     <el-table-column label="固定额度" width="94" align="right">
                         <template #default="{ row }">{{ row.fixed_quota > 0 ? usd(row.fixed_quota) + ' / 次' : '-' }}</template>
                     </el-table-column>
+                    <el-table-column label="上游成本 / 1M" width="150" align="right">
+                        <template #default="{ row }">
+                            <span v-if="row.cost_prompt_per_m || row.cost_completion_per_m">{{ '$' + Number(row.cost_prompt_per_m || 0).toFixed(2) + ' / $' + Number(row.cost_completion_per_m || 0).toFixed(2) }}</span>
+                            <span v-else class="muted">未配置</span>
+                        </template>
+                    </el-table-column>
                     <el-table-column label="上下文" width="72" align="right">
                         <template #default="{ row }">{{ row.context_window ? Math.round(row.context_window / 1024) + 'K' : '-' }}</template>
                     </el-table-column>
@@ -2740,6 +2755,17 @@
                         <el-input-number v-model="form.fixed_quota" :min="0" :step="10000" style="width: 100%" />
                         <div class="hint">大于 0 时按次固定扣费，适合图片模型；约 {{ usd(form.fixed_quota) }} / 次。</div>
                     </el-form-item>
+                    <el-divider content-position="left">上游成本（用于成本利润页）</el-divider>
+                    <div class="form-grid">
+                        <el-form-item label="输入成本">
+                            <el-input-number v-model="form.cost_prompt_per_m" :min="0" :step="0.1" :precision="4" style="width: 100%" />
+                            <div class="hint">美元 / 100 万输入 tokens</div>
+                        </el-form-item>
+                        <el-form-item label="输出成本">
+                            <el-input-number v-model="form.cost_completion_per_m" :min="0" :step="0.1" :precision="4" style="width: 100%" />
+                            <div class="hint">美元 / 100 万输出 tokens</div>
+                        </el-form-item>
+                    </div>
                     <div class="form-grid">
                         <el-form-item label="上下文窗口">
                             <el-input-number v-model="form.context_window" :min="1024" :max="2000000" :step="1024" style="width: 100%" />
@@ -2795,6 +2821,8 @@
                 supports_tools: true,
                 supports_vision: false,
                 supports_reasoning: false,
+                cost_prompt_per_m: 0,
+                cost_completion_per_m: 0,
             });
 
             const typeLabel = (type) => ({ chat: '对话', embedding: '向量', image: '图片' }[type] || type);
@@ -2819,7 +2847,7 @@
 
             function openCreate() {
                 editing.value = null;
-                Object.assign(form, { model: '', type: 'chat', prompt_ratio: 1, completion_ratio: 1, fixed_quota: 0, enabled: true, remark: '', context_window: 32768, max_output: 4096, supports_tools: true, supports_vision: false, supports_reasoning: false });
+                Object.assign(form, { model: '', type: 'chat', prompt_ratio: 1, completion_ratio: 1, fixed_quota: 0, enabled: true, remark: '', context_window: 32768, max_output: 4096, supports_tools: true, supports_vision: false, supports_reasoning: false, cost_prompt_per_m: 0, cost_completion_per_m: 0 });
                 dialog.value = true;
             }
 
@@ -2838,6 +2866,8 @@
                     supports_tools: !!row.supports_tools,
                     supports_vision: !!row.supports_vision,
                     supports_reasoning: !!row.supports_reasoning,
+                    cost_prompt_per_m: Number(row.cost_prompt_per_m || 0),
+                    cost_completion_per_m: Number(row.cost_completion_per_m || 0),
                 });
                 dialog.value = true;
             }
@@ -3041,64 +3071,134 @@
         },
     };
 
-    /* ================= 用量统计 ================= */
+    /* ================= Token 用量 ================= */
 
     const UsagePage = {
         template: `
-        <div class="usage-page">
+        <div class="usage-page token-usage-page">
             <div class="panel usage-head">
                 <div>
-                    <span class="catalog-eyebrow">用量统计</span>
-                    <h2>近 30 天使用情况</h2>
-                    <p>按天查看请求、Token 和额度消耗，定位高峰期与主要模型。</p>
+                    <span class="catalog-eyebrow">Token 用量</span>
+                    <h2>{{ adminMode ? '站点 Token 消耗' : '我的 Token 消耗' }}</h2>
+                    <p>统计输入、输出与总 Token，并按模型和每次调用查看明细。额度消耗单独展示，不与 Token 混算。</p>
                 </div>
-                <el-button :loading="loading" @click="load">刷新</el-button>
+                <div class="usage-head-actions">
+                    <el-radio-group v-model="range" size="small" @change="reload">
+                        <el-radio-button label="7">近 7 天</el-radio-button>
+                        <el-radio-button label="30">近 30 天</el-radio-button>
+                        <el-radio-button label="90">近 90 天</el-radio-button>
+                        <el-radio-button label="all">全部</el-radio-button>
+                    </el-radio-group>
+                    <el-button :loading="loading" @click="load()">刷新</el-button>
+                </div>
             </div>
 
-            <div class="stat-grid">
-                <div class="stat-card"><div class="stat-icon"><el-icon><DataLine /></el-icon></div><div class="stat-main"><div class="label">30 天请求</div><div class="value">{{ fmt(summary.month_requests) }}</div><div class="sub">今日 {{ fmt(summary.today_requests) }} 次</div></div></div>
-                <div class="stat-card"><div class="stat-icon"><el-icon><TrendCharts /></el-icon></div><div class="stat-main"><div class="label">30 天 Token</div><div class="value">{{ fmt(summary.month_tokens) }}</div><div class="sub">累计 {{ fmt(summary.total_tokens) }}</div></div></div>
-                <div class="stat-card"><div class="stat-icon"><el-icon><Coin /></el-icon></div><div class="stat-main"><div class="label">30 天消耗</div><div class="value">{{ usd(summary.month_quota) }}</div><div class="sub">累计 {{ usd(summary.total_quota) }}</div></div></div>
-                <div class="stat-card"><div class="stat-icon"><el-icon><CircleCheck /></el-icon></div><div class="stat-main"><div class="label">30 天成功率</div><div class="value">{{ Number(summary.month_success_rate || 0).toFixed(1) }}%</div><div class="sub">按请求状态统计</div></div></div>
+            <div class="stat-grid usage-stat-grid">
+                <div class="stat-card">
+                    <div class="stat-icon"><el-icon><TrendCharts /></el-icon></div>
+                    <div class="stat-main"><div class="label">总 Token</div><div class="value">{{ fmt(summary.total_tokens) }}</div><div class="sub">输入 {{ fmt(summary.total_prompt_tokens) }} / 输出 {{ fmt(summary.total_completion_tokens) }}</div></div>
+                </div>
+                <div class="stat-card">
+                    <div class="stat-icon"><el-icon><DataLine /></el-icon></div>
+                    <div class="stat-main"><div class="label">区间内 Token</div><div class="value">{{ fmt(summary.period_tokens) }}</div><div class="sub">请求 {{ fmt(summary.period_requests) }} 次 · 今日 {{ fmt(summary.today_tokens) }}</div></div>
+                </div>
+                <div class="stat-card">
+                    <div class="stat-icon"><el-icon><Coin /></el-icon></div>
+                    <div class="stat-main"><div class="label">额度消耗</div><div class="value">{{ usd(summary.total_quota) }}</div><div class="sub">按站点售价折算，单独统计</div></div>
+                </div>
+                <div class="stat-card">
+                    <div class="stat-icon"><el-icon><Grid /></el-icon></div>
+                    <div class="stat-main"><div class="label">调用次数</div><div class="value">{{ fmt(summary.total_requests) }}</div><div class="sub">今日 {{ fmt(summary.today_requests) }} 次</div></div>
+                </div>
             </div>
 
             <div class="panel">
-                <div class="panel-title"><span>每日趋势</span><span class="muted">请求数 / Token</span></div>
+                <div class="panel-title"><span>每日 Token 趋势</span><span class="muted">输入 / 输出 / 请求数</span></div>
                 <div ref="chartEl" class="usage-chart"></div>
             </div>
 
             <div class="panel">
-                <div class="panel-title"><span>模型用量</span><span class="muted">近 30 天</span></div>
-                <el-table :data="models" v-loading="loading" empty-text="近 30 天还没有调用记录">
-                    <el-table-column prop="model" label="模型" min-width="220" show-overflow-tooltip />
-                    <el-table-column label="请求" width="100" align="right"><template #default="{ row }">{{ fmt(row.requests) }}</template></el-table-column>
-                    <el-table-column label="Token" width="120" align="right"><template #default="{ row }">{{ fmt(row.tokens) }}</template></el-table-column>
-                    <el-table-column label="消耗" width="110" align="right"><template #default="{ row }">{{ usd(row.quota) }}</template></el-table-column>
-                    <el-table-column prop="last_called_at" label="最近调用" width="170" />
+                <div class="panel-title">
+                    <span>按模型汇总</span>
+                    <span class="muted">当前区间内共 {{ fmt(models.length) }} 个模型</span>
+                </div>
+                <el-table :data="models" v-loading="loading" empty-text="当前区间没有调用记录">
+                    <el-table-column prop="model" label="模型" min-width="190" show-overflow-tooltip />
+                    <el-table-column label="请求" width="86" align="right"><template #default="{ row }">{{ fmt(row.requests) }}</template></el-table-column>
+                    <el-table-column label="输入 Token" width="125" align="right"><template #default="{ row }">{{ fmt(row.prompt_tokens) }}</template></el-table-column>
+                    <el-table-column label="输出 Token" width="125" align="right"><template #default="{ row }">{{ fmt(row.completion_tokens) }}</template></el-table-column>
+                    <el-table-column label="总 Token" width="125" align="right"><template #default="{ row }"><b>{{ fmt(row.tokens) }}</b></template></el-table-column>
+                    <el-table-column label="额度消耗" width="110" align="right"><template #default="{ row }">{{ usd(row.quota) }}</template></el-table-column>
+                    <el-table-column prop="last_called_at" label="最近调用" width="165" />
                 </el-table>
+            </div>
+
+            <div class="panel">
+                <div class="panel-title">
+                    <span>调用明细</span>
+                    <span class="muted">每次请求的 Token 记录</span>
+                </div>
+                <div class="toolbar usage-filter-bar">
+                    <el-input v-model="model" placeholder="按模型筛选" clearable style="width: 220px" @clear="reload" @keyup.enter="reload" />
+                    <el-select v-model="status" placeholder="全部状态" clearable style="width: 120px" @change="reload">
+                        <el-option label="成功" value="success" />
+                        <el-option label="失败" value="failed" />
+                    </el-select>
+                    <el-input v-if="adminMode" v-model="username" placeholder="按用户名筛选" clearable style="width: 160px" @clear="reload" @keyup.enter="reload" />
+                    <el-button @click="reload">查询</el-button>
+                    <span class="spacer"></span>
+                    <span class="muted">共 {{ fmt(logs.total) }} 条</span>
+                </div>
+                <el-table :data="logs.data" v-loading="loading" empty-text="暂无调用明细">
+                    <el-table-column prop="created_at" label="时间" width="165" />
+                    <el-table-column v-if="adminMode" prop="username" label="用户" width="105" show-overflow-tooltip />
+                    <el-table-column prop="model" label="模型" min-width="180" show-overflow-tooltip />
+                    <el-table-column label="输入" width="100" align="right"><template #default="{ row }">{{ fmt(row.prompt_tokens) }}</template></el-table-column>
+                    <el-table-column label="输出" width="100" align="right"><template #default="{ row }">{{ fmt(row.completion_tokens) }}</template></el-table-column>
+                    <el-table-column label="总 Token" width="100" align="right"><template #default="{ row }"><b>{{ fmt(row.total_tokens) }}</b></template></el-table-column>
+                    <el-table-column label="额度" width="100" align="right"><template #default="{ row }">{{ usd(row.quota) }}</template></el-table-column>
+                    <el-table-column label="耗时" width="90" align="right"><template #default="{ row }">{{ row.latency_ms ? row.latency_ms + 'ms' : '—' }}</template></el-table-column>
+                    <el-table-column label="状态" width="80" align="center">
+                        <template #default="{ row }"><el-tag :type="row.status < 400 ? 'success' : 'danger'" size="small">{{ row.status }}</el-tag></template>
+                    </el-table-column>
+                </el-table>
+                <div class="pager-wrap">
+                    <el-pagination
+                        background
+                        layout="prev, pager, next"
+                        :current-page="logs.page"
+                        :page-size="logs.per_page"
+                        :total="logs.total"
+                        @current-change="changePage"
+                    />
+                </div>
             </div>
         </div>`,
         setup() {
             const loading = ref(false);
             const chartEl = ref(null);
             let chart = null;
-            const summary = reactive({
-                total_requests: 0, total_tokens: 0, total_quota: 0,
-                today_requests: 0, today_tokens: 0, today_quota: 0,
-                week_requests: 0, week_tokens: 0, week_quota: 0,
-                month_requests: 0, month_tokens: 0, month_quota: 0,
-                month_success_rate: 100, token_count: 0,
-            });
+            const adminMode = computed(() => siteMode && state.user && state.user.role === 'admin');
+            const range = ref('30');
+            const model = ref('');
+            const status = ref('');
+            const username = ref('');
             const models = ref([]);
             const series = ref([]);
+            const logs = reactive({ data: [], total: 0, page: 1, per_page: 20 });
+            const summary = reactive({
+                total_requests: 0, total_prompt_tokens: 0, total_completion_tokens: 0, total_tokens: 0, total_quota: 0,
+                today_requests: 0, today_prompt_tokens: 0, today_completion_tokens: 0, today_tokens: 0, today_quota: 0,
+                period_requests: 0, period_prompt_tokens: 0, period_completion_tokens: 0, period_tokens: 0, period_quota: 0,
+            });
 
             function drawChart() {
                 if (!chartEl.value) return;
                 if (!chart) chart = echarts.init(chartEl.value);
                 chart.setOption({
                     tooltip: { trigger: 'axis' },
-                    legend: { data: ['请求数', 'Token'], right: 0, top: 0 },
-                    grid: { left: 44, right: 50, top: 40, bottom: 28 },
+                    legend: { data: ['输入 Token', '输出 Token', '请求数'], right: 0, top: 0 },
+                    grid: { left: 48, right: 50, top: 40, bottom: 28 },
                     xAxis: {
                         type: 'category',
                         data: series.value.map((item) => item.date.slice(5)),
@@ -3106,30 +3206,48 @@
                         axisLine: { lineStyle: { color: '#e2e8f0' } },
                     },
                     yAxis: [
-                        { type: 'value', splitLine: { lineStyle: { color: '#f1f5f9' } } },
-                        { type: 'value', splitLine: { show: false } },
+                        { type: 'value', name: 'Token', splitLine: { lineStyle: { color: '#f1f5f9' } } },
+                        { type: 'value', name: '请求', splitLine: { show: false } },
                     ],
                     series: [
-                        { name: '请求数', type: 'bar', barMaxWidth: 18, itemStyle: { color: '#2563eb', borderRadius: [4, 4, 0, 0] }, data: series.value.map((item) => item.requests) },
-                        { name: 'Token', type: 'line', yAxisIndex: 1, smooth: true, symbol: 'none', lineStyle: { color: '#0ea5e9', width: 2 }, areaStyle: { color: 'rgba(14,165,233,.08)' }, data: series.value.map((item) => item.tokens) },
+                        { name: '输入 Token', type: 'bar', stack: 'token', barMaxWidth: 20, itemStyle: { color: '#2563eb' }, data: series.value.map((item) => item.prompt_tokens) },
+                        { name: '输出 Token', type: 'bar', stack: 'token', barMaxWidth: 20, itemStyle: { color: '#38bdf8' }, data: series.value.map((item) => item.completion_tokens) },
+                        { name: '请求数', type: 'line', yAxisIndex: 1, smooth: true, symbol: 'none', lineStyle: { color: '#f59e0b', width: 2 }, data: series.value.map((item) => item.requests) },
                     ],
-                });
+                }, true);
             }
 
-            async function load() {
+            async function load(page = 1) {
                 loading.value = true;
                 try {
-                    const { data } = await api.get('/usage');
+                    const params = {
+                        range: range.value,
+                        page,
+                        model: model.value || undefined,
+                        status: status.value || undefined,
+                        username: adminMode.value ? (username.value || undefined) : undefined,
+                    };
+                    const { data } = await api.get(adminMode.value ? '/admin/usage/tokens' : '/usage/tokens', { params });
                     Object.assign(summary, data.summary || {});
-                    series.value = data.series || [];
                     models.value = data.models || [];
+                    series.value = data.series || [];
+                    Object.assign(logs, data.logs || {});
                     await nextTick();
                     drawChart();
                 } catch (e) {
-                    ElMessage.error(errMsg(e, '用量加载失败'));
+                    ElMessage.error(errMsg(e, 'Token 用量加载失败'));
                 } finally {
                     loading.value = false;
                 }
+            }
+
+            function reload() {
+                logs.page = 1;
+                load(1);
+            }
+
+            function changePage(page) {
+                load(page);
             }
 
             function resize() {
@@ -3142,7 +3260,544 @@
             });
             onUnmounted(() => window.removeEventListener('resize', resize));
 
-            return { ...common(), loading, summary, models, series, chartEl, load };
+            return { ...common(), loading, chartEl, adminMode, range, model, status, username, models, series, logs, summary, load, reload, changePage };
+        },
+    };
+    /* ================= 月付套餐 ================= */
+
+    const PlansPage = {
+        template: `
+        <div class="plans-page">
+            <div class="panel plans-hero">
+                <div>
+                    <span class="catalog-eyebrow">月付套餐</span>
+                    <h2>选择适合你的套餐</h2>
+                    <p>一次购买 30 天，到期不自动续费。已有未到期套餐时，续费天数会顺延到当前到期日之后。</p>
+                </div>
+                <div class="plans-hero-side">
+                    <div v-if="subscription.active" class="plans-current">
+                        <span>当前套餐</span>
+                        <b>{{ subscription.plan_name }}</b>
+                        <small>剩余 {{ subscription.days_left }} 天 · {{ subscription.expires_at }} 到期</small>
+                    </div>
+                    <div v-else class="plans-current is-empty">
+                        <span>当前套餐</span>
+                        <b>未订阅</b>
+                        <small>购买后立即生效</small>
+                    </div>
+                    <el-button :loading="loading" @click="load">刷新</el-button>
+                </div>
+            </div>
+
+            <el-alert v-if="!payment.enabled" title="站点尚未开启在线支付，暂时无法购买套餐。" type="warning" :closable="false" show-icon style="margin-bottom: 16px" />
+            <el-alert v-if="subscription.expiring" :title="subscription.plan_name + ' 套餐将在 ' + subscription.days_left + ' 天后到期，到期后不会自动续费。'" type="warning" :closable="false" show-icon style="margin-bottom: 16px" />
+
+            <div class="panel plans-pay-bar" v-if="payment.enabled && payment.methods.length">
+                <span>支付方式</span>
+                <el-select v-model="payType" style="width: 150px">
+                    <el-option v-for="method in payment.methods" :key="method" :label="payMethodLabel(method)" :value="method" />
+                </el-select>
+                <span class="muted">支付成功后额度立即到账，套餐有效期从购买时开始计算；已有套餐则顺延。</span>
+            </div>
+
+            <div class="plan-grid" v-loading="loading">
+                <article v-for="plan in plans" :key="plan.id" class="plan-card" :class="{ 'is-recommended': plan.code === 'pro', 'is-current': subscription.plan_name === plan.name && subscription.active }">
+                    <div class="plan-badge" v-if="plan.code === 'pro'">推荐</div>
+                    <div class="plan-badge current" v-else-if="subscription.plan_name === plan.name && subscription.active">当前套餐</div>
+                    <div class="plan-head">
+                        <h3>{{ plan.name }}</h3>
+                        <p>{{ plan.description || '按月订阅' }}</p>
+                    </div>
+                    <div class="plan-price">
+                        <span class="plan-currency">¥</span>
+                        <span class="plan-amount">{{ Number(plan.price_cny).toFixed(0) }}</span>
+                        <span class="plan-period">/ {{ plan.duration_days }} 天</span>
+                    </div>
+                    <div class="plan-quota">
+                        <b>{{ fmt(plan.quota) }}</b>
+                        <span>额度 / 周期</span>
+                    </div>
+                    <ul class="plan-features">
+                        <li v-for="feature in plan.features" :key="feature"><el-icon><CircleCheck /></el-icon>{{ feature }}</li>
+                        <li v-if="!plan.features.length"><el-icon><CircleCheck /></el-icon>全部已启用模型</li>
+                    </ul>
+                    <el-button class="plan-buy" :type="plan.code === 'pro' ? 'primary' : 'default'" :disabled="!payment.enabled" :loading="buying === plan.id" @click="buy(plan)">
+                        {{ subscription.plan_name === plan.name && subscription.active ? '续费 ' + plan.duration_days + ' 天' : '购买套餐' }}
+                    </el-button>
+                    <div class="plan-foot">到期不自动续费</div>
+                </article>
+                <div v-if="!loading && !plans.length" class="panel"><el-empty description="管理员还没有配置套餐" /></div>
+            </div>
+        </div>`,
+        setup() {
+            const loading = ref(false);
+            const buying = ref(0);
+            const plans = ref([]);
+            const payType = ref('');
+            const payment = reactive({ enabled: false, methods: [], type: 'alipay' });
+            const subscription = reactive({ active: false, plan_name: '', expires_at: '', days_left: 0, expiring: false });
+
+            function payMethodLabel(value) {
+                return { alipay: '支付宝', wxpay: '微信支付', qqpay: 'QQ 钱包', bank: '银行卡' }[value] || value;
+            }
+
+            async function load() {
+                loading.value = true;
+                try {
+                    const { data } = await api.get('/plans');
+                    plans.value = data.data || [];
+                    Object.assign(payment, data.payment || {});
+                    Object.assign(subscription, data.subscription || {});
+                    if (!payType.value) payType.value = payment.type || payment.methods[0] || '';
+                } catch (e) {
+                    ElMessage.error(errMsg(e, '套餐加载失败'));
+                } finally {
+                    loading.value = false;
+                }
+            }
+
+            async function buy(plan) {
+                if (!payment.enabled) return ElMessage.warning('站点尚未开启在线支付');
+                try {
+                    await ElMessageBox.confirm('确认购买 ' + plan.name + ' 套餐，支付 ¥' + Number(plan.price_cny).toFixed(2) + '？', '购买确认', { type: 'warning' });
+                } catch (e) {
+                    return;
+                }
+                buying.value = plan.id;
+                try {
+                    const { data } = await api.post('/plans/' + plan.id + '/purchase', { pay_type: payType.value || undefined });
+                    if (data.data && data.data.pay_url) {
+                        location.href = data.data.pay_url;
+                    } else {
+                        ElMessage.error('未获取到支付地址');
+                    }
+                } catch (e) {
+                    ElMessage.error(errMsg(e, '创建套餐订单失败'));
+                } finally {
+                    buying.value = 0;
+                }
+            }
+
+            onMounted(load);
+
+            return { ...common(), loading, buying, plans, payType, payment, subscription, payMethodLabel, load, buy };
+        },
+    };
+
+    /* ================= 套餐管理 ================= */
+
+    const AdminPlansPage = {
+        template: `
+        <div class="plans-admin-page">
+            <div class="panel usage-head">
+                <div>
+                    <span class="catalog-eyebrow">套餐管理</span>
+                    <h2>月付套餐</h2>
+                    <p>管理 Lite、Pro、Plus、Max 的价格、额度和有效期。套餐为一次性购买，不自动续费。</p>
+                </div>
+                <el-button :loading="loading" @click="load">刷新</el-button>
+            </div>
+
+            <div class="stat-grid plans-admin-stats">
+                <div class="stat-card"><div class="stat-icon"><el-icon><Grid /></el-icon></div><div class="stat-main"><div class="label">套餐数量</div><div class="value">{{ fmt(summary.plan_count) }}</div><div class="sub">已配置的月付套餐</div></div></div>
+                <div class="stat-card"><div class="stat-icon"><el-icon><User /></el-icon></div><div class="stat-main"><div class="label">有效订阅用户</div><div class="value">{{ fmt(summary.active_subscribers) }}</div><div class="sub">当前未到期</div></div></div>
+                <div class="stat-card"><div class="stat-icon"><el-icon><Bell /></el-icon></div><div class="stat-main"><div class="label">7 天内到期</div><div class="value">{{ fmt(summary.expiring_7d) }}</div><div class="sub">需要提醒续费</div></div></div>
+            </div>
+
+            <div class="panel">
+                <div class="panel-title"><span>套餐列表</span><span class="muted">金额单位：人民币</span></div>
+                <el-table :data="plans" v-loading="loading" empty-text="暂无套餐">
+                    <el-table-column prop="code" label="标识" width="100" />
+                    <el-table-column prop="name" label="套餐名" width="120" />
+                    <el-table-column label="价格" width="110" align="right"><template #default="{ row }">¥{{ Number(row.price_cny).toFixed(2) }}</template></el-table-column>
+                    <el-table-column label="额度" width="140" align="right"><template #default="{ row }">{{ fmt(row.quota) }}</template></el-table-column>
+                    <el-table-column label="有效期" width="100" align="right"><template #default="{ row }">{{ row.duration_days }} 天</template></el-table-column>
+                    <el-table-column prop="description" label="说明" min-width="200" show-overflow-tooltip />
+                    <el-table-column label="状态" width="90" align="center"><template #default="{ row }"><el-tag :type="row.status ? 'success' : 'info'" size="small">{{ row.status ? '上架' : '下架' }}</el-tag></template></el-table-column>
+                    <el-table-column label="操作" width="100" align="center"><template #default="{ row }"><el-button link type="primary" @click="openEdit(row)">编辑</el-button></template></el-table-column>
+                </el-table>
+            </div>
+
+            <el-dialog v-model="dialog" :title="'编辑 ' + (form.name || '套餐')" width="520px">
+                <el-form label-width="100px">
+                    <el-form-item label="套餐名"><el-input v-model="form.name" maxlength="60" /></el-form-item>
+                    <el-form-item label="说明"><el-input v-model="form.description" maxlength="255" /></el-form-item>
+                    <div class="form-grid">
+                        <el-form-item label="价格 / 元"><el-input-number v-model="form.price_cny" :min="0" :precision="2" :step="10" style="width: 100%" /></el-form-item>
+                        <el-form-item label="有效期 / 天"><el-input-number v-model="form.duration_days" :min="1" :max="3650" style="width: 100%" /></el-form-item>
+                    </div>
+                    <el-form-item label="额度"><el-input-number v-model="form.quota" :min="0" :step="500000" style="width: 100%" /></el-form-item>
+                    <el-form-item label="权益"><el-input v-model="form.featuresText" type="textarea" :rows="3" placeholder="每行一条权益" /></el-form-item>
+                    <div class="form-grid">
+                        <el-form-item label="排序"><el-input-number v-model="form.sort" :min="0" style="width: 100%" /></el-form-item>
+                        <el-form-item label="上架"><el-switch v-model="form.status" /></el-form-item>
+                    </div>
+                </el-form>
+                <template #footer>
+                    <el-button @click="dialog = false">取消</el-button>
+                    <el-button type="primary" :loading="saving" @click="save">保存</el-button>
+                </template>
+            </el-dialog>
+        </div>`,
+        setup() {
+            const loading = ref(false);
+            const saving = ref(false);
+            const dialog = ref(false);
+            const plans = ref([]);
+            const editing = ref(null);
+            const summary = reactive({ plan_count: 0, active_subscribers: 0, expiring_7d: 0 });
+            const form = reactive({ name: '', description: '', price_cny: 0, quota: 0, duration_days: 30, featuresText: '', sort: 0, status: true });
+
+            async function load() {
+                loading.value = true;
+                try {
+                    const { data } = await api.get('/admin/plans');
+                    plans.value = data.data || [];
+                    Object.assign(summary, data.summary || {});
+                } catch (e) {
+                    ElMessage.error(errMsg(e, '套餐加载失败'));
+                } finally {
+                    loading.value = false;
+                }
+            }
+
+            function openEdit(row) {
+                editing.value = row.id;
+                Object.assign(form, {
+                    name: row.name,
+                    description: row.description || '',
+                    price_cny: Number(row.price_cny || 0),
+                    quota: Number(row.quota || 0),
+                    duration_days: Number(row.duration_days || 30),
+                    featuresText: (row.features || []).join('\n'),
+                    sort: Number(row.sort || 0),
+                    status: !!row.status,
+                });
+                dialog.value = true;
+            }
+
+            async function save() {
+                saving.value = true;
+                try {
+                    await api.put('/admin/plans/' + editing.value, {
+                        name: form.name,
+                        description: form.description,
+                        price_cny: form.price_cny,
+                        quota: form.quota,
+                        duration_days: form.duration_days,
+                        features: form.featuresText.split('\n').map((line) => line.trim()).filter(Boolean),
+                        sort: form.sort,
+                        status: form.status,
+                    });
+                    ElMessage.success('套餐已保存');
+                    dialog.value = false;
+                    await load();
+                } catch (e) {
+                    ElMessage.error(errMsg(e, '套餐保存失败'));
+                } finally {
+                    saving.value = false;
+                }
+            }
+
+            onMounted(load);
+
+            return { ...common(), loading, saving, dialog, plans, summary, form, openEdit, save, load };
+        },
+    };
+
+    /* ================= 成本利润 ================= */
+
+    const ProfitPage = {
+        template: `
+        <div class="profit-page">
+            <div class="panel usage-head">
+                <div>
+                    <span class="catalog-eyebrow">成本利润</span>
+                    <h2>模型毛利与站点收入</h2>
+                    <p>收入按额度售价折算；上游成本按模型配置的美元成本计算。实收金额来自已到账支付订单。</p>
+                </div>
+                <div class="usage-head-actions">
+                    <el-radio-group v-model="range" size="small" @change="load">
+                        <el-radio-button label="7">近 7 天</el-radio-button>
+                        <el-radio-button label="30">近 30 天</el-radio-button>
+                        <el-radio-button label="90">近 90 天</el-radio-button>
+                    </el-radio-group>
+                    <el-button :loading="loading" @click="load">刷新</el-button>
+                </div>
+            </div>
+
+            <el-alert v-if="summary.unconfigured_models" :title="'有 ' + summary.unconfigured_models + ' 个模型未配置上游成本，成本与毛利会被低估。请到模型价格页补充成本。'" type="warning" :closable="false" show-icon style="margin-bottom: 16px" />
+
+            <div class="stat-grid">
+                <div class="stat-card"><div class="stat-icon"><el-icon><Coin /></el-icon></div><div class="stat-main"><div class="label">额度折算收入</div><div class="value">¥{{ money(summary.revenue_cny) }}</div><div class="sub">按 {{ fmt(rate.quota_per_cny) }} 额度 = ¥1</div></div></div>
+                <div class="stat-card"><div class="stat-icon"><el-icon><Wallet /></el-icon></div><div class="stat-main"><div class="label">实收金额</div><div class="value">¥{{ money(summary.cash_received_cny) }}</div><div class="sub">已到账支付订单</div></div></div>
+                <div class="stat-card"><div class="stat-icon"><el-icon><Connection /></el-icon></div><div class="stat-main"><div class="label">上游成本</div><div class="value">¥{{ money(summary.cost_cny) }}</div><div class="sub">按模型成本配置估算</div></div></div>
+                <div class="stat-card"><div class="stat-icon"><el-icon><TrendCharts /></el-icon></div><div class="stat-main"><div class="label">毛利 / 毛利率</div><div class="value">¥{{ money(summary.profit_cny) }}</div><div class="sub">毛利率 {{ summary.margin === null ? '—' : Number(summary.margin).toFixed(1) + '%' }}</div></div></div>
+            </div>
+
+            <div class="panel">
+                <div class="panel-title"><span>按模型利润</span><span class="muted">当前区间 · USD/CNY {{ rate.usd_cny }}</span></div>
+                <el-table :data="models" v-loading="loading" empty-text="当前区间没有调用记录">
+                    <el-table-column prop="model" label="模型" min-width="180" show-overflow-tooltip />
+                    <el-table-column label="请求" width="80" align="right"><template #default="{ row }">{{ fmt(row.requests) }}</template></el-table-column>
+                    <el-table-column label="总 Token" width="110" align="right"><template #default="{ row }">{{ fmt(row.tokens) }}</template></el-table-column>
+                    <el-table-column label="收入" width="100" align="right"><template #default="{ row }">¥{{ money(row.revenue_cny) }}</template></el-table-column>
+                    <el-table-column label="成本" width="100" align="right"><template #default="{ row }">¥{{ money(row.cost_cny) }}</template></el-table-column>
+                    <el-table-column label="毛利" width="100" align="right"><template #default="{ row }"><b>¥{{ money(row.profit_cny) }}</b></template></el-table-column>
+                    <el-table-column label="毛利率" width="90" align="right"><template #default="{ row }">{{ row.margin === null ? '—' : Number(row.margin).toFixed(1) + '%' }}</template></el-table-column>
+                    <el-table-column label="成本配置" width="105" align="center">
+                        <template #default="{ row }"><el-tag :type="row.cost_configured ? 'success' : 'warning'" size="small">{{ row.cost_configured ? '已配置' : '未配置' }}</el-tag></template>
+                    </el-table-column>
+                    <el-table-column label="成本 / 1M" width="150" align="right">
+                        <template #default="{ row }">{{ row.cost_configured ? '$' + Number(row.cost_prompt_per_m).toFixed(2) + ' / $' + Number(row.cost_completion_per_m).toFixed(2) : '—' }}</template>
+                    </el-table-column>
+                </el-table>
+            </div>
+        </div>`,
+        setup() {
+            const loading = ref(false);
+            const range = ref('30');
+            const models = ref([]);
+            const summary = reactive({ requests: 0, tokens: 0, revenue_cny: 0, cash_received_cny: 0, cost_cny: 0, profit_cny: 0, margin: null, unconfigured_models: 0 });
+            const rate = reactive({ quota_per_cny: 1, usd_cny: 7.2 });
+
+            function money(value) {
+                return Number(value || 0).toFixed(2);
+            }
+
+            async function load() {
+                loading.value = true;
+                try {
+                    const { data } = await api.get('/admin/profit', { params: { range: range.value } });
+                    models.value = data.models || [];
+                    Object.assign(summary, data.summary || {});
+                    Object.assign(rate, data.rate || {});
+                } catch (e) {
+                    ElMessage.error(errMsg(e, '利润数据加载失败'));
+                } finally {
+                    loading.value = false;
+                }
+            }
+
+            onMounted(load);
+
+            return { ...common(), loading, range, models, summary, rate, money, load };
+        },
+    };
+
+    /* ================= Playground ================= */
+
+    const PlaygroundPage = {
+        template: `
+        <div class="playground-page">
+            <div class="panel playground-head">
+                <div>
+                    <span class="catalog-eyebrow">Playground</span>
+                    <h2>内置对话测试</h2>
+                    <p>直接使用站点令牌调用 OpenAI 兼容接口，验证模型、流式输出和 Token 用量。</p>
+                </div>
+                <el-button :loading="loading" @click="load">刷新配置</el-button>
+            </div>
+
+            <div class="playground-layout">
+                <div class="panel playground-side">
+                    <div class="panel-title"><span>调用设置</span></div>
+                    <el-form label-position="top">
+                        <el-form-item label="模型">
+                            <el-select v-model="model" filterable placeholder="选择模型" style="width: 100%">
+                                <el-option v-for="item in models" :key="item.model" :label="item.model" :value="item.model" />
+                            </el-select>
+                        </el-form-item>
+                        <el-form-item label="令牌">
+                            <el-select v-model="tokenId" filterable placeholder="选择令牌" style="width: 100%">
+                                <el-option v-for="item in tokens" :key="item.id" :label="item.name + ' · ' + item.key.slice(-8)" :value="item.id" />
+                            </el-select>
+                            <div v-if="!tokens.length" class="hint">还没有令牌，请先到「令牌管理」创建。</div>
+                        </el-form-item>
+                        <div class="form-grid">
+                            <el-form-item label="温度"><el-input-number v-model="temperature" :min="0" :max="2" :step="0.1" style="width: 100%" /></el-form-item>
+                            <el-form-item label="最大输出"><el-input-number v-model="maxTokens" :min="1" :max="200000" :step="256" style="width: 100%" /></el-form-item>
+                        </div>
+                        <el-form-item label="流式输出"><el-switch v-model="stream" /></el-form-item>
+                    </el-form>
+                    <div class="playground-meta">
+                        <div><span>接口</span><code>{{ apiBase }}/chat/completions</code></div>
+                        <div v-if="usage.total_tokens"><span>本轮 Token</span><b>{{ fmt(usage.prompt_tokens) }} / {{ fmt(usage.completion_tokens) }} / {{ fmt(usage.total_tokens) }}</b></div>
+                    </div>
+                    <el-button plain style="width: 100%" @click="clear">清空对话</el-button>
+                </div>
+
+                <div class="panel playground-main">
+                    <div class="panel-title"><span>对话</span><span class="muted">{{ model || '未选择模型' }}</span></div>
+                    <div ref="scrollEl" class="playground-messages">
+                        <div v-if="!messages.length" class="playground-empty">发送一条消息开始测试。</div>
+                        <div v-for="(msg, index) in messages" :key="index" class="playground-message" :class="'is-' + msg.role">
+                            <div class="playground-role">{{ msg.role === 'user' ? '你' : 'Assistant' }}</div>
+                            <div class="playground-content">{{ msg.content || (sending && index === messages.length - 1 ? '正在生成…' : '') }}</div>
+                        </div>
+                    </div>
+                    <div class="playground-compose">
+                        <el-input v-model="input" type="textarea" :rows="3" resize="none" placeholder="输入消息，Enter 发送，Shift + Enter 换行" @keydown.enter="onEnter" />
+                        <div class="playground-actions">
+                            <el-button v-if="sending" type="danger" plain @click="stop">停止</el-button>
+                            <el-button v-else type="primary" :loading="sending" :disabled="!model || !tokenKey" @click="send">发送</el-button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>`,
+        setup() {
+            const loading = ref(false);
+            const sending = ref(false);
+            const models = ref([]);
+            const tokens = ref([]);
+            const model = ref('');
+            const tokenId = ref(null);
+            const temperature = ref(0.7);
+            const maxTokens = ref(2048);
+            const stream = ref(true);
+            const input = ref('');
+            const messages = ref([]);
+            const usage = reactive({ prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 });
+            const scrollEl = ref(null);
+            const apiBase = typeof runtimeApiBase === 'function' ? runtimeApiBase() : publicWebOrigin() + '/v1';
+            let controller = null;
+
+            const tokenKey = computed(() => {
+                const token = tokens.value.find((item) => item.id === tokenId.value);
+                return token ? token.key : '';
+            });
+
+            function scrollBottom() {
+                nextTick(() => {
+                    if (scrollEl.value) scrollEl.value.scrollTop = scrollEl.value.scrollHeight;
+                });
+            }
+
+            async function load() {
+                loading.value = true;
+                try {
+                    const [modelRes, tokenRes] = await Promise.all([api.get('/public/models'), api.get('/tokens')]);
+                    models.value = (modelRes.data.data || []).filter((item) => item.type === 'chat');
+                    tokens.value = tokenRes.data.data || [];
+                    if (!model.value && models.value.length) model.value = models.value[0].model;
+                    if (!tokenId.value && tokens.value.length) tokenId.value = tokens.value[0].id;
+                } catch (e) {
+                    ElMessage.error(errMsg(e, 'Playground 配置加载失败'));
+                } finally {
+                    loading.value = false;
+                }
+            }
+
+            function onEnter(event) {
+                if (event.shiftKey) return;
+                event.preventDefault();
+                if (!sending.value) send();
+            }
+
+            async function send() {
+                const content = input.value.trim();
+                if (!content) return;
+                if (!model.value || !tokenKey.value) return ElMessage.warning('请选择模型和令牌');
+                messages.value.push({ role: 'user', content });
+                messages.value.push({ role: 'assistant', content: '' });
+                const assistant = messages.value[messages.value.length - 1];
+                input.value = '';
+                sending.value = true;
+                usage.prompt_tokens = 0;
+                usage.completion_tokens = 0;
+                usage.total_tokens = 0;
+                scrollBottom();
+                controller = new AbortController();
+                try {
+                    const payload = {
+                        model: model.value,
+                        messages: messages.value.filter((item) => item.content).map((item) => ({ role: item.role, content: item.content })),
+                        temperature: Number(temperature.value),
+                        max_tokens: Number(maxTokens.value),
+                        stream: stream.value,
+                    };
+                    const response = await fetch(apiBase + '/chat/completions', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + tokenKey.value },
+                        body: JSON.stringify(payload),
+                        signal: controller.signal,
+                    });
+                    if (!response.ok) {
+                        const text = await response.text();
+                        throw new Error(text || ('HTTP ' + response.status));
+                    }
+                    if (!stream.value) {
+                        const json = await response.json();
+                        assistant.content = json.choices && json.choices[0] && json.choices[0].message ? json.choices[0].message.content : '';
+                        if (json.usage) Object.assign(usage, json.usage);
+                        scrollBottom();
+                        return;
+                    }
+                    const reader = response.body.getReader();
+                    const decoder = new TextDecoder();
+                    let buffer = '';
+                    while (true) {
+                        const { done, value } = await reader.read();
+                        if (done) break;
+                        buffer += decoder.decode(value, { stream: true });
+                        const lines = buffer.split('\n');
+                        buffer = lines.pop() || '';
+                        for (const line of lines) {
+                            const trimmed = line.trim();
+                            if (!trimmed.startsWith('data:')) continue;
+                            const raw = trimmed.slice(5).trim();
+                            if (!raw || raw === '[DONE]') continue;
+                            try {
+                                const json = JSON.parse(raw);
+                                const delta = json.choices && json.choices[0] && json.choices[0].delta;
+                                if (delta && delta.content) assistant.content += delta.content;
+                                if (json.usage) Object.assign(usage, json.usage);
+                                scrollBottom();
+                            } catch (e) {
+                                // 忽略不完整的分片
+                            }
+                        }
+                    }
+                    if (buffer.trim().startsWith('data:')) {
+                        const raw = buffer.trim().slice(5).trim();
+                        if (raw && raw !== '[DONE]') {
+                            try {
+                                const json = JSON.parse(raw);
+                                const delta = json.choices && json.choices[0] && json.choices[0].delta;
+                                if (delta && delta.content) assistant.content += delta.content;
+                                if (json.usage) Object.assign(usage, json.usage);
+                            } catch (e) {
+                                // 忽略
+                            }
+                        }
+                    }
+                } catch (e) {
+                    if (e.name !== 'AbortError') {
+                        assistant.content = '请求失败：' + (e.message || '网络错误');
+                        ElMessage.error(errMsg(e, '请求失败'));
+                    }
+                } finally {
+                    sending.value = false;
+                    controller = null;
+                    scrollBottom();
+                }
+            }
+
+            function stop() {
+                if (controller) controller.abort();
+            }
+
+            function clear() {
+                messages.value = [];
+                usage.prompt_tokens = 0;
+                usage.completion_tokens = 0;
+                usage.total_tokens = 0;
+            }
+
+            onMounted(load);
+
+            return { ...common(), loading, sending, models, tokens, model, tokenId, tokenKey, temperature, maxTokens, stream, input, messages, usage, scrollEl, apiBase, load, onEnter, send, stop, clear };
         },
     };
 
@@ -5826,6 +6481,10 @@ export ANTHROPIC_AUTH_TOKEN=sk-你的令牌</pre>
         '/dashboard': DashboardPage,
         '/models': ModelsPage,
         '/usage': UsagePage,
+        '/plans': PlansPage,
+        '/playground': PlaygroundPage,
+        '/admin-plans': AdminPlansPage,
+        '/profit': ProfitPage,
         '/announcements': AnnouncementsPage,
         '/billing': BillingPage,
         '/invoices': InvoicePage,
@@ -6008,17 +6667,20 @@ export ANTHROPIC_AUTH_TOKEN=sk-你的令牌</pre>
             const booting = ref(true);
             const isAdmin = computed(() => state.user && state.user.role === 'admin');
             const adminEntry = siteMode;
-            const adminRoutes = ['/channels', '/balances', '/users', '/prices', '/codes', '/payments', '/audit', '/settings', '/admin-announcements', '/admin-invites', '/admin-invoices'];
-            const adminEntryRoutes = ['/dashboard', '/channels', '/balances', '/prices', '/users', '/codes', '/payments', '/audit', '/settings', '/admin-announcements', '/admin-invites', '/admin-invoices', '/logs', '/forgot-password', '/reset-password'];
+            const adminRoutes = ['/channels', '/balances', '/users', '/prices', '/codes', '/payments', '/audit', '/settings', '/admin-announcements', '/admin-invites', '/admin-invoices', '/admin-plans', '/profit'];
+            const adminEntryRoutes = ['/dashboard', '/channels', '/balances', '/prices', '/users', '/codes', '/payments', '/audit', '/settings', '/admin-announcements', '/admin-invites', '/admin-invoices', '/logs', '/usage', '/plans', '/playground', '/admin-plans', '/profit', '/forgot-password', '/reset-password'];
 
             const menus = computed(() => {
                 if (adminEntry) {
                     return [
                         { group: '站点管理' },
                         { path: '/dashboard', title: '仪表盘', icon: 'Odometer' },
+                        { path: '/usage', title: 'Token 用量', icon: 'TrendCharts' },
                         { path: '/channels', title: '渠道管理', icon: 'Connection' },
                         { path: '/balances', title: 'API 余额', icon: 'Coin' },
                         { path: '/prices', title: '模型与价格', icon: 'PriceTag' },
+                        { path: '/admin-plans', title: '套餐管理', icon: 'Present' },
+                        { path: '/profit', title: '成本利润', icon: 'Coin' },
                         { path: '/users', title: '用户管理', icon: 'User' },
                         { path: '/codes', title: '兑换码', icon: 'Ticket' },
                         { path: '/payments', title: '支付管理', icon: 'Wallet' },
@@ -6029,6 +6691,7 @@ export ANTHROPIC_AUTH_TOKEN=sk-你的令牌</pre>
                         { path: '/admin-invites', title: '邀请记录', icon: 'Present' },
                         { group: '监控' },
                         { path: '/logs', title: '调用日志', icon: 'Document' },
+                        { path: '/playground', title: 'Playground', icon: 'ChatDotRound' },
                         { path: '/audit', title: '审计日志', icon: 'Tickets' },
                     ];
                 }
@@ -6037,13 +6700,15 @@ export ANTHROPIC_AUTH_TOKEN=sk-你的令牌</pre>
                     { group: '工作台' },
                     { path: '/dashboard', title: '仪表盘', icon: 'Odometer' },
                     { path: '/models', title: '模型广场', icon: 'Grid' },
+                    { path: '/playground', title: 'Playground', icon: 'ChatDotRound' },
                     { path: '/tokens', title: '令牌管理', icon: 'Key' },
                     { group: '使用记录' },
-                    { path: '/usage', title: '用量统计', icon: 'TrendCharts' },
+                    { path: '/usage', title: 'Token 用量', icon: 'TrendCharts' },
                     { path: '/logs', title: '调用日志', icon: 'Document' },
                     { path: '/billing', title: '账单中心', icon: 'Tickets' },
                     { path: '/docs', title: '接入文档', icon: 'Reading' },
                     { group: '账户' },
+                    { path: '/plans', title: '月付套餐', icon: 'PriceTag' },
                     { path: '/recharge', title: '在线充值', icon: 'Wallet' },
                     { path: '/redeem', title: '兑换中心', icon: 'Ticket' },
                     { path: '/invoices', title: '发票管理', icon: 'Files' },
@@ -6055,7 +6720,8 @@ export ANTHROPIC_AUTH_TOKEN=sk-你的令牌</pre>
 
             const pageTitle = computed(() => {
                 const hit = menus.value.find((item) => item.path === state.route);
-                return hit ? hit.title : '仪表盘';
+                const extra = { '/plans': '月付套餐', '/playground': 'Playground', '/usage': 'Token 用量', '/admin-plans': '套餐管理', '/profit': '成本利润' };
+                return hit ? hit.title : (extra[state.route] || '仪表盘');
             });
 
             const searchQuery = ref('');
@@ -6083,7 +6749,11 @@ export ANTHROPIC_AUTH_TOKEN=sk-你的令牌</pre>
                 '/logs': '日志 调用 请求 log',
                 '/audit': '审计 操作 记录 audit',
                 '/tokens': '令牌 密钥 API Key token',
-                '/usage': '用量 统计 token 趋势 usage',
+                '/usage': '用量 token 输入 输出 总token 统计 趋势 usage',
+                '/plans': '套餐 月付 lite pro plus max 订阅 plan',
+                '/playground': '测试 对话 playground chat',
+                '/admin-plans': '套餐 月付 订阅 管理 plan subscription',
+                '/profit': '成本 利润 毛利 收入 对账 profit cost',
                 '/billing': '账单 消费 导出 billing',
                 '/docs': '文档 接入 API 地址 docs',
                 '/recharge': '充值 在线支付 美元 人民币 recharge',
@@ -6205,6 +6875,7 @@ export ANTHROPIC_AUTH_TOKEN=sk-你的令牌</pre>
                 state.announcement = data.announcement;
                 state.announcementUnread = Number(data.announcement_unread || 0);
                 state.pendingInvoices = Number(data.pending_invoices || 0);
+                state.subscription = data.subscription || null;
                 guard();
             }
 
