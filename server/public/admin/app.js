@@ -3981,21 +3981,34 @@
             <el-alert v-if="subscription.expiring" :title="subscription.plan_name + ' 套餐将在 ' + subscription.days_left + ' 天后到期，到期后不会自动续费。'" type="warning" :closable="false" show-icon style="margin-bottom: 16px" />
             <el-alert v-if="nextPlan" :title="nextPlan.plan_name + ' 已购买，将于 ' + nextPlan.starts_at + ' 生效；当前套餐继续有效至 ' + (subscription.expires_at || '到期') + '。'" type="info" :closable="false" show-icon style="margin-bottom: 16px" />
 
-            <div class="panel" v-if="planBalance.periods.length">
-                <div class="panel-title"><span>套餐余额明细</span><span class="muted">按发放周期对账，剩余不滚存</span></div>
-                <div class="stat-grid" style="margin-bottom: 14px">
-                    <div class="stat-card"><div class="stat-main"><div class="label">本期已发</div><div class="value">{{ fmt(planBalance.current ? planBalance.current.amount : 0) }}</div><div class="sub">{{ planBalance.current ? dt(planBalance.current.starts_at) + ' 起' : '当前没有生效周期' }}</div></div></div>
-                    <div class="stat-card"><div class="stat-main"><div class="label">本期已用</div><div class="value">{{ fmt(planBalance.current ? planBalance.current.used : 0) }}</div><div class="sub">按实际调用扣减</div></div></div>
-                    <div class="stat-card"><div class="stat-main"><div class="label">本期剩余</div><div class="value">{{ fmt(planBalance.current ? planBalance.current.remaining : 0) }}</div><div class="sub">{{ planBalance.current ? dt(planBalance.current.expires_at) + ' 到期' : '等待下一期发放' }}</div></div></div>
-                    <div class="stat-card"><div class="stat-main"><div class="label">下一期生效</div><div class="value">{{ planBalance.next ? fmt(planBalance.next.amount) : '-' }}</div><div class="sub">{{ planBalance.next ? dt(planBalance.next.starts_at) : '暂无待生效周期' }}</div></div></div>
-                </div>
-                <el-table :data="planBalance.periods" size="small" empty-text="暂无套餐余额发放记录">
-                    <el-table-column label="发放" width="110" align="right"><template #default="{ row }">{{ fmt(row.amount) }}</template></el-table-column>
-                    <el-table-column label="已用" width="110" align="right"><template #default="{ row }">{{ fmt(row.used) }}</template></el-table-column>
-                    <el-table-column label="剩余" width="110" align="right"><template #default="{ row }">{{ fmt(row.remaining) }}</template></el-table-column>
-                    <el-table-column label="生效区间" min-width="260"><template #default="{ row }">{{ dt(row.starts_at) }} 至 {{ dt(row.expires_at) }}</template></el-table-column>
-                    <el-table-column label="状态" width="85"><template #default="{ row }"><el-tag size="small" :type="grantStatusType(row.status)">{{ grantStatusText(row.status) }}</el-tag></template></el-table-column>
-                </el-table>
+            <div class="plan-grid" v-loading="loading">
+                <article v-for="plan in plans" :key="plan.id" class="plan-card" :class="['plan-theme-' + (plan.card_theme || 'white'), 'plan-effect-' + (plan.card_effect || 'none'), { 'is-recommended': plan.code === 'pro', 'is-current': subscription.plan_name === plan.name && subscription.active }]">
+                    <div class="plan-badge current" v-if="subscription.active && subscription.plan_name === plan.name">当前套餐</div>
+                    <div class="plan-badge queued" v-else-if="isQueuedPlan(plan)">待生效</div>
+                    <div class="plan-badge" v-else-if="plan.code === 'pro'">推荐</div>
+                    <div class="plan-head">
+                        <h3>{{ plan.name }}</h3>
+                        <p>{{ plan.description || '按月订阅' }}</p>
+                    </div>
+                    <div class="plan-price">
+                        <span class="plan-currency">{{ currencySymbol() }}</span>
+                        <span class="plan-amount">{{ amountFromCny(plan.price_cny) }}</span>
+                        <span class="plan-period">/ {{ plan.duration_days }} 天</span>
+                    </div>
+                    <div class="plan-quota">
+                        <b>{{ fmt(plan.token_quota) }}</b>
+                        <span>套餐余额 / 周期</span>
+                    </div>
+                    <ul class="plan-features">
+                        <li v-for="feature in plan.features" :key="feature"><el-icon><CircleCheck /></el-icon>{{ feature }}</li>
+                        <li v-if="!plan.features.length"><el-icon><CircleCheck /></el-icon>全部已启用模型</li>
+                    </ul>
+                    <el-button class="plan-buy" :type="plan.code === 'pro' ? 'primary' : 'default'" :disabled="!payment.enabled || (plan.change && !plan.change.allowed)" :loading="buying === plan.id" @click="buy(plan)">
+                        {{ planActionLabel(plan) }}
+                    </el-button>
+                    <div class="plan-foot">到期未用完套餐余额不滚存<span v-if="state.displayCurrency === 'USD'">，支付按人民币结算</span></div>
+                </article>
+                <div v-if="!loading && !plans.length" class="panel"><el-empty description="管理员还没有配置套餐" /></div>
             </div>
 
             <div class="panel plans-pay-bar" v-if="payment.enabled && payment.methods.length">
@@ -4028,34 +4041,21 @@
                 <div class="wallet-flow-note">当前顺序：<b>{{ billingSteps.map(item => item.label).join(' → ') }}</b>。前一项不足才扣下一项；套餐余额会过期，账户余额可充值，额度只能由余额转入。</div>
             </div>
 
-            <div class="plan-grid" v-loading="loading">
-                <article v-for="plan in plans" :key="plan.id" class="plan-card" :class="['plan-theme-' + (plan.card_theme || 'white'), 'plan-effect-' + (plan.card_effect || 'none'), { 'is-recommended': plan.code === 'pro', 'is-current': subscription.plan_name === plan.name && subscription.active }]">
-                    <div class="plan-badge current" v-if="subscription.active && subscription.plan_name === plan.name">当前套餐</div>
-                    <div class="plan-badge queued" v-else-if="isQueuedPlan(plan)">待生效</div>
-                    <div class="plan-badge" v-else-if="plan.code === 'pro'">推荐</div>
-                    <div class="plan-head">
-                        <h3>{{ plan.name }}</h3>
-                        <p>{{ plan.description || '按月订阅' }}</p>
-                    </div>
-                    <div class="plan-price">
-                        <span class="plan-currency">{{ currencySymbol() }}</span>
-                        <span class="plan-amount">{{ amountFromCny(plan.price_cny) }}</span>
-                        <span class="plan-period">/ {{ plan.duration_days }} 天</span>
-                    </div>
-                    <div class="plan-quota">
-                        <b>{{ fmt(plan.token_quota) }}</b>
-                        <span>套餐余额 / 周期</span>
-                    </div>
-                    <ul class="plan-features">
-                        <li v-for="feature in plan.features" :key="feature"><el-icon><CircleCheck /></el-icon>{{ feature }}</li>
-                        <li v-if="!plan.features.length"><el-icon><CircleCheck /></el-icon>全部已启用模型</li>
-                    </ul>
-                    <el-button class="plan-buy" :type="plan.code === 'pro' ? 'primary' : 'default'" :disabled="!payment.enabled || (plan.change && !plan.change.allowed)" :loading="buying === plan.id" @click="buy(plan)">
-                        {{ planActionLabel(plan) }}
-                    </el-button>
-                    <div class="plan-foot">到期未用完套餐余额不滚存<span v-if="state.displayCurrency === 'USD'">，支付按人民币结算</span></div>
-                </article>
-                <div v-if="!loading && !plans.length" class="panel"><el-empty description="管理员还没有配置套餐" /></div>
+            <div class="panel" v-if="planBalance.periods.length">
+                <div class="panel-title"><span>套餐余额明细</span><span class="muted">按发放周期对账，剩余不滚存</span></div>
+                <div class="stat-grid" style="margin-bottom: 14px">
+                    <div class="stat-card"><div class="stat-main"><div class="label">本期已发</div><div class="value">{{ fmt(planBalance.current ? planBalance.current.amount : 0) }}</div><div class="sub">{{ planBalance.current ? dt(planBalance.current.starts_at) + ' 起' : '当前没有生效周期' }}</div></div></div>
+                    <div class="stat-card"><div class="stat-main"><div class="label">本期已用</div><div class="value">{{ fmt(planBalance.current ? planBalance.current.used : 0) }}</div><div class="sub">按实际调用扣减</div></div></div>
+                    <div class="stat-card"><div class="stat-main"><div class="label">本期剩余</div><div class="value">{{ fmt(planBalance.current ? planBalance.current.remaining : 0) }}</div><div class="sub">{{ planBalance.current ? dt(planBalance.current.expires_at) + ' 到期' : '等待下一期发放' }}</div></div></div>
+                    <div class="stat-card"><div class="stat-main"><div class="label">下一期生效</div><div class="value">{{ planBalance.next ? fmt(planBalance.next.amount) : '-' }}</div><div class="sub">{{ planBalance.next ? dt(planBalance.next.starts_at) : '暂无待生效周期' }}</div></div></div>
+                </div>
+                <el-table :data="planBalance.periods" size="small" empty-text="暂无套餐余额发放记录">
+                    <el-table-column label="发放" width="110" align="right"><template #default="{ row }">{{ fmt(row.amount) }}</template></el-table-column>
+                    <el-table-column label="已用" width="110" align="right"><template #default="{ row }">{{ fmt(row.used) }}</template></el-table-column>
+                    <el-table-column label="剩余" width="110" align="right"><template #default="{ row }">{{ fmt(row.remaining) }}</template></el-table-column>
+                    <el-table-column label="生效区间" min-width="260"><template #default="{ row }">{{ dt(row.starts_at) }} 至 {{ dt(row.expires_at) }}</template></el-table-column>
+                    <el-table-column label="状态" width="85"><template #default="{ row }"><el-tag size="small" :type="grantStatusType(row.status)">{{ grantStatusText(row.status) }}</el-tag></template></el-table-column>
+                </el-table>
             </div>
         </div>`,
         setup() {
