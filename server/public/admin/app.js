@@ -3272,7 +3272,7 @@
                 <div>
                     <span class="catalog-eyebrow">月付套餐</span>
                     <h2>选择适合你的套餐</h2>
-                    <p>一次购买 30 天，到期不自动续费。已有未到期套餐时，续费天数会顺延到当前到期日之后。</p>
+                    <p>按套餐周期一次购买，到期不自动续费。已有未到期套餐时，续费天数会顺延到当前到期日之后。</p>
                 </div>
                 <div class="plans-hero-side">
                     <div v-if="subscription.active" class="plans-current">
