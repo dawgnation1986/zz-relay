@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import { asBool, asInt, nowDb, truncate } from './util.js';
 
 export class BillingService {
@@ -63,7 +64,7 @@ export class BillingService {
     const tokenBalance = await this.availableTokens(user.id);
 
     if (Number(user.quota || 0) <= 0 && Number(user.points || 0) <= 0 && tokenBalance <= 0) {
-      return '账户余额、套餐余额和奇点均已用完，请先充值、兑换或购买套餐';
+      return '账户余额、套餐余额和额度均已用完，请先充值、转入或购买套餐';
     }
 
     if (
@@ -79,12 +80,12 @@ export class BillingService {
   }
 
   /**
-   * 余额 / 套餐余额 / 奇点三钱包扣费。1 奇点 = 1 内部额度。
-   * 余额优先：套餐余额 -> 账户余额 -> 奇点；奇点优先：奇点 -> 套餐余额 -> 账户余额。
+   * 余额 / 套餐余额 / 额度三钱包扣费。1 额度 = 1 内部计量单位。
+   * 余额优先：套餐余额 -> 账户余额 -> 额度；额度优先：额度 -> 套餐余额 -> 账户余额。
    *
    * @returns {Promise<{quota_cost:number,quota_charged:number,quota_remaining:number,points_charged:number,points_remaining:number,token_used:number,token_remaining:number,billing_source:string,billing_priority:string}>}
    */
-  async charge(token, user, cost, _totalTokens = 0) {
+  async charge(token, user, cost, _totalTokens = 0, idempotencyKey = null) {
     const quotaCost = Math.max(0, asInt(cost, 0));
 
     if (quotaCost <= 0) {
@@ -169,7 +170,7 @@ export class BillingService {
         }
       }
 
-      // 并发下套餐余额可能少扣，缺口优先用账户余额补，再补奇点。
+      // 并发下套餐余额可能少扣，缺口优先用账户余额补，再补额度。
       if (actualPlanUsed < planUsed) {
         let short = planUsed - actualPlanUsed;
         const quotaAdd = Math.min(Math.max(0, availableQuota - quotaCharged), short);
@@ -181,6 +182,7 @@ export class BillingService {
 
       quotaCharged = Math.min(quotaCharged, availableQuota);
       pointsCharged = Math.min(pointsCharged, availablePoints);
+      const ledgerKey = idempotencyKey || `api:${token.id}:${crypto.randomUUID()}`;
 
       await tx.run(
         `UPDATE users
@@ -200,12 +202,45 @@ export class BillingService {
         );
       }
 
+      if (quotaCharged > 0) {
+        await tx.run(
+          `INSERT INTO wallet_transactions
+            (user_id, type, source, source_id, amount, balance_before, balance_after, currency,
+             remark, idempotency_key, metadata, created_at, updated_at)
+           VALUES (?, 'consume', 'api', ?, ?, ?, ?, 'CNY', ?, ?, ?, ?, ?)`,
+          [
+            fresh.id,
+            token.id,
+            -quotaCharged,
+            availableQuota,
+            availableQuota - quotaCharged,
+            'API 调用扣费',
+            `${ledgerKey}:balance`,
+            JSON.stringify({ token_id: token.id, quota_cost: quotaCost }),
+            now,
+            now,
+          ],
+        );
+      }
+
       if (pointsCharged > 0) {
         await tx.run(
           `INSERT INTO point_transactions
-            (user_id, type, amount, balance_after, remark, created_at, updated_at)
-           VALUES (?, 'consume', ?, ?, ?, ?, ?)`,
-          [fresh.id, -pointsCharged, availablePoints - pointsCharged, 'API 调用扣费', now, now],
+            (user_id, type, source, source_id, amount, balance_before, balance_after, remark,
+             idempotency_key, metadata, created_at, updated_at)
+           VALUES (?, 'consume', 'api', ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          [
+            fresh.id,
+            token.id,
+            -pointsCharged,
+            availablePoints,
+            availablePoints - pointsCharged,
+            'API 调用扣费',
+            `${ledgerKey}:points`,
+            JSON.stringify({ token_id: token.id, quota_cost: quotaCost }),
+            now,
+            now,
+          ],
         );
       }
 

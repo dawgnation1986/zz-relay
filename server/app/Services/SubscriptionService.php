@@ -12,8 +12,10 @@ use Illuminate\Support\Facades\DB;
 
 class SubscriptionService
 {
-    public function __construct(private readonly TokenGrantService $tokenGrants)
-    {
+    public function __construct(
+        private readonly TokenGrantService $tokenGrants,
+        private readonly WalletService $wallet
+    ) {
     }
 
     public function plans(): Collection
@@ -62,6 +64,7 @@ class SubscriptionService
         $queuedPlans = $this->queuedPayload($queued);
         $reminderDays = max(1, (int) Setting::get('subscription_reminder_days', 7));
         $tokenSummary = $this->tokenGrants->summary($user);
+        $planBalance = $this->tokenGrants->breakdown($user);
 
         if (! $subscription) {
             return [
@@ -80,6 +83,7 @@ class SubscriptionService
                 'next_token_expires_at' => $tokenSummary['next_expires_at'],
                 'queued_plans' => $queuedPlans,
                 'next_plan' => $queuedPlans[0] ?? null,
+                'plan_balance' => $planBalance,
                 'card_theme' => 'white',
                 'card_effect' => 'none',
             ];
@@ -105,6 +109,7 @@ class SubscriptionService
             'next_token_expires_at' => $tokenSummary['next_expires_at'],
             'queued_plans' => $queuedPlans,
             'next_plan' => $queuedPlans[0] ?? null,
+            'plan_balance' => $planBalance,
             'card_theme' => $plan?->card_theme ?: 'white',
             'card_effect' => $plan?->card_effect ?: 'none',
         ];
@@ -204,22 +209,32 @@ class SubscriptionService
         }
 
         if ($this->isHigherPlan($plan, $currentPlan, $currentPrice)) {
-            $starts = $current->starts_at?->getTimestamp() ?? now()->getTimestamp();
-            $ends = $current->expires_at?->getTimestamp() ?? now()->getTimestamp();
-            $total = max(1, $ends - $starts);
-            $remaining = max(0, min($total, $ends - now()->getTimestamp()));
-            $credit = round($currentPrice * ($remaining / $total), 2);
+            $remainingValue = $this->upgradeCredit($current, $currentPrice);
+            if ($remainingValue > $price + 0.01) {
+                return [
+                    'type' => 'blocked',
+                    'allowed' => false,
+                    'queued' => false,
+                    'current_plan_name' => $current->plan_name,
+                    'credit_cny' => $remainingValue,
+                    'payable_cny' => 0,
+                    'effective_at' => $current->expires_at?->toDateTimeString(),
+                    'remaining_days' => $remainingDays,
+                    'message' => '当前套餐剩余价值 '.number_format($remainingValue, 2).' 元，高于目标套餐 '.number_format($price, 2).' 元；立即升级会损失差额，请等到期后再变更',
+                ];
+            }
 
             return [
                 'type' => 'upgrade',
                 'allowed' => true,
                 'queued' => false,
                 'current_plan_name' => $current->plan_name,
-                'credit_cny' => $credit,
-                'payable_cny' => max(0, round($price - $credit, 2)),
+                'credit_cny' => min($price, $remainingValue),
+                'remaining_value_cny' => $remainingValue,
+                'payable_cny' => max(0, round($price - $remainingValue, 2)),
                 'effective_at' => now()->toDateTimeString(),
                 'remaining_days' => $remainingDays,
-                'message' => '升级立即生效，当前套餐剩余价值抵扣',
+                'message' => '升级立即生效，当前套餐剩余价值抵扣；旧套餐剩余套餐余额同时作废',
             ];
         }
 
@@ -252,6 +267,10 @@ class SubscriptionService
         return DB::transaction(function () use ($order, $plan, $days) {
             $latest = $this->currentForUpdate($order->user_id);
             $queuedSame = $this->queuedForUpdate($order->user_id, (int) $order->plan_id);
+            $queuedOther = $this->queuedForUpdate($order->user_id);
+            if ($queuedOther && ! $queuedSame) {
+                throw new \InvalidArgumentException('该用户已有其他待生效套餐，不能直接升级；请先处理待生效套餐');
+            }
 
             $legacyPlanOrder = (int) $order->token_quota === 0 && (int) $order->quota > 0;
             $tokenQuota = $legacyPlanOrder
@@ -278,6 +297,14 @@ class SubscriptionService
                     throw new \InvalidArgumentException('当前套餐未到期，不能购买更低档套餐');
                 }
 
+                if ((float) $order->credit_cny > (float) $order->amount + 0.01) {
+                    throw new \InvalidArgumentException('升级抵扣金额高于订单套餐价格，请管理员核对后处理');
+                }
+
+                // 价格已经按剩余价值抵扣，旧套餐剩余发放必须同时作废，
+                // 否则会出现“抵扣了旧套餐价值，旧余额还能继续用”的双份额度。
+                $this->tokenGrants->forfeitSubscription($latest, 'upgrade:order:'.$order->id);
+
                 $latest->forceFill([
                     'status' => 'superseded',
                     'superseded_at' => now(),
@@ -303,7 +330,17 @@ class SubscriptionService
             ]);
 
             if ($bonusQuota > 0) {
-                User::query()->whereKey($user->id)->increment('quota', $bonusQuota);
+                $this->wallet->credit(
+                    $user,
+                    $bonusQuota,
+                    'plan_bonus',
+                    'plan_subscription',
+                    $subscription->id,
+                    ($order->plan_name ?: '套餐').' 赠送余额',
+                    null,
+                    'plan_bonus:sub:'.$subscription->id.':create',
+                    ['order_id' => $order->id]
+                );
             }
 
             $this->tokenGrants->grant(
@@ -313,7 +350,8 @@ class SubscriptionService
                 $expires,
                 $subscription->id,
                 $latest ? 'upgrade' : 'plan',
-                $order->id
+                $order->id,
+                'plan:sub:'.$subscription->id.':create'
             );
 
             return $subscription;
@@ -339,7 +377,16 @@ class SubscriptionService
         ])->save();
 
         if ($bonusQuota > 0) {
-            User::query()->whereKey($subscription->user_id)->increment('quota', $bonusQuota);
+            $this->wallet->credit(
+                User::query()->findOrFail($subscription->user_id),
+                $bonusQuota,
+                'plan_bonus',
+                'plan_subscription',
+                $subscription->id,
+                $subscription->plan_name.' 续费赠送余额',
+                null,
+                'plan_bonus:sub:'.$subscription->id.':expires:'.$expires->getTimestamp().':'.$source.':'.($sourceId ?: 0)
+            );
         }
 
         $this->tokenGrants->grant(
@@ -349,7 +396,8 @@ class SubscriptionService
             $expires,
             $subscription->id,
             $source,
-            $sourceId
+            $sourceId,
+            'plan:sub:'.$subscription->id.':expires:'.$expires->getTimestamp().':'.$source.':'.($sourceId ?: 0)
         );
 
         return $subscription->fresh();
@@ -398,6 +446,7 @@ class SubscriptionService
             }
 
             if ($changeType === 'upgrade' && $latest) {
+                $this->tokenGrants->forfeitSubscription($latest, 'admin_upgrade');
                 $latest->forceFill([
                     'status' => 'superseded',
                     'superseded_at' => now(),
@@ -434,7 +483,16 @@ class SubscriptionService
             ]);
 
             if ((int) $plan->quota > 0) {
-                User::query()->whereKey($user->id)->increment('quota', (int) $plan->quota);
+                $this->wallet->credit(
+                    $user,
+                    (int) $plan->quota,
+                    'plan_bonus',
+                    'plan_subscription',
+                    $subscription->id,
+                    $plan->name.' 后台发放赠送余额',
+                    null,
+                    'plan_bonus:sub:'.$subscription->id.':admin:create'
+                );
             }
 
             $this->tokenGrants->grant(
@@ -444,11 +502,38 @@ class SubscriptionService
                 $expires,
                 $subscription->id,
                 $changeType === 'upgrade' ? 'upgrade' : 'admin',
-                null
+                null,
+                'plan:sub:'.$subscription->id.':admin:create'
             );
 
             return $subscription;
         });
+    }
+
+    /**
+     * 当前套餐剩余价值：优先按剩余套餐余额占月发放量的比例计算，
+     * 这样多期续费、部分消耗都能正确折算；没有套餐余额时退回按时间折算。
+     */
+    private function upgradeCredit(UserSubscription $current, float $currentPrice): float
+    {
+        $plan = $current->plan;
+        $monthlyTokens = (int) ($plan?->token_quota ?: 0);
+        $remainingTokens = $this->tokenGrants->remainingForSubscription($current);
+
+        if ($monthlyTokens > 0 && $remainingTokens > 0) {
+            $periods = max(1, (int) round((int) $current->token_quota / $monthlyTokens));
+            $totalValue = $currentPrice * $periods;
+            $remainingValue = $currentPrice * ($remainingTokens / $monthlyTokens);
+
+            return round(min($totalValue, $remainingValue), 2);
+        }
+
+        $starts = $current->starts_at?->getTimestamp() ?? now()->getTimestamp();
+        $ends = $current->expires_at?->getTimestamp() ?? now()->getTimestamp();
+        $total = max(1, $ends - $starts);
+        $remaining = max(0, min($total, $ends - now()->getTimestamp()));
+
+        return round($currentPrice * ($remaining / $total), 2);
     }
 
     private function currentForUpdate(int $userId): ?UserSubscription

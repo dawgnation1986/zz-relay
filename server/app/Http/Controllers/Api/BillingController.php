@@ -134,7 +134,7 @@ class BillingController extends Controller
         return response()->streamDownload(function () use ($query) {
             $out = fopen('php://output', 'w');
             fwrite($out, "\xEF\xBB\xBF");
-            fputcsv($out, ['时间', '模型', '令牌', '输入 Token', '输出 Token', '总 Token', '调用价值', '实扣余额', '实扣套餐余额', '实扣奇点', '耗时 ms', '状态']);
+            fputcsv($out, ['时间', '模型', '令牌', '输入 Token', '输出 Token', '总 Token', '调用价值', '实扣余额', '实扣套餐余额', '实扣额度', '耗时 ms', '状态']);
             $query->chunk(300, function ($logs) use ($out) {
                 foreach ($logs as $log) {
                     fputcsv($out, [

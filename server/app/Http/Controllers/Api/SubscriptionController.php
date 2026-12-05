@@ -7,6 +7,7 @@ use App\Models\Plan;
 use App\Models\User;
 use App\Models\UserSubscription;
 use App\Services\PaymentService;
+use App\Services\SubscriptionAuditService;
 use App\Services\SubscriptionService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -16,7 +17,8 @@ class SubscriptionController extends Controller
 {
     public function __construct(
         private readonly SubscriptionService $subscriptions,
-        private readonly PaymentService $payment
+        private readonly PaymentService $payment,
+        private readonly SubscriptionAuditService $audit
     ) {
     }
 
@@ -113,6 +115,7 @@ class SubscriptionController extends Controller
                     'expires_at' => $subscription->expires_at?->toDateTimeString(),
                     'days_left' => $subscription->daysLeft(),
                 ]),
+            'audit' => $this->audit->summary(),
         ]);
     }
 

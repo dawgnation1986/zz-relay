@@ -7,8 +7,9 @@ use Illuminate\Database\Eloquent\Model;
 class TokenGrant extends Model
 {
     protected $fillable = [
-        'user_id', 'subscription_id', 'source', 'source_id',
-        'amount', 'remaining', 'starts_at', 'expires_at',
+        'user_id', 'subscription_id', 'source', 'source_id', 'idempotency_key',
+        'amount', 'remaining', 'forfeited_amount', 'starts_at', 'expires_at',
+        'forfeited_at', 'forfeit_reason',
     ];
 
     protected function casts(): array
@@ -16,8 +17,10 @@ class TokenGrant extends Model
         return [
             'amount' => 'integer',
             'remaining' => 'integer',
+            'forfeited_amount' => 'integer',
             'starts_at' => 'datetime',
             'expires_at' => 'datetime',
+            'forfeited_at' => 'datetime',
         ];
     }
 

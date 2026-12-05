@@ -55,6 +55,11 @@ class User extends Authenticatable
         return $this->hasMany(PointTransaction::class);
     }
 
+    public function walletTransactions()
+    {
+        return $this->hasMany(WalletTransaction::class);
+    }
+
     public function tokenGrants()
     {
         return $this->hasMany(TokenGrant::class);

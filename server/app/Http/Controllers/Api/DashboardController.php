@@ -14,6 +14,7 @@ use App\Models\Token;
 use App\Models\User;
 use App\Services\BalanceAlertService;
 use App\Services\SiteHealthService;
+use App\Services\SubscriptionAuditService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
@@ -96,7 +97,7 @@ class DashboardController extends Controller
         ]);
     }
 
-    public function admin(Request $request, BalanceAlertService $balances, SiteHealthService $siteHealth): JsonResponse
+    public function admin(Request $request, BalanceAlertService $balances, SiteHealthService $siteHealth, SubscriptionAuditService $subscriptionAudit): JsonResponse
     {
         $start = Carbon::today()->subDays(6);
         $base = RelayLog::query();
@@ -203,6 +204,7 @@ class DashboardController extends Controller
 
         $balanceSummary = $balances->summary();
         $siteReport = $siteHealth->report($balanceSummary, (float) $successRate, (int) $pendingOrders);
+        $subscriptionAuditSummary = $subscriptionAudit->summary();
 
         $pendingInvoiceQuery = InvoiceRequest::query()->with(['user', 'order'])->where('status', 'pending');
         $pendingInvoiceCount = (clone $pendingInvoiceQuery)->count();
@@ -242,6 +244,22 @@ class DashboardController extends Controller
             ];
         }
 
+        if ((int) $subscriptionAuditSummary['count'] > 0) {
+            $firstIssue = $subscriptionAuditSummary['items'][0] ?? null;
+            $pendingEventItems[] = [
+                'id' => 'subscription-audit',
+                'type' => 'subscription',
+                'level' => 'danger',
+                'title' => '套餐发放异常',
+                'description' => $firstIssue
+                    ? $firstIssue['order_no'].' · '.($firstIssue['username'] ?: '用户').' · '.$firstIssue['message']
+                    : '有已支付套餐订单没有生效发放',
+                'count' => (int) $subscriptionAuditSummary['count'],
+                'path' => '/admin-plans',
+                'action' => '查看套餐',
+            ];
+        }
+
         if ($balanceIssueCount > 0) {
             $pendingEventItems[] = [
                 'id' => 'balances',
@@ -269,12 +287,13 @@ class DashboardController extends Controller
             ];
         }
 
-        $pendingEventCount = $pendingInvoiceCount + (int) $pendingOrders + $balanceIssueCount + $draftAnnouncementCount;
+        $pendingEventCount = $pendingInvoiceCount + (int) $pendingOrders + $balanceIssueCount + $draftAnnouncementCount + (int) $subscriptionAuditSummary['count'];
         $pendingSummary = collect([
             $pendingInvoiceCount > 0 ? '发票 '.$pendingInvoiceCount : null,
             $pendingOrders > 0 ? '充值 '.$pendingOrders : null,
             $balanceIssueCount > 0 ? '余额 '.$balanceIssueCount : null,
             $draftAnnouncementCount > 0 ? '公告 '.$draftAnnouncementCount : null,
+            (int) $subscriptionAuditSummary['count'] > 0 ? '套餐异常 '.$subscriptionAuditSummary['count'] : null,
         ])->filter()->implode(' · ');
 
         $pendingEvents = [
@@ -308,6 +327,7 @@ class DashboardController extends Controller
             'today_orders' => $todayOrders,
             'pending_orders' => $pendingOrders,
             'pending_events' => $pendingEvents,
+            'subscription_audit' => $subscriptionAuditSummary,
             'new_users_today' => User::query()->where('created_at', '>=', $todayStart)->count(),
             'active_users_today' => $activeUsersToday,
             'model_count' => $enabledModelCount,

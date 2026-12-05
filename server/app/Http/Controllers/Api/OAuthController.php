@@ -6,9 +6,11 @@ use App\Http\Controllers\Controller;
 use App\Models\AuthToken;
 use App\Models\Setting;
 use App\Models\User;
+use App\Services\WalletService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
 /**
@@ -65,7 +67,7 @@ class OAuthController extends Controller
         return redirect()->away($config['authorize'].'?'.http_build_query($params));
     }
 
-    public function callback(Request $request, string $provider)
+    public function callback(Request $request, string $provider, WalletService $wallet)
     {
         if (! isset(self::PROVIDERS[$provider])) {
             return response()->json(['message' => '不支持的 OAuth 提供商'], 404);
@@ -112,17 +114,35 @@ class OAuthController extends Controller
                 return response()->json(['message' => '站点已关闭注册'], 403);
             }
 
-            $user = User::query()->create([
-                'username' => $this->uniqueUsername($profile['name'] ?? $email),
-                'email' => $email,
-                'password' => Str::random(32),
-                'role' => 'user',
-                'group' => 'default',
-                'quota' => (int) Setting::get('default_quota', 500000),
-                'status' => true,
-                'email_verified_at' => now(),
-                'invite_code' => $this->uniqueInviteCode(),
-            ]);
+            $user = DB::transaction(function () use ($profile, $email, $wallet) {
+                $user = User::query()->create([
+                    'username' => $this->uniqueUsername($profile['name'] ?? $email),
+                    'email' => $email,
+                    'password' => Str::random(32),
+                    'role' => 'user',
+                    'group' => 'default',
+                    'quota' => 0,
+                    'status' => true,
+                    'email_verified_at' => now(),
+                    'invite_code' => $this->uniqueInviteCode(),
+                ]);
+
+                $defaultQuota = max(0, (int) Setting::get('default_quota', 500000));
+                if ($defaultQuota > 0) {
+                    $wallet->credit(
+                        $user,
+                        $defaultQuota,
+                        'signup',
+                        'oauth_registration',
+                        null,
+                        'OAuth 注册赠送余额',
+                        null,
+                        'signup:'.$user->id
+                    );
+                }
+
+                return $user;
+            });
         } elseif (! $user->status) {
             return response()->json(['message' => '账号已被禁用'], 403);
         }

@@ -51,11 +51,33 @@ class InviteService
         }
 
         DB::transaction(function () use ($invitee, $inviter, $inviterQuota, $inviteeQuota, $inviterAmount, $inviteeAmount, $unit) {
+            $wallet = app(WalletService::class);
+
             if ($inviterQuota > 0) {
-                User::query()->whereKey($inviter->id)->increment('quota', $inviterQuota);
+                $wallet->credit(
+                    $inviter,
+                    $inviterQuota,
+                    'invite',
+                    'invite',
+                    $invitee->id,
+                    '邀请新用户奖励',
+                    null,
+                    'invite:'.$invitee->id.':inviter',
+                    ['invitee_id' => $invitee->id, 'unit' => $unit, 'input_amount' => $inviterAmount]
+                );
             }
             if ($inviteeQuota > 0) {
-                User::query()->whereKey($invitee->id)->increment('quota', $inviteeQuota);
+                $wallet->credit(
+                    $invitee,
+                    $inviteeQuota,
+                    'invite',
+                    'invite',
+                    $inviter->id,
+                    '注册邀请奖励',
+                    null,
+                    'invite:'.$invitee->id.':invitee',
+                    ['inviter_id' => $inviter->id, 'unit' => $unit, 'input_amount' => $inviteeAmount]
+                );
             }
 
             InviteReward::query()->create([

@@ -65,8 +65,16 @@ function createSchemaSql() {
     )`,
     `CREATE TABLE point_transactions (
       id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, type TEXT DEFAULT 'admin',
-      amount INTEGER NOT NULL, balance_after INTEGER DEFAULT 0, remark TEXT, operator_id INTEGER,
-      created_at TEXT, updated_at TEXT
+      source TEXT, source_id INTEGER, amount INTEGER NOT NULL, balance_before INTEGER DEFAULT 0,
+      balance_after INTEGER DEFAULT 0, remark TEXT, operator_id INTEGER, idempotency_key TEXT,
+      metadata TEXT, created_at TEXT, updated_at TEXT
+    )`,
+    `CREATE TABLE wallet_transactions (
+      id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, type TEXT NOT NULL,
+      source TEXT, source_id INTEGER, amount INTEGER NOT NULL, balance_before INTEGER NOT NULL,
+      balance_after INTEGER NOT NULL, currency TEXT DEFAULT 'CNY', remark TEXT, operator_id INTEGER,
+      idempotency_key TEXT, metadata TEXT, created_at TEXT, updated_at TEXT,
+      UNIQUE (user_id, idempotency_key)
     )`,
     `CREATE TABLE token_grants (
       id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, subscription_id INTEGER,
@@ -372,6 +380,14 @@ test('non-streaming chat is proxied, charged and logged', async () => {
   assert.equal(Number(log.quota), 15);
   assert.equal(Number(log.quota_charged), 15);
 
+  const wallet = await relay.db.get('SELECT * FROM wallet_transactions WHERE user_id = 1 ORDER BY id DESC LIMIT 1');
+  assert.equal(wallet.type, 'consume');
+  assert.equal(wallet.source, 'api');
+  assert.equal(Number(wallet.amount), -15);
+  assert.equal(Number(wallet.balance_before), 100000);
+  assert.equal(Number(wallet.balance_after), 99985);
+  assert.ok(wallet.idempotency_key);
+
   const upstream = mockBodies[mockBodies.length - 1];
   assert.equal(upstream.headers.authorization, 'Bearer test-channel-key');
   assert.equal(upstream.body.model, 'test-model');
@@ -589,6 +605,7 @@ test('model restrictions and quota preflight are enforced', async () => {
 });
 
 test('points-first billing deducts points and writes a point transaction', async () => {
+  await relay.db.run('DELETE FROM wallet_transactions');
   await relay.db.run("UPDATE users SET quota = 100000, points = 50000, billing_priority = 'points' WHERE id = 1");
 
   const response = await request('/v1/chat/completions', {
@@ -607,10 +624,12 @@ test('points-first billing deducts points and writes a point transaction', async
   assert.ok(Number(user.points_used) > 0);
   assert.equal(Number(user.quota), 100000);
 
-  const transaction = await relay.db.get("SELECT type, amount, balance_after FROM point_transactions WHERE user_id = 1 ORDER BY id DESC LIMIT 1");
+  const transaction = await relay.db.get("SELECT type, amount, balance_before, balance_after, idempotency_key FROM point_transactions WHERE user_id = 1 ORDER BY id DESC LIMIT 1");
   assert.equal(transaction.type, 'consume');
   assert.ok(Number(transaction.amount) < 0);
+  assert.equal(Number(transaction.balance_before), 50000);
   assert.equal(Number(transaction.balance_after), Number(user.points));
+  assert.ok(transaction.idempotency_key);
 
   await relay.db.run("UPDATE users SET points = 0, points_used = 0, quota = 100000, billing_priority = 'balance' WHERE id = 1");
   await relay.db.run('DELETE FROM point_transactions');

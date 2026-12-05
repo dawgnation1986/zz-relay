@@ -46,7 +46,7 @@ class PointsController extends Controller
         $user = $request->attributes->get('auth_user')->fresh();
 
         return response()->json([
-            'message' => '已兑换 '.number_format($result['points']).' 奇点',
+            'message' => '已兑换 '.number_format($result['points']).' 额度',
             'data' => [
                 'points' => $result['points'],
                 'point_balance' => $result['point_balance'],
