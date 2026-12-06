@@ -4044,8 +4044,11 @@ a {
 .playground-messages {
     flex: 0 1 auto;
     min-height: 0;
+    max-height: min(620px, calc(100vh - 300px));
     height: auto;
     overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-gutter: stable;
     padding: 10px 4px 16px;
     border-top: 1px solid var(--line);
     border-bottom: 1px solid var(--line);
@@ -4226,6 +4229,7 @@ a {
 
     .playground-messages {
         flex: none;
+        max-height: min(420px, 55vh);
         height: auto;
         min-height: 0;
     }
