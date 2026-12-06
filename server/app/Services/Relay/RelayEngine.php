@@ -54,6 +54,10 @@ class RelayEngine
             return $this->error("模型 {$model} 未配置价格，请联系管理员在「模型价格」中添加", 'model_not_found', 404);
         }
 
+        if (! empty($payload['tools']) && ! $price->supports_tools) {
+            return $this->error("模型 {$model} 未启用工具调用，请先在「模型价格」中开启工具能力", 'tools_not_supported', 400);
+        }
+
         $payload = $this->preparePayload($payload, $price, $endpoint);
 
         if ($message = $this->billing->preflightError($token)) {

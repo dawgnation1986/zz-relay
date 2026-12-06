@@ -16,6 +16,7 @@ use App\Http\Controllers\Api\ModelCatalogController;
 use App\Http\Controllers\Api\ModelController;
 use App\Http\Controllers\Api\OAuthController;
 use App\Http\Controllers\Api\PaymentController;
+use App\Http\Controllers\Api\PlaygroundController;
 use App\Http\Controllers\Api\PointsController;
 use App\Http\Controllers\Api\PriceController;
 use App\Http\Controllers\Api\ProfitController;
@@ -76,6 +77,7 @@ Route::middleware('api.auth')->group(function () {
     Route::get('points/transactions', [PointsController::class, 'transactions']);
     Route::post('points/convert', [PointsController::class, 'convert']);
     Route::get('wallet/transactions', [WalletController::class, 'transactions']);
+    Route::post('playground/web-search', [PlaygroundController::class, 'webSearch'])->middleware('throttle:12,1');
     Route::get('recharge/options', [PaymentController::class, 'options']);
     Route::get('recharge/orders', [PaymentController::class, 'orders']);
     Route::post('recharge/orders', [PaymentController::class, 'create']);
