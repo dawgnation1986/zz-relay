@@ -10,7 +10,7 @@ class Token extends Model
     protected $fillable = [
         'user_id', 'name', 'key', 'quota_limit', 'used_quota', 'unlimited',
         'rpm_limit', 'tpm_limit', 'concurrency_limit',
-        'allowed_models', 'allowed_ips', 'expires_at', 'status', 'last_used_at',
+        'allowed_models', 'allowed_ips', 'allowed_tools', 'expires_at', 'status', 'last_used_at',
     ];
 
     protected $hidden = ['key'];
@@ -55,6 +55,27 @@ class Token extends Model
         return array_values(array_filter(array_map('trim', preg_split('/[\s,]+/', (string) $this->allowed_ips) ?: [])));
     }
 
+    public function toolList(): array
+    {
+        $decoded = json_decode((string) $this->allowed_tools, true);
+
+        if (! is_array($decoded)) {
+            $decoded = preg_split('/[\s,]+/', (string) $this->allowed_tools) ?: [];
+        }
+
+        return array_values(array_unique(array_filter(array_map(
+            fn ($value): string => trim((string) $value),
+            $decoded
+        ))));
+    }
+
+    public function allowsTool(string $tool): bool
+    {
+        $list = $this->toolList();
+
+        return in_array('*', $list, true) || in_array($tool, $list, true);
+    }
+
     public function allowsModel(string $model): bool
     {
         $list = $this->modelList();
@@ -82,6 +103,7 @@ class Token extends Model
             'unlimited' => $this->unlimited,
             'allowed_models' => $this->allowed_models,
             'allowed_ips' => $this->allowed_ips,
+            'allowed_tools' => $this->toolList(),
             'expires_at' => $this->expires_at?->toDateTimeString(),
             'status' => $this->status,
             'last_used_at' => $this->last_used_at?->toDateTimeString(),

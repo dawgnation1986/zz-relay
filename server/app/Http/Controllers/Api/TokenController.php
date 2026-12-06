@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\Token;
+use App\Services\Harness\ToolRegistry;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Str;
@@ -33,7 +34,7 @@ class TokenController extends Controller
         ]);
     }
 
-    public function store(Request $request): JsonResponse
+    public function store(Request $request, ToolRegistry $tools): JsonResponse
     {
         $user = $request->attributes->get('auth_user');
         $data = $request->validate([
@@ -45,6 +46,8 @@ class TokenController extends Controller
             'concurrency_limit' => ['nullable', 'integer', 'min:0'],
             'allowed_models' => ['nullable', 'string'],
             'allowed_ips' => ['nullable', 'string'],
+            'allowed_tools' => ['nullable', 'array'],
+            'allowed_tools.*' => ['string', 'max:50'],
             'expires_at' => ['nullable', 'date'],
             'user_id' => ['nullable', 'integer', 'exists:users,id'],
         ]);
@@ -73,6 +76,10 @@ class TokenController extends Controller
             'concurrency_limit' => (int) ($data['concurrency_limit'] ?? 0),
             'allowed_models' => $data['allowed_models'] ?? null,
             'allowed_ips' => $data['allowed_ips'] ?? null,
+            'allowed_tools' => json_encode(
+                $this->normalizeTools($data['allowed_tools'] ?? $tools->defaultKeys(), $tools),
+                JSON_UNESCAPED_UNICODE
+            ),
             'expires_at' => $data['expires_at'] ?? null,
             'status' => true,
         ]);
@@ -80,7 +87,7 @@ class TokenController extends Controller
         return response()->json(['data' => $token->toAdminArray(), 'message' => '令牌已创建'], 201);
     }
 
-    public function update(Request $request, Token $token): JsonResponse
+    public function update(Request $request, Token $token, ToolRegistry $tools): JsonResponse
     {
         $this->authorizeToken($request, $token);
 
@@ -93,6 +100,8 @@ class TokenController extends Controller
             'concurrency_limit' => ['nullable', 'integer', 'min:0'],
             'allowed_models' => ['nullable', 'string'],
             'allowed_ips' => ['nullable', 'string'],
+            'allowed_tools' => ['nullable', 'array'],
+            'allowed_tools.*' => ['string', 'max:50'],
             'expires_at' => ['nullable', 'date'],
             'status' => ['nullable', 'boolean'],
             'regenerate' => ['nullable', 'boolean'],
@@ -106,6 +115,13 @@ class TokenController extends Controller
             if (array_key_exists($field, $data)) {
                 $token->{$field} = $data[$field];
             }
+        }
+
+        if (array_key_exists('allowed_tools', $data)) {
+            $token->allowed_tools = json_encode(
+                $this->normalizeTools($data['allowed_tools'] ?? [], $tools),
+                JSON_UNESCAPED_UNICODE
+            );
         }
 
         if (array_key_exists('unlimited', $data)) {
@@ -140,6 +156,16 @@ class TokenController extends Controller
         if (! $user->isAdmin() && $token->user_id !== $user->id) {
             abort(response()->json(['message' => '无权操作该令牌'], 403));
         }
+    }
+
+    private function normalizeTools(array $values, ToolRegistry $registry): array
+    {
+        $allowed = $registry->keys();
+
+        return array_values(array_unique(array_filter(
+            array_map(fn ($value): string => trim((string) $value), $values),
+            fn (string $value): bool => in_array($value, $allowed, true)
+        )));
     }
 
     private function uniqueKey(): string

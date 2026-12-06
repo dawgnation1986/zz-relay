@@ -321,13 +321,31 @@ class WebSearchService
     {
         $query = trim(preg_replace('/\s+/u', ' ', $query) ?? '');
 
+        // 去掉“帮我用联网搜索工具查一下”这类对话外壳，只把检索词交给 Bing。
+        $query = preg_replace(
+            '/^\s*(?:请|麻烦|帮我|帮忙)?\s*(?:用)?(?:联网搜索工具|联网搜索|搜索工具|检索工具)?\s*(?:查一下|查一查|查查|搜一下|搜一搜|搜索一下|检索一下|查询一下)\s*/u',
+            '',
+            $query
+        ) ?? $query;
+
+        // 去掉“列出 3 条”“给我两条结果”这类输出要求，避免 Bing 把数量词当成检索词。
+        $query = preg_replace(
+            '/[，,。.；;]?\s*(?:请)?(?:给我|帮我|列出|列一下|列|返回|整理|总结)?\s*(?:最)?(?:一|二|两|三|四|五|六|七|八|九|十|\d+)\s*条(?:结果|新闻|信息|资料)?\s*[。.!！]?\s*$/u',
+            '',
+            $query
+        ) ?? $query;
+
         if (preg_match('/天气|气温|温度/u', $query)) {
             $query = preg_replace('/(今天|今日|现在|当前|实时|此刻|目前)/u', '', $query) ?? $query;
             $query = preg_replace('/(怎么样|如何|多少度|多少摄氏度)/u', '', $query) ?? $query;
             $query = trim(preg_replace('/\s+/u', ' ', $query) ?? '');
+        } else {
+            // “今天/今日/最新”单独放在新闻类查询里会把 Bing 带到日期或门户首页。
+            $query = preg_replace('/^(?:今天|今日|最新)(?:的)?\s*/u', '', $query) ?? $query;
+            $query = preg_replace('/\s*(?:今天|今日|最新)$/u', '', $query) ?? $query;
         }
 
-        return $query;
+        return trim($query, " \t\n\r\0\x0B，,。.？?！!；;");
     }
 
     /**
