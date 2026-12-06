@@ -3633,6 +3633,83 @@ a {
     grid-template-columns: repeat(3, minmax(0, 1fr));
 }
 
+.playground-preflight {
+    padding-top: 16px;
+    padding-bottom: 16px;
+}
+
+.playground-preflight .panel-title {
+    margin-bottom: 10px;
+}
+
+.playground-preflight .panel-title .muted {
+    margin-left: 8px;
+}
+
+.preflight-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px 18px;
+}
+
+.preflight-item {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    min-width: 0;
+}
+
+.preflight-dot {
+    flex: none;
+    width: 8px;
+    height: 8px;
+    margin-top: 5px;
+    border-radius: 50%;
+    background: #94a3b8;
+}
+
+.preflight-item.is-pass .preflight-dot {
+    background: #16a34a;
+}
+
+.preflight-item.is-warn .preflight-dot {
+    background: #d97706;
+}
+
+.preflight-item.is-fail .preflight-dot {
+    background: #dc2626;
+}
+
+.preflight-copy {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+    font-size: 12px;
+    line-height: 1.5;
+}
+
+.preflight-copy b {
+    color: var(--ink);
+    font-size: 12px;
+    font-weight: 600;
+}
+
+.preflight-copy span {
+    color: var(--muted);
+}
+
+.preflight-error {
+    margin-top: 10px;
+    color: #dc2626;
+}
+
+@media (max-width: 720px) {
+    .preflight-grid {
+        grid-template-columns: 1fr;
+    }
+}
+
 .playground-layout {
     display: grid;
     grid-template-columns: 310px minmax(0, 1fr);

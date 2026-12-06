@@ -78,6 +78,7 @@ Route::middleware('api.auth')->group(function () {
     Route::post('points/convert', [PointsController::class, 'convert']);
     Route::get('wallet/transactions', [WalletController::class, 'transactions']);
     Route::post('playground/web-search', [PlaygroundController::class, 'webSearch'])->middleware('throttle:12,1');
+    Route::get('playground/preflight', [PlaygroundController::class, 'preflight'])->middleware('throttle:20,1');
     Route::get('recharge/options', [PaymentController::class, 'options']);
     Route::get('recharge/orders', [PaymentController::class, 'orders']);
     Route::post('recharge/orders', [PaymentController::class, 'create']);

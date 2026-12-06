@@ -604,6 +604,37 @@ test('model restrictions and quota preflight are enforced', async () => {
   await relay.db.run('UPDATE users SET quota = 100000 WHERE id = 1');
 });
 
+test('tools are rejected when model capability is off', async () => {
+  await relay.db.run(
+    `INSERT INTO model_prices (model, type, prompt_ratio, completion_ratio, fixed_quota, enabled, context_window, max_output, supports_tools)
+     VALUES ('no-tools-model', 'chat', 1, 1, 0, 1, 32768, 4096, 0)`,
+  );
+  await relay.db.run("UPDATE channels SET models = 'test-model,no-tools-model' WHERE name = 'mock'");
+
+  const before = mockCalls;
+  try {
+    const response = await request('/v1/chat/completions', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${TOKEN_KEY}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        model: 'no-tools-model',
+        messages: [{ role: 'user', content: 'hi' }],
+        tools: [{ type: 'function', function: { name: 'lookup', parameters: { type: 'object', properties: {} } } }],
+      }),
+    });
+
+    assert.equal(response.response.status, 400);
+    assert.equal(JSON.parse(response.text).error.type, 'tools_not_supported');
+    assert.equal(mockCalls, before, 'unsupported tools must not reach upstream');
+  } finally {
+    await relay.db.run("DELETE FROM model_prices WHERE model = 'no-tools-model'");
+    await relay.db.run("UPDATE channels SET models = 'test-model' WHERE name = 'mock'");
+  }
+});
+
 test('points-first billing deducts points and writes a point transaction', async () => {
   await relay.db.run('DELETE FROM wallet_transactions');
   await relay.db.run("UPDATE users SET quota = 100000, points = 50000, billing_priority = 'points', billing_order = 'points,plan,balance' WHERE id = 1");

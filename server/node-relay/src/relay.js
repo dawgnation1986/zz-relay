@@ -50,6 +50,11 @@ export class Relay {
       return;
     }
 
+    if (Array.isArray(payload?.tools) && payload.tools.length > 0 && !Number(price.supports_tools)) {
+      sendError(res, 400, `模型 ${model} 未启用工具调用，请先在「模型价格」中开启工具能力`, 'tools_not_supported');
+      return;
+    }
+
     const prepared = this.preparePayload(payload, price, endpoint);
 
     if (endpoint !== 'chat' && Boolean(prepared.stream)) {
