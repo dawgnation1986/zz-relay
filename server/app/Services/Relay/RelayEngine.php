@@ -661,6 +661,10 @@ class RelayEngine
      */
     private function sendJson(UpstreamRequest $upstream): array
     {
+        // PHP 默认 60 秒执行上限会在 Qwen 等长输出模型返回前直接终止请求，
+        // 这里把上限对齐到上游超时，避免 curl 还在等待时被 PHP 杀掉。
+        @set_time_limit(max(65, (int) config('relay.timeout', 300) + 5));
+
         $ch = curl_init();
 
         curl_setopt_array($ch, [
