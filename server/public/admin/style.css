@@ -3656,6 +3656,22 @@ a {
     line-height: 1.5;
 }
 
+.playground-location-line {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    margin-top: 8px;
+}
+
+.playground-location-line .muted {
+    font-size: 12px;
+}
+
+.playground-location-error {
+    color: #dc2626;
+}
+
 .playground-sources {
     display: flex;
     flex-direction: column;

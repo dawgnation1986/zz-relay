@@ -10,10 +10,11 @@ class WebSearchService
 {
     /**
      * 使用 Bing 搜索结果做轻量联网检索，不依赖额外 API Key。
+     * 浏览器授权定位后，可传经纬度，让天气查询按当前位置返回。
      *
-     * @return array<int, array{title: string, url: string, snippet: string, source: string}>
+     * @return array<int, array{title: string, url: string, snippet: string, source: string, location?: string}>
      */
-    public function search(string $query, int $limit = 5): array
+    public function search(string $query, int $limit = 5, ?float $latitude = null, ?float $longitude = null): array
     {
         $query = $this->normalizeQuery($query);
         $limit = max(1, min(8, $limit));
@@ -26,11 +27,30 @@ class WebSearchService
             $query = mb_substr($query, 0, 200);
         }
 
-        $cacheKey = 'web-search:'.sha1(mb_strtolower($query).'|'.$limit);
+        $coordsKey = $latitude !== null && $longitude !== null
+            ? number_format($latitude, 3, '.', '').','.number_format($longitude, 3, '.', '')
+            : '';
 
-        return Cache::remember($cacheKey, now()->addMinutes(10), function () use ($query, $limit) {
+        $cacheKey = 'web-search:v2:'.sha1(mb_strtolower($query).'|'.$limit.'|'.$coordsKey);
+
+        return Cache::remember($cacheKey, now()->addMinutes(10), function () use ($query, $limit, $latitude, $longitude) {
             $lastError = null;
-            $weather = $this->weatherResult($query);
+            $weather = $this->weatherResult($query, $latitude, $longitude);
+
+            // 没写城市的天气问题，直接以定位结果回答，避免 Bing 按服务器或缓存城市猜错。
+            if ($weather && $this->extractLocation($query) === '') {
+                return [$weather];
+            }
+
+            // 没有定位也没有城市时，不要让 Bing 按服务器所在城市猜一个结果。
+            if ($this->isWeatherQuery($query) && $this->extractLocation($query) === '') {
+                return [[
+                    'title' => '天气查询需要城市或定位',
+                    'url' => 'https://wttr.in/',
+                    'snippet' => '没有获取到定位权限，问题里也没有城市。不要猜测城市；请用户补充城市，或提示用户点击「使用我的位置」后再试。',
+                    'source' => 'system',
+                ]];
+            }
 
             foreach ($this->endpoints($query) as $url) {
                 try {
@@ -71,22 +91,26 @@ class WebSearchService
      * 天气类问题优先取一份实时观测，避免搜索结果只有预报入口、没有实际温度。
      * 明天/后天/昨天等日期查询仍交给网页搜索处理。
      */
-    private function weatherResult(string $query): ?array
+    private function weatherResult(string $query, ?float $latitude, ?float $longitude): ?array
     {
-        if (! preg_match('/天气|气温|温度/u', $query) || preg_match('/明天|后天|昨天/u', $query)) {
+        if (! $this->isWeatherQuery($query) || preg_match('/明天|后天|昨天/u', $query)) {
             return null;
         }
 
-        $location = preg_replace(
-            '/(今天|今日|现在|当前|实时|此刻|目前|天气|气温|温度|预报|查询|怎么样|如何|多少度|多少摄氏度|[，。？！?!,.\s])/u',
-            '',
-            $query
-        ) ?? '';
-        $location = trim($location);
+        $location = $this->extractLocation($query);
+        $useCoords = $location === '';
 
-        if ($location === '' || mb_strlen($location) > 20) {
+        if ($useCoords && ($latitude === null || $longitude === null)) {
             return null;
         }
+
+        if (! $useCoords && mb_strlen($location) > 20) {
+            return null;
+        }
+
+        $target = $useCoords
+            ? number_format($latitude, 4, '.', '').','.number_format($longitude, 4, '.', '')
+            : $location;
 
         try {
             $options = [];
@@ -99,7 +123,7 @@ class WebSearchService
                 'User-Agent' => 'ZZ-Relay/1.0',
                 'Accept' => 'application/json',
             ])->withOptions($options)->connectTimeout(5)->timeout(8)->get(
-                'https://wttr.in/'.rawurlencode($location).'?format=j1'
+                'https://wttr.in/'.rawurlencode($target).'?format=j1'
             );
 
             if (! $response->successful()) {
@@ -111,25 +135,42 @@ class WebSearchService
                 return null;
             }
 
+            $label = $useCoords
+                ? ($this->reverseGeocode($latitude, $longitude) ?? '当前位置')
+                : $location;
+
             $description = $this->weatherLabel((string) ($current['weatherDesc'][0]['value'] ?? ''));
             $temperature = (string) ($current['temp_C'] ?? '');
             $feelsLike = (string) ($current['FeelsLikeC'] ?? '');
             $humidity = (string) ($current['humidity'] ?? '');
             $windDirection = strtr((string) ($current['winddir16Point'] ?? ''), [
                 'N' => '北',
+                'NNE' => '东北偏北',
                 'NE' => '东北',
+                'ENE' => '东北偏东',
                 'E' => '东',
+                'ESE' => '东南偏东',
                 'SE' => '东南',
+                'SSE' => '东南偏南',
                 'S' => '南',
+                'SSW' => '西南偏南',
                 'SW' => '西南',
+                'WSW' => '西南偏西',
                 'W' => '西',
+                'WNW' => '西北偏西',
                 'NW' => '西北',
+                'NNW' => '西北偏北',
             ]);
             $wind = trim($windDirection.' '.(string) ($current['windspeedKmph'] ?? '').' km/h');
             $observed = (string) ($current['observation_time'] ?? '');
-            $observedAt = strtotime($observed);
-            if ($observedAt !== false) {
-                $observed = date('H:i', $observedAt);
+            if ($observed !== '') {
+                try {
+                    $observed = \Carbon\Carbon::parse($observed, 'UTC')
+                        ->setTimezone(config('app.timezone'))
+                        ->format('H:i');
+                } catch (\Throwable) {
+                    // 保留原始观测时间
+                }
             }
 
             $parts = [];
@@ -148,6 +189,12 @@ class WebSearchService
             if ($wind !== '') {
                 $parts[] = $wind;
             }
+
+            $today = $response->json('weather.0');
+            if (is_array($today) && isset($today['mintempC'], $today['maxtempC'])) {
+                $parts[] = '今日 '.$today['mintempC'].'~'.$today['maxtempC'].'°C';
+            }
+
             if ($observed !== '') {
                 $parts[] = '观测时间 '.$observed;
             }
@@ -157,11 +204,83 @@ class WebSearchService
             }
 
             return [
-                'title' => '实时天气 · '.$location,
-                'url' => 'https://wttr.in/'.rawurlencode($location),
+                'title' => '实时天气 · '.$label,
+                'url' => 'https://wttr.in/'.rawurlencode($target),
                 'snippet' => implode('，', $parts).'。',
                 'source' => 'wttr.in',
+                'location' => $label,
             ];
+        } catch (\Throwable) {
+            return null;
+        }
+    }
+
+    private function isWeatherQuery(string $query): bool
+    {
+        return (bool) preg_match('/天气|气温|温度|几度|多少度/u', $query);
+    }
+
+    /**
+     * 从天气问题里去掉时间和疑问词，只留下城市或地区。
+     */
+    private function extractLocation(string $query): string
+    {
+        $location = preg_replace(
+            '/(今天|今日|现在|当前|实时|此刻|目前|天气|气温|温度|预报|查询|怎么样|如何|多少度|多少摄氏度|几度|我这边|这里|这边|本地|附近|[，。？！?!,.\s])/u',
+            '',
+            $query
+        ) ?? '';
+
+        return trim($location);
+    }
+
+    /**
+     * 浏览器授权定位后，用免费反向地理编码补一个可读城市名。
+     */
+    private function reverseGeocode(float $latitude, float $longitude): ?string
+    {
+        $cacheKey = 'reverse-geocode:v1:'
+            .number_format($latitude, 3, '.', '')
+            .','.number_format($longitude, 3, '.', '');
+
+        $cached = Cache::get($cacheKey);
+        if (is_string($cached) && $cached !== '') {
+            return $cached;
+        }
+
+        try {
+            $options = [];
+            $ca = storage_path('cacert.pem');
+            if (is_file($ca)) {
+                $options['verify'] = $ca;
+            }
+
+            $response = Http::withHeaders([
+                'User-Agent' => 'ZZ-Relay/1.0',
+                'Accept' => 'application/json',
+            ])->withOptions($options)->connectTimeout(3)->timeout(5)->get(
+                'https://api.bigdatacloud.net/data/reverse-geocode-client',
+                [
+                    'latitude' => $latitude,
+                    'longitude' => $longitude,
+                    'localityLanguage' => 'zh',
+                ]
+            );
+
+            if (! $response->successful()) {
+                return null;
+            }
+
+            foreach (['city', 'locality', 'principalSubdivision'] as $field) {
+                $label = trim((string) $response->json($field));
+                if ($label !== '') {
+                    Cache::put($cacheKey, $label, now()->addDay());
+
+                    return $label;
+                }
+            }
+
+            return null;
         } catch (\Throwable) {
             return null;
         }
