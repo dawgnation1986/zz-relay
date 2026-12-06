@@ -4578,6 +4578,26 @@
                 <el-button :loading="loading" @click="load">刷新配置</el-button>
             </div>
 
+            <div class="panel playground-preflight">
+                <div class="panel-title">
+                    <span>工作台自检 <span v-if="preflightSummary" class="muted">{{ preflightSummary }}</span></span>
+                    <el-button text size="small" :loading="preflightLoading" @click="loadPreflight">重新检查</el-button>
+                </div>
+                <div v-if="preflightError" class="hint">{{ preflightError }}</div>
+                <div v-if="preflightLoading" class="hint">正在检查运行环境、存储和权限…</div>
+                <div v-else-if="!preflightChecks.length" class="hint">暂无自检结果，点击「重新检查」重试。</div>
+                <div v-if="preflightChecks.length" class="preflight-grid">
+                    <div v-for="item in preflightChecks" :key="item.key" class="preflight-item" :class="'is-' + item.status">
+                        <span class="preflight-dot"></span>
+                        <div class="preflight-copy">
+                            <b>{{ item.label }}</b>
+                            <span>{{ item.message }}</span>
+                        </div>
+                    </div>
+                </div>
+                <div v-if="preflightCritical" class="hint preflight-error">关键项未通过，修复后再发送消息。</div>
+            </div>
+
             <div class="playground-layout">
                 <div class="panel playground-side">
                     <div class="panel-title"><span>调用设置</span></div>
@@ -4640,7 +4660,7 @@
                         <el-input v-model="input" type="textarea" :rows="3" resize="none" placeholder="输入消息，Enter 发送，Shift + Enter 换行" @keydown.enter="onEnter" />
                         <div class="playground-actions">
                             <el-button v-if="sending" type="danger" plain @click="stop">停止</el-button>
-                            <el-button v-else type="primary" :loading="sending" :disabled="!model || !tokenKey" @click="send">发送</el-button>
+                            <el-button v-else type="primary" :loading="sending" :disabled="!model || !tokenKey || preflightCritical" @click="send">发送</el-button>
                         </div>
                     </div>
                 </div>
@@ -4666,6 +4686,10 @@
             const usage = reactive({ prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 });
             const scrollEl = ref(null);
             const apiBase = typeof runtimeApiBase === 'function' ? runtimeApiBase() : publicWebOrigin() + '/v1';
+            const preflight = ref(null);
+            const preflightLoading = ref(false);
+            const preflightError = ref('');
+            const browserChecks = ref([]);
             let controller = null;
 
             const tokenKey = computed(() => {
@@ -4702,6 +4726,7 @@
                         };
                         locationLabel.value = '已授权定位';
                         locating.value = false;
+                        loadPreflight();
                     },
                     (error) => {
                         coords.value = null;
@@ -4714,9 +4739,93 @@
                             locationError.value = '暂时无法获取位置，请重试或直接输入城市名。';
                         }
                         locating.value = false;
+                        loadPreflight();
                     },
                     { enableHighAccuracy: false, timeout: 10000, maximumAge: 300000 }
                 );
+            }
+
+            const preflightChecks = computed(() => [
+                ...(preflight.value?.checks || []),
+                ...browserChecks.value,
+            ]);
+
+            const preflightSummary = computed(() => {
+                const summary = preflight.value?.summary;
+                if (!summary) return '';
+                return '通过 ' + summary.pass + ' / 警告 ' + summary.warn + ' / 失败 ' + summary.fail;
+            });
+
+            const preflightCritical = computed(() => Boolean(preflight.value?.critical));
+
+            async function browserPreflightChecks() {
+                const checks = [];
+
+                checks.push({
+                    key: 'browser_secure',
+                    label: '浏览器安全上下文',
+                    status: window.isSecureContext ? 'pass' : 'warn',
+                    message: window.isSecureContext
+                        ? 'HTTPS 或 localhost，定位可用'
+                        : '不是 HTTPS/localhost，浏览器会拦截定位',
+                });
+
+                let storageOk = false;
+                try {
+                    localStorage.setItem('zz_preflight', '1');
+                    localStorage.removeItem('zz_preflight');
+                    storageOk = true;
+                } catch (e) {
+                    storageOk = false;
+                }
+                checks.push({
+                    key: 'browser_storage',
+                    label: '浏览器存储',
+                    status: storageOk ? 'pass' : 'warn',
+                    message: storageOk ? 'localStorage 可用' : 'localStorage 不可用，登录状态可能无法保存',
+                });
+
+                const locationSupported = Boolean(navigator.geolocation);
+                let locationStatus = 'warn';
+                let locationMessage = '未授权定位，点击「使用我的位置」后授权';
+                if (!locationSupported) {
+                    locationMessage = '浏览器不支持定位，请直接输入城市名';
+                } else if (navigator.permissions?.query) {
+                    try {
+                        const permission = await navigator.permissions.query({ name: 'geolocation' });
+                        if (permission.state === 'granted') {
+                            locationStatus = 'pass';
+                            locationMessage = '定位已授权';
+                        } else if (permission.state === 'denied') {
+                            locationMessage = '定位已拒绝，可输入城市名查询';
+                        }
+                    } catch (e) {
+                        // 某些浏览器不支持查询定位权限，保留未授权提示
+                    }
+                }
+                checks.push({
+                    key: 'browser_location',
+                    label: '浏览器定位权限',
+                    status: locationStatus,
+                    message: locationMessage,
+                });
+
+                return checks;
+            }
+
+            async function loadPreflight() {
+                preflightLoading.value = true;
+                preflightError.value = '';
+                try {
+                    browserChecks.value = await browserPreflightChecks();
+                    const res = await api.get('/playground/preflight');
+                    preflight.value = res.data.data || null;
+                } catch (e) {
+                    preflightError.value = errMsg(e, '工作台自检接口不可用');
+                    preflight.value = null;
+                } finally {
+                    preflightLoading.value = false;
+                }
             }
 
             function buildSearchContext(query, results) {
@@ -4768,6 +4877,7 @@
                 const content = input.value.trim();
                 if (!content) return;
                 if (!model.value || !tokenKey.value) return ElMessage.warning('请选择模型和令牌');
+                if (preflightCritical.value) return ElMessage.error('工作台自检关键项未通过，请先处理存储、数据库或运行环境问题');
                 messages.value.push({ role: 'user', content });
                 messages.value.push({ role: 'assistant', content: '', sources: [], searching: false });
                 const assistant = messages.value[messages.value.length - 1];
@@ -4898,9 +5008,12 @@
                 usage.total_tokens = 0;
             }
 
-            onMounted(load);
+            onMounted(() => {
+                load();
+                loadPreflight();
+            });
 
-            return { ...common(), loading, sending, models, tokens, model, tokenId, tokenKey, temperature, maxTokens, stream, webSearch, locating, coords, locationLabel, locationError, locationButtonText, requestLocation, selectedModelMeta, input, messages, usage, scrollEl, apiBase, load, onEnter, send, stop, clear };
+            return { ...common(), loading, sending, models, tokens, model, tokenId, tokenKey, temperature, maxTokens, stream, webSearch, locating, coords, locationLabel, locationError, locationButtonText, requestLocation, selectedModelMeta, preflight, preflightLoading, preflightError, preflightChecks, preflightSummary, preflightCritical, loadPreflight, input, messages, usage, scrollEl, apiBase, load, onEnter, send, stop, clear };
         },
     };
 
