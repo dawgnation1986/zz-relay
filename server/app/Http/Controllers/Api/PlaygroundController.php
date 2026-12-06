@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Services\Harness\ToolRegistry;
 use App\Services\WebSearchService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -40,7 +41,7 @@ class PlaygroundController extends Controller
         ]);
     }
 
-    public function preflight(Request $request): JsonResponse
+    public function preflight(Request $request, ToolRegistry $toolRegistry): JsonResponse
     {
         $checks = [];
         $push = function (string $key, string $label, string $status, string $message) use (&$checks): void {
@@ -127,6 +128,16 @@ class PlaygroundController extends Controller
         } catch (\Throwable) {
             $push('models', '模型与工具能力', 'fail', '无法读取模型配置');
         }
+
+        $toolDefinitions = $toolRegistry->describe();
+        $push(
+            'harness',
+            'Harness 工具',
+            $toolDefinitions !== [] ? 'pass' : 'warn',
+            $toolDefinitions !== []
+                ? count($toolDefinitions).' 个只读工具；不开放 shell、文件读写'
+                : '没有注册内置工具'
+        );
 
         try {
             $channels = DB::table('channels')->where('status', 1)->count();

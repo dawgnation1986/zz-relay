@@ -24,6 +24,7 @@ use App\Http\Controllers\Api\RealtimeController;
 use App\Http\Controllers\Api\SettingController;
 use App\Http\Controllers\Api\SubscriptionController;
 use App\Http\Controllers\Api\TokenController;
+use App\Http\Controllers\Api\ToolController;
 use App\Http\Controllers\Api\UsageController;
 use App\Http\Controllers\Api\UserController;
 use App\Http\Controllers\Api\WalletController;
@@ -79,6 +80,8 @@ Route::middleware('api.auth')->group(function () {
     Route::get('wallet/transactions', [WalletController::class, 'transactions']);
     Route::post('playground/web-search', [PlaygroundController::class, 'webSearch'])->middleware('throttle:12,1');
     Route::get('playground/preflight', [PlaygroundController::class, 'preflight'])->middleware('throttle:20,1');
+    Route::get('playground/tools', [ToolController::class, 'index'])->middleware('throttle:60,1');
+    Route::post('playground/tools/execute', [ToolController::class, 'execute'])->middleware('throttle:30,1');
     Route::get('recharge/options', [PaymentController::class, 'options']);
     Route::get('recharge/orders', [PaymentController::class, 'orders']);
     Route::post('recharge/orders', [PaymentController::class, 'create']);
