@@ -4608,6 +4608,12 @@
                                 <span class="muted">Bing 摘要预检索，所有聊天模型可用</span>
                             </div>
                             <div class="hint">先检索再交给模型，会额外消耗输入 Token；搜索结果仅作参考。</div>
+                            <div class="playground-location-line">
+                                <el-button size="small" :loading="locating" @click="requestLocation">{{ locationButtonText }}</el-button>
+                                <span v-if="locationLabel" class="muted">{{ locationLabel }}</span>
+                            </div>
+                            <div v-if="locationError" class="hint playground-location-error">{{ locationError }}</div>
+                            <div class="hint">定位只用于天气检索，不写入账户资料；拒绝授权后可直接输入城市名。</div>
                         </el-form-item>
                     </el-form>
                     <div class="playground-meta">
@@ -4651,6 +4657,10 @@
             const maxTokens = ref(2048);
             const stream = ref(true);
             const webSearch = ref(false);
+            const locating = ref(false);
+            const coords = ref(null);
+            const locationLabel = ref('');
+            const locationError = ref('');
             const input = ref('');
             const messages = ref([]);
             const usage = reactive({ prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 });
@@ -4664,6 +4674,50 @@
             });
 
             const selectedModelMeta = computed(() => models.value.find((item) => item.model === model.value) || null);
+
+            const locationButtonText = computed(() => {
+                if (locating.value) return '定位中…';
+                if (coords.value) return '重新定位';
+                return '使用我的位置';
+            });
+
+            function requestLocation() {
+                if (!navigator.geolocation) {
+                    locationError.value = '当前浏览器不支持定位，请直接输入城市名。';
+                    return;
+                }
+                if (!window.isSecureContext) {
+                    locationError.value = '定位需要 HTTPS 或 localhost 环境，请直接输入城市名。';
+                    return;
+                }
+
+                locating.value = true;
+                locationError.value = '';
+
+                navigator.geolocation.getCurrentPosition(
+                    (position) => {
+                        coords.value = {
+                            latitude: position.coords.latitude,
+                            longitude: position.coords.longitude,
+                        };
+                        locationLabel.value = '已授权定位';
+                        locating.value = false;
+                    },
+                    (error) => {
+                        coords.value = null;
+                        locationLabel.value = '';
+                        if (error.code === 1) {
+                            locationError.value = '定位权限被拒绝，请在浏览器地址栏允许定位，或直接输入城市名。';
+                        } else if (error.code === 3) {
+                            locationError.value = '定位超时，请重试或直接输入城市名。';
+                        } else {
+                            locationError.value = '暂时无法获取位置，请重试或直接输入城市名。';
+                        }
+                        locating.value = false;
+                    },
+                    { enableHighAccuracy: false, timeout: 10000, maximumAge: 300000 }
+                );
+            }
 
             function buildSearchContext(query, results) {
                 const lines = [
@@ -4731,7 +4785,12 @@
                         assistant.searching = true;
                         scrollBottom();
                         try {
-                            const searchRes = await api.post('/playground/web-search', { query: content }, { signal: controller.signal });
+                            const searchPayload = { query: content };
+                            if (coords.value) {
+                                searchPayload.latitude = coords.value.latitude;
+                                searchPayload.longitude = coords.value.longitude;
+                            }
+                            const searchRes = await api.post('/playground/web-search', searchPayload, { signal: controller.signal });
                             searchResults = searchRes.data.data || [];
                             assistant.sources = searchResults;
                             if (!searchResults.length) ElMessage.warning('没有检索到结果，继续使用模型自身知识');
@@ -4841,7 +4900,7 @@
 
             onMounted(load);
 
-            return { ...common(), loading, sending, models, tokens, model, tokenId, tokenKey, temperature, maxTokens, stream, webSearch, selectedModelMeta, input, messages, usage, scrollEl, apiBase, load, onEnter, send, stop, clear };
+            return { ...common(), loading, sending, models, tokens, model, tokenId, tokenKey, temperature, maxTokens, stream, webSearch, locating, coords, locationLabel, locationError, locationButtonText, requestLocation, selectedModelMeta, input, messages, usage, scrollEl, apiBase, load, onEnter, send, stop, clear };
         },
     };
 
