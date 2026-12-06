@@ -125,7 +125,43 @@ class ToolRegistry
                     'additionalProperties' => false,
                 ],
             ],
+            'rename_path' => [
+                'name' => 'rename_path',
+                'label' => '重命名或移动',
+                'description' => '重命名或移动工作目录内的文件/目录。用户要求改名、挪到另一个目录时使用。目标父目录必须已经存在；默认不覆盖同名文件。',
+                'risk' => 'write',
+                'parameters' => [
+                    'type' => 'object',
+                    'properties' => [
+                        'from' => ['type' => 'string', 'description' => '原相对路径。', 'maxLength' => 200],
+                        'to' => ['type' => 'string', 'description' => '新相对路径。', 'maxLength' => 200],
+                        'overwrite' => ['type' => 'boolean', 'description' => '目标文件已存在时是否覆盖，默认 false。', 'default' => false],
+                    ],
+                    'required' => ['from', 'to'],
+                    'additionalProperties' => false,
+                ],
+            ],
+            'delete_path' => [
+                'name' => 'delete_path',
+                'label' => '删除文件或目录',
+                'description' => '删除工作目录内的文件或目录。目录非空时必须显式 recursive=true；删除后不可恢复，必须由用户明确要求删除时使用。',
+                'risk' => 'write',
+                'parameters' => [
+                    'type' => 'object',
+                    'properties' => [
+                        'path' => ['type' => 'string', 'description' => '要删除的相对路径。', 'maxLength' => 200],
+                        'recursive' => ['type' => 'boolean', 'description' => '目录非空时是否递归删除，默认 false。', 'default' => false],
+                    ],
+                    'required' => ['path'],
+                    'additionalProperties' => false,
+                ],
+            ],
         ];
+    }
+
+    public function forUser(int $userId): self
+    {
+        return new self($this->search, $this->workspace->forUser($userId));
     }
 
     /**
@@ -200,6 +236,8 @@ class ToolRegistry
             'read_file' => $this->readFile($arguments),
             'write_file' => $this->writeFile($arguments),
             'create_directory' => $this->createDirectory($arguments),
+            'rename_path' => $this->renamePath($arguments),
+            'delete_path' => $this->deletePath($arguments),
             default => throw new InvalidArgumentException('未知工具'),
         };
     }
@@ -234,6 +272,8 @@ class ToolRegistry
             'read_file' => '读取 '.((int) ($result['bytes'] ?? 0)).' 字节'.(($result['truncated'] ?? false) ? '（已截断）' : ''),
             'write_file' => '已写入 '.((int) ($result['bytes'] ?? 0)).' 字节',
             'create_directory' => ($result['created'] ?? false) ? '目录已创建' : '目录已存在',
+            'rename_path' => '已移动到 '.((string) ($result['path'] ?? '')),
+            'delete_path' => '已删除'.(($result['type'] ?? '') === 'dir' ? '目录' : '文件').' '.((string) ($result['path'] ?? '')),
             default => '执行完成',
         };
     }
@@ -367,6 +407,46 @@ class ToolRegistry
         }
 
         return $this->workspace->createDirectory($path);
+    }
+
+    /**
+     * @param  array<string, mixed>  $arguments
+     * @return array<string, mixed>
+     */
+    private function renamePath(array $arguments): array
+    {
+        $from = trim((string) ($arguments['from'] ?? ''));
+        $to = trim((string) ($arguments['to'] ?? ''));
+
+        if ($from === '' || $to === '') {
+            throw new InvalidArgumentException('缺少原路径或目标路径');
+        }
+        if (mb_strlen($from) > 200 || mb_strlen($to) > 200) {
+            throw new InvalidArgumentException('路径过长');
+        }
+
+        $overwrite = filter_var($arguments['overwrite'] ?? false, FILTER_VALIDATE_BOOLEAN);
+
+        return $this->workspace->renamePath($from, $to, $overwrite);
+    }
+
+    /**
+     * @param  array<string, mixed>  $arguments
+     * @return array<string, mixed>
+     */
+    private function deletePath(array $arguments): array
+    {
+        $path = trim((string) ($arguments['path'] ?? ''));
+        if ($path === '') {
+            throw new InvalidArgumentException('缺少路径');
+        }
+        if (mb_strlen($path) > 200) {
+            throw new InvalidArgumentException('路径过长');
+        }
+
+        $recursive = filter_var($arguments['recursive'] ?? false, FILTER_VALIDATE_BOOLEAN);
+
+        return $this->workspace->deletePath($path, $recursive);
     }
 
     /**

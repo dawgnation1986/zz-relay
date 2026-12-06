@@ -28,6 +28,7 @@ use App\Http\Controllers\Api\ToolController;
 use App\Http\Controllers\Api\UsageController;
 use App\Http\Controllers\Api\UserController;
 use App\Http\Controllers\Api\WalletController;
+use App\Http\Controllers\Api\WorkspaceController;
 use Illuminate\Support\Facades\Route;
 
 Route::get('public/pricing', [PriceController::class, 'publicIndex']);
@@ -82,6 +83,10 @@ Route::middleware('api.auth')->group(function () {
     Route::get('playground/preflight', [PlaygroundController::class, 'preflight'])->middleware('throttle:20,1');
     Route::get('playground/tools', [ToolController::class, 'index'])->middleware('throttle:60,1');
     Route::post('playground/tools/execute', [ToolController::class, 'execute'])->middleware('throttle:30,1');
+    Route::get('playground/workspace', [WorkspaceController::class, 'index'])->middleware('throttle:60,1');
+    Route::get('playground/workspace/file', [WorkspaceController::class, 'preview'])->middleware('throttle:60,1');
+    Route::post('playground/workspace/rename', [WorkspaceController::class, 'rename'])->middleware('throttle:30,1');
+    Route::post('playground/workspace/delete', [WorkspaceController::class, 'delete'])->middleware('throttle:30,1');
     Route::get('recharge/options', [PaymentController::class, 'options']);
     Route::get('recharge/orders', [PaymentController::class, 'orders']);
     Route::post('recharge/orders', [PaymentController::class, 'create']);

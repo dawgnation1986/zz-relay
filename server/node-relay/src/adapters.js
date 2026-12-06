@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import { channelType, upstreamModel } from './channels.js';
 import { estimatePrompt, estimateText } from './estimate.js';
+import { normalizeChatResponse } from './tool-call-normalizer.js';
 import { truncate } from './util.js';
 
 const ANTHROPIC_VERSION = '2023-06-01';
@@ -176,7 +177,9 @@ export function transformJson(body, adapter, endpoint, clientModel, payload) {
     };
   }
 
-  const result = { ...body, model: clientModel };
+  const result = endpoint === 'chat'
+    ? normalizeChatResponse({ ...body, model: clientModel })
+    : { ...body, model: clientModel };
   let usage = {
     prompt_tokens: Number(body.usage?.prompt_tokens || 0),
     context_tokens: Number(body.usage?.context_tokens || body.usage?.prompt_tokens || 0),

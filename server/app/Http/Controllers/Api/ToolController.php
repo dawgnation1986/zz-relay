@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\Token;
 use App\Services\Harness\ToolRegistry;
+use App\Services\Relay\ToolCallNormalizer;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use InvalidArgumentException;
@@ -19,6 +20,7 @@ class ToolController extends Controller
 
         $token = Token::query()->findOrFail($data['token_id']);
         $this->authorizeToken($request, $token);
+        $registry = $registry->forUser($token->user_id);
 
         $tools = array_map(function (array $tool) use ($token): array {
             $tool['allowed'] = $token->allowsTool($tool['key']);
@@ -48,6 +50,7 @@ class ToolController extends Controller
 
         $token = Token::query()->findOrFail($data['token_id']);
         $this->authorizeToken($request, $token);
+        $registry = $registry->forUser($token->user_id);
 
         if (! $token->status || $token->isExpired()) {
             return response()->json([
@@ -74,9 +77,14 @@ class ToolController extends Controller
         $startedAt = microtime(true);
 
         try {
+            $arguments = is_array($data['arguments'] ?? null) ? $data['arguments'] : [];
+            if (isset($arguments['raw']) && is_string($arguments['raw'])) {
+                $arguments = ToolCallNormalizer::decodeArguments($arguments['raw'], $data['tool']);
+            }
+
             $result = $registry->execute(
                 $data['tool'],
-                is_array($data['arguments'] ?? null) ? $data['arguments'] : [],
+                $arguments,
                 [
                     'latitude' => isset($data['latitude']) ? (float) $data['latitude'] : null,
                     'longitude' => isset($data['longitude']) ? (float) $data['longitude'] : null,
@@ -97,6 +105,7 @@ class ToolController extends Controller
         return response()->json([
             'data' => [
                 'tool' => $data['tool'],
+                'workspace' => $registry->workspaceLabel(),
                 'result' => $result,
                 'summary' => $registry->summary($data['tool'], $result),
                 'duration_ms' => (int) round((microtime(true) - $startedAt) * 1000),

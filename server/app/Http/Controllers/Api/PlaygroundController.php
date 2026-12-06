@@ -135,7 +135,7 @@ class PlaygroundController extends Controller
             'Harness 工具',
             $toolDefinitions !== [] ? 'pass' : 'warn',
             $toolDefinitions !== []
-                ? count($toolDefinitions).' 个工具；文件操作限制在工作目录，不开放 shell'
+                ? count($toolDefinitions).' 个工具；每个用户独立工作目录，不开放 shell'
                 : '没有注册内置工具'
         );
 
