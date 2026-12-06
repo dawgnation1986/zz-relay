@@ -3644,6 +3644,49 @@ a {
     margin-bottom: 14px;
 }
 
+.playground-switch-line {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-height: 32px;
+}
+
+.playground-switch-line .muted {
+    font-size: 12px;
+    line-height: 1.5;
+}
+
+.playground-sources {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    width: min(88%, 680px);
+    margin-top: 8px;
+    padding: 10px 12px;
+    border: 1px solid var(--blue-line);
+    border-radius: 9px;
+    background: #f8fbff;
+}
+
+.playground-sources-title {
+    color: var(--muted);
+    font-size: 11px;
+}
+
+.playground-sources a {
+    overflow: hidden;
+    color: var(--blue);
+    font-size: 12px;
+    line-height: 1.5;
+    text-decoration: none;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.playground-sources a:hover {
+    text-decoration: underline;
+}
+
 .playground-meta {
     display: flex;
     flex-direction: column;
