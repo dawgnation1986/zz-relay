@@ -30,6 +30,7 @@ class ToolController extends Controller
             'data' => $tools,
             'token_id' => $token->id,
             'token_active' => $token->status && ! $token->isExpired(),
+            'workspace' => $registry->workspaceLabel(),
         ]);
     }
 
@@ -39,6 +40,8 @@ class ToolController extends Controller
             'token_id' => ['required', 'integer', 'exists:tokens,id'],
             'tool' => ['required', 'string', 'max:50'],
             'arguments' => ['nullable', 'array'],
+            'permission_mode' => ['nullable', 'string', 'in:ask,auto,allow'],
+            'confirmed' => ['nullable', 'boolean'],
             'latitude' => ['nullable', 'numeric', 'between:-90,90', 'required_with:longitude'],
             'longitude' => ['nullable', 'numeric', 'between:-180,180', 'required_with:latitude'],
         ]);
@@ -58,6 +61,14 @@ class ToolController extends Controller
                 'message' => '该令牌未授权此工具',
                 'error' => ['type' => 'tool_not_allowed'],
             ], 403);
+        }
+
+        $permissionMode = (string) ($data['permission_mode'] ?? 'auto');
+        if ($registry->requiresConfirmation($data['tool'], $permissionMode) && ! ($data['confirmed'] ?? false)) {
+            return response()->json([
+                'message' => '该工具需要用户确认后才能执行',
+                'error' => ['type' => 'confirmation_required'],
+            ], 428);
         }
 
         $startedAt = microtime(true);
