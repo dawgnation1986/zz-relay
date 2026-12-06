@@ -8,12 +8,14 @@ use InvalidArgumentException;
 
 class ToolRegistry
 {
-    public function __construct(private readonly WebSearchService $search)
-    {
+    public function __construct(
+        private readonly WebSearchService $search,
+        private readonly WorkspaceService $workspace
+    ) {
     }
 
     /**
-     * 只读工具清单。这里不注册 shell、文件读写、数据库写入等高风险能力。
+     * 工作台工具清单。文件工具限制在沙箱目录内，不注册 shell、任意路径读写或数据库写入。
      *
      * @return array<string, array<string, mixed>>
      */
@@ -60,6 +62,66 @@ class ToolRegistry
                         'timezone' => ['type' => 'string', 'description' => 'IANA timezone, for example Asia/Shanghai.', 'maxLength' => 64],
                     ],
                     'required' => [],
+                    'additionalProperties' => false,
+                ],
+            ],
+            'list_files' => [
+                'name' => 'list_files',
+                'label' => '列目录',
+                'description' => '列出工作目录中的文件和子目录。用户询问工作目录里有什么、查看文件列表时使用；路径 "." 表示工作目录根。默认只列一层。',
+                'risk' => 'read',
+                'parameters' => [
+                    'type' => 'object',
+                    'properties' => [
+                        'path' => ['type' => 'string', 'description' => '工作目录内的相对路径，默认 "."。', 'maxLength' => 200],
+                        'depth' => ['type' => 'integer', 'description' => '递归层数，1 到 4，默认 1。', 'minimum' => 1, 'maximum' => 4, 'default' => 1],
+                    ],
+                    'required' => [],
+                    'additionalProperties' => false,
+                ],
+            ],
+            'read_file' => [
+                'name' => 'read_file',
+                'label' => '读取文件',
+                'description' => '读取工作目录内的 UTF-8 文本文件。用户要求查看、读取或核对某个文件内容时使用。',
+                'risk' => 'read',
+                'parameters' => [
+                    'type' => 'object',
+                    'properties' => [
+                        'path' => ['type' => 'string', 'description' => '工作目录内的相对文件路径。', 'maxLength' => 200],
+                        'max_chars' => ['type' => 'integer', 'description' => '最多返回的字符数，默认 20000。', 'minimum' => 100, 'maximum' => 100000, 'default' => 20000],
+                    ],
+                    'required' => ['path'],
+                    'additionalProperties' => false,
+                ],
+            ],
+            'write_file' => [
+                'name' => 'write_file',
+                'label' => '写入文件',
+                'description' => '创建或覆盖工作目录内的 UTF-8 文本文件。用户要求创建、保存、生成或修改文件时必须使用本工具；不要用 create_directory 代替写文件。父目录会自动创建。',
+                'risk' => 'write',
+                'parameters' => [
+                    'type' => 'object',
+                    'properties' => [
+                        'path' => ['type' => 'string', 'description' => '工作目录内的相对文件路径，例如 notes/todo.md。', 'maxLength' => 200],
+                        'content' => ['type' => 'string', 'description' => '完整文件内容；会覆盖同名文件。', 'maxLength' => 200000],
+                        'create_dirs' => ['type' => 'boolean', 'description' => '父目录不存在时自动创建，默认 true。', 'default' => true],
+                    ],
+                    'required' => ['path', 'content'],
+                    'additionalProperties' => false,
+                ],
+            ],
+            'create_directory' => [
+                'name' => 'create_directory',
+                'label' => '创建目录',
+                'description' => '在工作目录内创建目录，包含缺失的父目录。仅用于创建目录；创建或写入文件请使用 write_file。',
+                'risk' => 'write',
+                'parameters' => [
+                    'type' => 'object',
+                    'properties' => [
+                        'path' => ['type' => 'string', 'description' => '工作目录内的相对目录路径。', 'maxLength' => 200],
+                    ],
+                    'required' => ['path'],
                     'additionalProperties' => false,
                 ],
             ],
@@ -134,8 +196,29 @@ class ToolRegistry
             'web_search' => $this->webSearch($arguments, $context),
             'current_weather' => $this->currentWeather($arguments, $context),
             'current_time' => $this->currentTime($arguments),
+            'list_files' => $this->listFiles($arguments),
+            'read_file' => $this->readFile($arguments),
+            'write_file' => $this->writeFile($arguments),
+            'create_directory' => $this->createDirectory($arguments),
             default => throw new InvalidArgumentException('未知工具'),
         };
+    }
+
+    public function workspaceLabel(): string
+    {
+        return $this->workspace->label();
+    }
+
+    public function requiresConfirmation(string $name, string $mode): bool
+    {
+        if (! isset($this->tools()[$name]) || $mode === 'allow') {
+            return false;
+        }
+        if ($mode === 'ask') {
+            return $name !== 'current_time';
+        }
+
+        return ($this->tools()[$name]['risk'] ?? 'read') === 'write';
     }
 
     /**
@@ -147,6 +230,10 @@ class ToolRegistry
             'web_search' => '检索到 '.count($result['results'] ?? []).' 条结果',
             'current_weather' => (string) ($result['weather']['snippet'] ?? $result['message'] ?? '没有取得天气'),
             'current_time' => (string) ($result['human'] ?? ''),
+            'list_files' => '列出 '.count($result['entries'] ?? []).' 项'.(($result['truncated'] ?? false) ? '（已截断）' : ''),
+            'read_file' => '读取 '.((int) ($result['bytes'] ?? 0)).' 字节'.(($result['truncated'] ?? false) ? '（已截断）' : ''),
+            'write_file' => '已写入 '.((int) ($result['bytes'] ?? 0)).' 字节',
+            'create_directory' => ($result['created'] ?? false) ? '目录已创建' : '目录已存在',
             default => '执行完成',
         };
     }
@@ -208,6 +295,78 @@ class ToolRegistry
             'weather' => $isWeather ? $weather : null,
             'message' => $isWeather ? null : (string) ($weather['snippet'] ?? '没有取得实时天气，请向用户询问城市或提示授权定位。'),
         ];
+    }
+
+    /**
+     * @param  array<string, mixed>  $arguments
+     * @return array<string, mixed>
+     */
+    private function listFiles(array $arguments): array
+    {
+        $path = trim((string) ($arguments['path'] ?? '.'));
+        if (mb_strlen($path) > 200) {
+            throw new InvalidArgumentException('路径过长');
+        }
+
+        $depth = (int) ($arguments['depth'] ?? 1);
+
+        return $this->workspace->listFiles($path !== '' ? $path : '.', $depth);
+    }
+
+    /**
+     * @param  array<string, mixed>  $arguments
+     * @return array<string, mixed>
+     */
+    private function readFile(array $arguments): array
+    {
+        $path = trim((string) ($arguments['path'] ?? ''));
+        if ($path === '') {
+            throw new InvalidArgumentException('缺少文件路径');
+        }
+        if (mb_strlen($path) > 200) {
+            throw new InvalidArgumentException('路径过长');
+        }
+
+        $maxChars = (int) ($arguments['max_chars'] ?? 20000);
+
+        return $this->workspace->readFile($path, $maxChars);
+    }
+
+    /**
+     * @param  array<string, mixed>  $arguments
+     * @return array<string, mixed>
+     */
+    private function writeFile(array $arguments): array
+    {
+        $path = trim((string) ($arguments['path'] ?? ''));
+        if ($path === '') {
+            throw new InvalidArgumentException('缺少文件路径');
+        }
+        if (mb_strlen($path) > 200) {
+            throw new InvalidArgumentException('路径过长');
+        }
+
+        $content = (string) ($arguments['content'] ?? '');
+        $createDirs = filter_var($arguments['create_dirs'] ?? true, FILTER_VALIDATE_BOOLEAN);
+
+        return $this->workspace->writeFile($path, $content, $createDirs);
+    }
+
+    /**
+     * @param  array<string, mixed>  $arguments
+     * @return array<string, mixed>
+     */
+    private function createDirectory(array $arguments): array
+    {
+        $path = trim((string) ($arguments['path'] ?? ''));
+        if ($path === '') {
+            throw new InvalidArgumentException('缺少目录路径');
+        }
+        if (mb_strlen($path) > 200) {
+            throw new InvalidArgumentException('路径过长');
+        }
+
+        return $this->workspace->createDirectory($path);
     }
 
     /**

@@ -3714,7 +3714,12 @@ a {
     display: grid;
     grid-template-columns: 310px minmax(0, 1fr);
     gap: 16px;
-    align-items: start;
+    align-items: stretch;
+}
+
+.playground-side,
+.playground-main {
+    height: 100%;
 }
 
 .playground-side .el-form-item {
@@ -3726,6 +3731,18 @@ a {
     align-items: center;
     gap: 10px;
     min-height: 32px;
+}
+
+.token-tool-grid {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 16px;
+}
+
+.playground-workspace {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
 }
 
 .playground-switch-line .muted {
@@ -3885,11 +3902,15 @@ a {
 }
 
 .playground-main {
+    display: flex;
+    flex-direction: column;
     min-width: 0;
 }
 
 .playground-messages {
-    height: 520px;
+    flex: 1 1 auto;
+    min-height: 520px;
+    height: auto;
     overflow-y: auto;
     padding: 10px 4px 16px;
     border-top: 1px solid var(--line);
@@ -3963,8 +3984,19 @@ a {
         grid-template-columns: 1fr;
     }
 
+    .playground-side,
+    .playground-main {
+        height: auto;
+    }
+
+    .playground-main {
+        display: block;
+    }
+
     .playground-messages {
+        flex: none;
         height: 420px;
+        min-height: 420px;
     }
 }
 
