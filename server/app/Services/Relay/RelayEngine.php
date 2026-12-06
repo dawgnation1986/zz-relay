@@ -605,6 +605,10 @@ class RelayEngine
 
         $body['model'] = $model;
 
+        if ($endpoint === 'chat') {
+            $body = ToolCallNormalizer::normalizeResponse($body);
+        }
+
         if ($endpoint === 'images') {
             return [
                 'json' => $body,

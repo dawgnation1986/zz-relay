@@ -7,14 +7,31 @@ use RuntimeException;
 
 class WorkspaceService
 {
-    public function root(): string
+    public function __construct(private readonly ?int $userId = null)
+    {
+    }
+
+    /**
+     * 为指定用户创建独立沙箱。所有文件工具都必须先经过这一层，
+     * 不能直接使用共享根目录。
+     */
+    public function forUser(int $userId): self
+    {
+        if ($userId <= 0) {
+            throw new InvalidArgumentException('用户无效');
+        }
+
+        return new self($userId);
+    }
+
+    public function baseRoot(): string
     {
         $configured = (string) config('harness.workspace', '');
         if ($configured === '') {
             $configured = storage_path('app/harness-workspace');
         }
 
-        if (! is_dir($configured) && ! mkdir($configured, 0775, true) && ! is_dir($configured)) {
+        if (! is_dir($configured) && ! @mkdir($configured, 0775, true) && ! is_dir($configured)) {
             throw new RuntimeException('工作目录无法创建');
         }
 
@@ -26,9 +43,49 @@ class WorkspaceService
         return $root;
     }
 
+    public function root(): string
+    {
+        $base = $this->baseRoot();
+
+        if ($this->userId === null) {
+            return $base;
+        }
+
+        $candidate = $base.DIRECTORY_SEPARATOR.'u'.$this->userId;
+        if (is_link($candidate)) {
+            throw new RuntimeException('用户工作目录不能是符号链接');
+        }
+
+        $created = ! is_dir($candidate);
+        if ($created && ! @mkdir($candidate, 0775, true) && ! is_dir($candidate)) {
+            throw new RuntimeException('用户工作目录无法创建');
+        }
+
+        $root = realpath($candidate);
+        if ($root === false || ! is_dir($root)) {
+            throw new RuntimeException('用户工作目录不可用');
+        }
+        $this->assertInsideBase($root);
+
+        if ($created) {
+            $this->seedReadme($root);
+        }
+
+        return $root;
+    }
+
     public function label(): string
     {
-        return basename($this->root());
+        $base = basename($this->baseRoot());
+
+        if ($this->userId === null) {
+            return $base;
+        }
+
+        // 读取标签时也确保用户目录已经创建，令牌一选中就有独立工作区。
+        $this->root();
+
+        return $base.'/u'.$this->userId;
     }
 
     public function listFiles(string $path = '.', int $depth = 2, bool $includeHidden = false): array
@@ -238,6 +295,137 @@ class WorkspaceService
         return ['workspace' => $this->label(), 'path' => $relative, 'created' => true];
     }
 
+    public function renamePath(string $from, string $to, bool $overwrite = false): array
+    {
+        $fromRelative = $this->relativePath($from);
+        $toRelative = $this->relativePath($to);
+
+        if ($fromRelative === '.' || $toRelative === '.') {
+            throw new InvalidArgumentException('请指定源路径和目标路径');
+        }
+        if ($fromRelative === $toRelative) {
+            throw new InvalidArgumentException('源路径和目标路径相同');
+        }
+
+        $source = $this->existingPath($fromRelative);
+        $isDirectory = is_dir($source);
+        $target = $this->writableTarget($toRelative, false);
+
+        if ($isDirectory) {
+            $sourcePrefix = rtrim($source, DIRECTORY_SEPARATOR).DIRECTORY_SEPARATOR;
+            $targetParent = realpath(dirname($target));
+            if ($targetParent === false) {
+                throw new InvalidArgumentException('目标目录不存在');
+            }
+            $this->assertInsideRoot($targetParent);
+
+            if ($targetParent === $source || str_starts_with($targetParent, $sourcePrefix)) {
+                throw new InvalidArgumentException('不能把目录移动到自身内部');
+            }
+        }
+
+        if (file_exists($target)) {
+            if (! $overwrite) {
+                throw new InvalidArgumentException('目标路径已存在');
+            }
+            if (is_dir($target)) {
+                throw new InvalidArgumentException('目标路径是目录');
+            }
+            if (! @unlink($target)) {
+                throw new RuntimeException('目标文件无法覆盖');
+            }
+        }
+
+        if (! @rename($source, $target)) {
+            throw new RuntimeException('重命名失败');
+        }
+
+        return [
+            'workspace' => $this->label(),
+            'from' => $fromRelative,
+            'path' => $toRelative,
+            'type' => $isDirectory ? 'dir' : 'file',
+        ];
+    }
+
+    public function deletePath(string $path, bool $recursive = false): array
+    {
+        $relative = $this->relativePath($path);
+        if ($relative === '.') {
+            throw new InvalidArgumentException('不能删除工作目录根');
+        }
+
+        $target = $this->existingPath($relative);
+        $isDirectory = is_dir($target);
+
+        if ($isDirectory) {
+            $children = array_values(array_diff(@scandir($target) ?: [], ['.', '..']));
+            if ($children !== [] && ! $recursive) {
+                throw new InvalidArgumentException('目录不为空，确认删除请使用递归删除');
+            }
+
+            if ($recursive) {
+                $this->removeTree($target);
+            } elseif (! @rmdir($target)) {
+                throw new RuntimeException('目录删除失败');
+            }
+        } elseif (! @unlink($target)) {
+            throw new RuntimeException('文件删除失败');
+        }
+
+        return [
+            'workspace' => $this->label(),
+            'path' => $relative,
+            'type' => $isDirectory ? 'dir' : 'file',
+            'recursive' => $recursive,
+        ];
+    }
+
+    private function seedReadme(string $root): void
+    {
+        $file = $root.DIRECTORY_SEPARATOR.'README.md';
+        if (file_exists($file)) {
+            return;
+        }
+
+        @file_put_contents($file, "# 我的工作目录\n\n这是你在 ZZ 中转站的独立工作目录，文件操作都被限制在这里。\n");
+    }
+
+    private function removeTree(string $dir): void
+    {
+        $items = @scandir($dir);
+        if ($items === false) {
+            throw new RuntimeException('目录无法读取');
+        }
+
+        foreach ($items as $item) {
+            if ($item === '.' || $item === '..') {
+                continue;
+            }
+
+            $full = $dir.DIRECTORY_SEPARATOR.$item;
+            if (is_link($full)) {
+                throw new InvalidArgumentException('目录中包含符号链接，拒绝递归删除');
+            }
+
+            $real = realpath($full);
+            if ($real === false) {
+                throw new RuntimeException('目录内容不可用');
+            }
+            $this->assertInsideRoot($real);
+
+            if (is_dir($real)) {
+                $this->removeTree($real);
+            } elseif (! @unlink($real)) {
+                throw new RuntimeException('文件删除失败');
+            }
+        }
+
+        if (! @rmdir($dir)) {
+            throw new RuntimeException('目录删除失败');
+        }
+    }
+
     private function relativePath(string $path): string
     {
         $path = str_replace('\\', '/', trim($path));
@@ -322,9 +510,19 @@ class WorkspaceService
         return $target;
     }
 
+    private function assertInsideBase(string $path): void
+    {
+        $this->assertPathInside($path, $this->baseRoot());
+    }
+
     private function assertInsideRoot(string $path): void
     {
-        $root = rtrim($this->root(), DIRECTORY_SEPARATOR);
+        $this->assertPathInside($path, $this->root());
+    }
+
+    private function assertPathInside(string $path, string $root): void
+    {
+        $root = rtrim($root, DIRECTORY_SEPARATOR);
         $compareRoot = DIRECTORY_SEPARATOR === '\\' ? strtolower($root) : $root;
         $comparePath = DIRECTORY_SEPARATOR === '\\' ? strtolower($path) : $path;
 
