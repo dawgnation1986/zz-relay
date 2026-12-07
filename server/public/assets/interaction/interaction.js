@@ -679,25 +679,45 @@
 
         async loadRecognizer() {
             if (this.recognizer) return this.recognizer;
-            this.setStatus('正在加载模型', '本地加载手势模型，约 24 MB，首次会稍慢。');
             const vision = await import('/vendor/mediapipe/vision_bundle.js');
-            const fileset = await vision.FilesetResolver.forVisionTasks('/vendor/mediapipe/wasm');
-            const options = {
-                baseOptions: {
-                    modelAssetPath: '/vendor/mediapipe/gesture_recognizer.task',
-                    delegate: 'GPU',
-                },
-                runningMode: 'VIDEO',
-                numHands: 1,
-                minHandDetectionConfidence: 0.4,
-                minHandPresenceConfidence: 0.4,
-                minTrackingConfidence: 0.4,
+            const cdnBase = 'https://cdn.jsdelivr.net/gh/dawgnation1986/zz-relay@d8afce3/server/public/vendor/mediapipe';
+            const localBase = '/vendor/mediapipe';
+            const build = async (base) => {
+                const fileset = await vision.FilesetResolver.forVisionTasks(base + '/wasm');
+                const options = {
+                    baseOptions: {
+                        modelAssetPath: base + '/gesture_recognizer.task',
+                        delegate: 'GPU',
+                    },
+                    runningMode: 'VIDEO',
+                    numHands: 1,
+                    minHandDetectionConfidence: 0.4,
+                    minHandPresenceConfidence: 0.4,
+                    minTrackingConfidence: 0.4,
+                };
+                try {
+                    return await vision.GestureRecognizer.createFromOptions(fileset, options);
+                } catch (error) {
+                    options.baseOptions.delegate = 'CPU';
+                    return vision.GestureRecognizer.createFromOptions(fileset, options);
+                }
             };
+            const withTimeout = (promise, ms) => new Promise((resolve, reject) => {
+                const timer = setTimeout(() => reject(new Error('CDN 加载超时')), ms);
+                promise.then((value) => {
+                    clearTimeout(timer);
+                    resolve(value);
+                }, (error) => {
+                    clearTimeout(timer);
+                    reject(error);
+                });
+            });
+            this.setStatus('正在加载模型', '优先从 CDN 加载手势模型，失败会自动回退本站。');
             try {
-                this.recognizer = await vision.GestureRecognizer.createFromOptions(fileset, options);
+                this.recognizer = await withTimeout(build(cdnBase), 30000);
             } catch (error) {
-                options.baseOptions.delegate = 'CPU';
-                this.recognizer = await vision.GestureRecognizer.createFromOptions(fileset, options);
+                this.setStatus('正在加载模型', 'CDN 不可用，正在从本站加载手势模型，首次会稍慢。');
+                this.recognizer = await build(localBase);
             }
             return this.recognizer;
         }
