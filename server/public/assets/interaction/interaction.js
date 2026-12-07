@@ -368,6 +368,15 @@
         }
     }
 
+    const HAND_CONNECTIONS = [
+        [0, 1], [1, 2], [2, 3], [3, 4],
+        [0, 5], [5, 6], [6, 7], [7, 8],
+        [5, 9], [9, 10], [10, 11], [11, 12],
+        [9, 13], [13, 14], [14, 15], [15, 16],
+        [13, 17], [17, 18], [18, 19], [19, 20],
+        [0, 17],
+    ];
+
     const GESTURE_LABELS = {
         None: '未识别',
         Closed_Fist: '握拳',
@@ -388,12 +397,13 @@
             this.launcher = null;
             this.layer = null;
             this.panel = null;
+            this.headState = null;
+            this.collapseButton = null;
             this.video = null;
             this.canvas = null;
             this.context = null;
             this.cursor = null;
             this.status = null;
-            this.empty = null;
             this.recognizer = null;
             this.stream = null;
             this.frame = 0;
@@ -404,6 +414,8 @@
             this.follow = this.followFor(DEFAULT_SPEED);
             this.pinching = false;
             this.pinchFrames = 0;
+            this.pinchX = 0;
+            this.pinchY = 0;
             this.paused = false;
             this.lastClick = 0;
             this.lastScroll = 0;
@@ -496,16 +508,13 @@
             layer.className = 'zz-gesture-layer';
             layer.hidden = true;
             layer.innerHTML = [
-                '<section class="zz-gesture-panel" role="dialog" aria-modal="false" aria-label="AR 手势交互">',
+                '<section class="zz-gesture-panel is-collapsed" role="dialog" aria-modal="false" aria-label="AR 手势交互">',
                 '<div class="zz-gesture-head">',
-                '<div class="zz-gesture-title"><span class="zz-gesture-dot"></span><span>AR 手势模式</span></div>',
-                '<button type="button" class="zz-gesture-close">关闭</button>',
+                '<div class="zz-gesture-title"><span class="zz-gesture-dot"></span><span>AR 手势</span></div>',
+                '<span class="zz-gesture-head-state">正在启动</span>',
+                '<button type="button" class="zz-gesture-collapse" aria-expanded="false">展开</button>',
                 '</div>',
-                '<div class="zz-gesture-video">',
-                '<video muted playsinline></video>',
-                '<canvas></canvas>',
-                '<div class="zz-gesture-video-empty">正在准备摄像头...</div>',
-                '</div>',
+                '<div class="zz-gesture-panel-body">',
                 '<div class="zz-gesture-status"><strong>正在启动</strong><span>首次开启需要允许摄像头权限。</span></div>',
                 '<div class="zz-gesture-controls">',
                 '<div class="zz-gesture-control">',
@@ -518,19 +527,26 @@
                 '<output>6</output>',
                 '</label>',
                 '</div>',
-                '<div class="zz-gesture-tips">食指移动光标，拇指与食指捏合点击；握拳暂停，张开手掌继续；比耶向下滚动。</div>',
+                '<div class="zz-gesture-tips">食指移动光标，捏合点击；握拳暂停，张开恢复；比耶向下滚动。</div>',
+                '</div>',
                 '</section>',
-                '<div class="zz-gesture-cursor" hidden></div>',
+                '<canvas class="zz-gesture-overlay"></canvas>',
+                '<video class="zz-gesture-source" muted playsinline></video>',
             ].join('');
             document.body.appendChild(layer);
+            const cursor = document.createElement('div');
+            cursor.className = 'zz-gesture-cursor';
+            cursor.hidden = true;
+            document.body.appendChild(cursor);
             this.layer = layer;
             this.panel = layer.querySelector('.zz-gesture-panel');
-            this.video = layer.querySelector('video');
-            this.canvas = layer.querySelector('canvas');
+            this.video = layer.querySelector('.zz-gesture-source');
+            this.canvas = layer.querySelector('.zz-gesture-overlay');
             this.context = this.canvas.getContext('2d');
-            this.cursor = layer.querySelector('.zz-gesture-cursor');
+            this.cursor = cursor;
             this.status = layer.querySelector('.zz-gesture-status');
-            this.empty = layer.querySelector('.zz-gesture-video-empty');
+            this.headState = layer.querySelector('.zz-gesture-head-state');
+            this.collapseButton = layer.querySelector('.zz-gesture-collapse');
             this.keyboardToggle = layer.querySelector('.zz-gesture-kb-toggle');
             this.speedInput = layer.querySelector('.zz-gesture-speed input');
             this.speedOutput = layer.querySelector('.zz-gesture-speed output');
@@ -549,14 +565,30 @@
             this.speedInput.addEventListener('change', () => {
                 if (window.ZZInteraction) window.ZZInteraction.setPreference('speed', this.speedInput.value, true);
             });
-            layer.querySelector('.zz-gesture-close').addEventListener('click', () => this.stop());
+            this.collapseButton.addEventListener('click', () => this.toggleCollapsed());
             document.addEventListener('keydown', (event) => {
                 if (event.key === 'Escape' && this.active) this.stop();
             });
             window.addEventListener('pagehide', () => this.stop());
         }
 
+        setCollapsed(value) {
+            if (!this.panel) return;
+            const collapsed = !!value;
+            this.panel.classList.toggle('is-collapsed', collapsed);
+            if (this.collapseButton) {
+                this.collapseButton.textContent = collapsed ? '展开' : '收起';
+                this.collapseButton.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
+            }
+        }
+
+        toggleCollapsed() {
+            if (!this.panel) return;
+            this.setCollapsed(!this.panel.classList.contains('is-collapsed'));
+        }
+
         setStatus(title, detail) {
+            if (this.headState) this.headState.textContent = title;
             if (!this.status) return;
             const key = title + '\n' + (detail || '');
             if (this.statusCache === key) return;
@@ -587,10 +619,10 @@
             this.pinchFrames = 0;
             this.lastVideoTime = -1;
             this.layer.hidden = false;
+            this.setCollapsed(true);
             this.panel.classList.remove('is-error');
-            this.empty.hidden = false;
-            this.empty.textContent = '正在请求摄像头权限...';
             this.cursor.hidden = true;
+            this.resetPinch();
             this.statusCache = '';
             this.setLauncherState(true);
             this.setStatus('正在启动', '首次开启需要允许摄像头权限。');
@@ -607,8 +639,9 @@
                     audio: false,
                     video: {
                         facingMode: 'user',
-                        width: { ideal: 640 },
-                        height: { ideal: 480 },
+                        width: { ideal: 1280 },
+                        height: { ideal: 720 },
+                        frameRate: { ideal: 30 },
                     },
                 });
                 const timeout = new Promise((resolve, reject) => {
@@ -629,7 +662,6 @@
                     this.stopStream();
                     return;
                 }
-                this.empty.hidden = true;
                 this.setStatus('摄像头已就绪', '正在加载本地手势模型，首次会稍慢。');
                 await this.loadRecognizer();
                 if (!this.active || session !== this.session) {
@@ -657,9 +689,9 @@
                 },
                 runningMode: 'VIDEO',
                 numHands: 1,
-                minHandDetectionConfidence: 0.5,
-                minHandPresenceConfidence: 0.5,
-                minTrackingConfidence: 0.5,
+                minHandDetectionConfidence: 0.4,
+                minHandPresenceConfidence: 0.4,
+                minTrackingConfidence: 0.4,
             };
             try {
                 this.recognizer = await vision.GestureRecognizer.createFromOptions(fileset, options);
@@ -693,28 +725,48 @@
 
             if (!landmarks) {
                 this.cursor.hidden = true;
+                this.resetPinch();
                 this.setStatus('等待手掌', '把手掌放进画面，保持光线充足。');
                 return;
             }
 
             const indexTip = landmarks[8];
-            const targetX = (1 - indexTip.x) * window.innerWidth;
-            const targetY = indexTip.y * window.innerHeight;
-            this.smoothX += (targetX - this.smoothX) * this.follow;
-            this.smoothY += (targetY - this.smoothY) * this.follow;
+            const viewportWidth = document.documentElement.clientWidth || window.innerWidth;
+            const viewportHeight = document.documentElement.clientHeight || window.innerHeight;
+            const targetX = (1 - indexTip.x) * viewportWidth;
+            const targetY = indexTip.y * viewportHeight;
+            const moveX = targetX - this.smoothX;
+            const moveY = targetY - this.smoothY;
+            const follow = Math.hypot(moveX, moveY) > 90 ? Math.min(0.9, this.follow + 0.25) : this.follow;
+            this.smoothX += moveX * follow;
+            this.smoothY += moveY * follow;
             this.cursor.hidden = false;
-            this.cursor.style.transform = 'translate3d(' + Math.round(this.smoothX) + 'px,' + Math.round(this.smoothY) + 'px,0)';
-            this.cursor.classList.toggle('is-paused', this.paused);
+            if (this.pinching) {
+                this.cursor.style.transform = 'translate3d(' + Math.round(this.pinchX) + 'px,' + Math.round(this.pinchY) + 'px,0)';
+            } else {
+                this.cursor.style.transform = 'translate3d(' + Math.round(this.smoothX) + 'px,' + Math.round(this.smoothY) + 'px,0)';
+            }
 
-            if (name === 'Closed_Fist') {
+            const handSize = this.distance(landmarks[0], landmarks[9]) || 0.1;
+            const pinch = this.distance(landmarks[4], landmarks[8]) / handSize;
+            const indexExtension = this.distance(landmarks[8], landmarks[5]) / handSize;
+            const pinchReady = pinch < 0.5 && indexExtension > 0.42;
+
+            if (pinchReady) {
+                this.paused = false;
+                this.setStatus('捏合点击', '拇指与食指捏合后松开，再次捏合可继续点击。');
+            } else if (name === 'Closed_Fist' && !this.pinching) {
                 this.paused = true;
-                this.setStatus('已暂停', '握拳暂停指针，张开手掌继续。');
+                this.resetPinch();
+                this.setStatus('已暂停', '握拳暂停指针，张开手掌或捏合继续。');
             } else if (name === 'Open_Palm') {
                 this.paused = false;
                 this.setStatus('指针已启用', '食指移动光标，拇指与食指捏合点击。');
             } else {
                 this.setStatus('手势：' + (GESTURE_LABELS[name] || '识别中'), '食指移动光标，捏合点击；握拳暂停；比耶向下滚动。');
             }
+
+            this.cursor.classList.toggle('is-paused', this.paused);
 
             if (name === 'Victory') {
                 const now = performance.now();
@@ -724,36 +776,46 @@
                 }
             }
 
-            if (this.paused) return;
+            if (this.paused) {
+                this.resetPinch();
+                return;
+            }
 
-            const handSize = this.distance(landmarks[0], landmarks[9]) || 0.1;
-            const pinch = this.distance(landmarks[4], landmarks[8]) / handSize;
-            if (pinch < 0.46) {
+            if (pinchReady) {
                 this.pinchFrames += 1;
-            } else if (pinch > 0.58) {
-                this.pinchFrames = 0;
-                this.pinching = false;
-            }
-
-            if (this.pinchFrames >= 2 && !this.pinching) {
-                const now = performance.now();
-                if (now - this.lastClick > 700) {
-                    this.pinching = true;
-                    this.lastClick = now;
-                    this.clickAt(this.smoothX, this.smoothY);
+                if (this.pinchFrames >= 2 && !this.pinching) {
+                    const now = performance.now();
+                    if (now - this.lastClick > 450) {
+                        this.pinching = true;
+                        this.lastClick = now;
+                        this.pinchX = this.smoothX;
+                        this.pinchY = this.smoothY;
+                        this.cursor.classList.add('is-pinching');
+                        this.clickAt(this.pinchX, this.pinchY);
+                    } else {
+                        this.pinchFrames = 0;
+                    }
                 }
+            } else if (pinch > 0.62 || indexExtension <= 0.5) {
+                this.resetPinch();
             }
+        }
+
+        resetPinch() {
+            this.pinchFrames = 0;
+            this.pinching = false;
+            if (this.cursor) this.cursor.classList.remove('is-pinching');
         }
 
         distance(a, b) {
             if (!a || !b) return 0;
-            return Math.hypot(a.x - b.x, a.y - b.y, (a.z || 0) - (b.z || 0));
+            return Math.hypot(a.x - b.x, a.y - b.y);
         }
 
         draw(landmarks) {
             if (!this.canvas || !this.context) return;
-            const width = this.video && this.video.videoWidth ? this.video.videoWidth : 640;
-            const height = this.video && this.video.videoHeight ? this.video.videoHeight : 480;
+            const width = document.documentElement.clientWidth || window.innerWidth;
+            const height = document.documentElement.clientHeight || window.innerHeight;
             if (this.canvas.width !== width || this.canvas.height !== height) {
                 this.canvas.width = width;
                 this.canvas.height = height;
@@ -762,20 +824,36 @@
             context.clearRect(0, 0, width, height);
             if (!landmarks) return;
 
-            const baseRadius = Math.max(3, width / 180);
+            const pointAt = (point) => ({ x: (1 - point.x) * width, y: point.y * height });
+            context.lineWidth = Math.max(1.5, width / 700);
+            context.strokeStyle = 'rgba(56, 189, 248, 0.5)';
+            for (const pair of HAND_CONNECTIONS) {
+                const a = landmarks[pair[0]];
+                const b = landmarks[pair[1]];
+                if (!a || !b) continue;
+                const start = pointAt(a);
+                const end = pointAt(b);
+                context.beginPath();
+                context.moveTo(start.x, start.y);
+                context.lineTo(end.x, end.y);
+                context.stroke();
+            }
+
+            const baseRadius = Math.max(2.5, Math.min(5, width / 280));
             landmarks.forEach((point, index) => {
                 const isIndexTip = index === 8;
                 const isThumbTip = index === 4;
                 const tip = isIndexTip || isThumbTip;
+                const position = pointAt(point);
                 context.beginPath();
                 context.fillStyle = isIndexTip
-                    ? 'rgba(37, 99, 235, 0.98)'
+                    ? 'rgba(37, 99, 235, 0.95)'
                     : isThumbTip
-                        ? 'rgba(250, 204, 21, 0.98)'
-                        : 'rgba(56, 189, 248, 0.9)';
-                context.shadowColor = isIndexTip ? 'rgba(37, 99, 235, 0.55)' : 'transparent';
+                        ? 'rgba(250, 204, 21, 0.95)'
+                        : 'rgba(56, 189, 248, 0.85)';
+                context.shadowColor = isIndexTip ? 'rgba(37, 99, 235, 0.5)' : 'transparent';
                 context.shadowBlur = tip ? baseRadius * 3 : 0;
-                context.arc(point.x * width, point.y * height, tip ? baseRadius * 1.8 : baseRadius, 0, Math.PI * 2);
+                context.arc(position.x, position.y, tip ? baseRadius * 1.7 : baseRadius, 0, Math.PI * 2);
                 context.fill();
             });
             context.shadowBlur = 0;
@@ -784,7 +862,7 @@
         clickAt(x, y) {
             const element = document.elementFromPoint(x, y);
             if (!element || this.layer.contains(element)) return;
-            const target = element.closest('a,button,input,textarea,select,[role="button"],[contenteditable="true"],.el-menu-item,.el-dropdown-menu__item');
+            const target = element.closest('a,button,input,textarea,select,summary,label,[role="button"],[role="link"],[role="option"],[role="menuitem"],[role="tab"],[role="switch"],[role="checkbox"],[role="radio"],[contenteditable="true"],.el-menu-item,.el-dropdown-menu__item,.el-select-dropdown__item');
             if (!target || target.disabled) return;
             this.cursor.classList.add('is-clicking');
             setTimeout(() => this.cursor.classList.remove('is-clicking'), 160);
@@ -798,11 +876,11 @@
             const message = this.errorMessage(error);
             this.active = false;
             this.panel.classList.add('is-error');
-            this.empty.hidden = false;
-            this.empty.textContent = message;
+            this.setCollapsed(false);
             this.setStatus('启动失败', message);
             this.stopStream();
             this.cursor.hidden = true;
+            this.resetPinch();
             this.setLauncherState(false);
             this.restoreKeyboard();
         }
@@ -844,6 +922,7 @@
             }
             if (this.layer) this.layer.hidden = true;
             if (this.cursor) this.cursor.hidden = true;
+            this.resetPinch();
             this.setLauncherState(false);
             this.restoreKeyboard();
         }
