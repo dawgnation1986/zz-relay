@@ -16,6 +16,7 @@
         usdCnyRate: 7.2,
         pricingMode: 'USER',
         displayCurrency: localStorage.getItem('zz_display_currency') === 'USD' ? 'USD' : 'CNY',
+        siteInteraction: { keyboard: false, gesture: true },
         announcementUnread: 0,
         pendingInvoices: 0,
         subscription: null,
@@ -360,6 +361,42 @@
         }[value] || value || '未扣费';
     }
 
+    function interactionBool(value, fallback) {
+        if (value === true || value === 1 || value === '1') return true;
+        if (value === false || value === 0 || value === '0') return false;
+        return fallback;
+    }
+
+    function interactionPayload(source) {
+        const data = source || {};
+        return {
+            keyboard: interactionBool(data.virtual_keyboard_enabled, false),
+            gesture: interactionBool(data.gesture_enabled, true),
+        };
+    }
+
+    function effectiveInteraction(key) {
+        const field = key === 'keyboard' ? 'virtual_keyboard_enabled' : 'gesture_enabled';
+        const own = state.user ? state.user[field] : null;
+        if (own === true || own === false) return own;
+        return !!state.siteInteraction[key];
+    }
+
+    function setInteractionPreference(key, value) {
+        if (window.ZZInteraction) {
+            window.ZZInteraction.setPreference(key, value);
+        }
+    }
+
+    function setSiteInteraction(key, value) {
+        if (key === 'keyboard' || key === 'gesture') {
+            state.siteInteraction[key] = !!value;
+        }
+        if (window.ZZInteraction) {
+            window.ZZInteraction.setSiteDefault(key, value);
+        }
+    }
+
     function logChargeQuota(row) {
         return Number(row && row.token_quota || 0)
             + Number(row && row.quota_charged || 0)
@@ -374,7 +411,7 @@
         return parts.length ? parts.join(' · ') : '未扣费';
     }
 
-    const common = () => ({ state, fmt, usd, cny, moneyFromUsd, moneyFromCny, balanceMoney, amountFromCny, currencySymbol, costToDisplay, moneyFromCost, setDisplayCurrency, applyPricingMode, dt, copyText, errMsg, go, siteMode, BILLING_SOURCE_META, normalizeBillingOrder, billingOrderOf, billingOrderSteps, billingOrderText, billingSourceLabel, logChargeQuota, logChargeParts });
+    const common = () => ({ state, fmt, usd, cny, moneyFromUsd, moneyFromCny, balanceMoney, amountFromCny, currencySymbol, costToDisplay, moneyFromCost, setDisplayCurrency, applyPricingMode, dt, copyText, errMsg, go, siteMode, BILLING_SOURCE_META, normalizeBillingOrder, billingOrderOf, billingOrderSteps, billingOrderText, billingSourceLabel, logChargeQuota, logChargeParts, effectiveInteraction });
 
     /* ================= 登录 ================= */
 
@@ -7820,6 +7857,26 @@
             </div>
 
             <div class="panel">
+                <div class="panel-title">交互设置</div>
+                <el-form label-width="130px">
+                    <el-form-item label="屏幕键盘">
+                        <el-switch v-model="form.virtual_keyboard_enabled" />
+                        <span class="form-tip">全站默认，用户可在个人中心覆盖</span>
+                        <div class="hint">开启后，点击输入框会在页面底部弹出屏幕键盘。需要 HTTPS 或 localhost。</div>
+                    </el-form-item>
+                    <el-form-item label="手势交互">
+                        <el-switch v-model="form.gesture_enabled" />
+                        <span class="form-tip">全站默认，用户可在个人中心覆盖</span>
+                        <div class="hint">开启后，页面右下角显示 AR 手势按钮；摄像头画面只在浏览器本地处理，不上传服务器。</div>
+                    </el-form-item>
+                    <el-form-item>
+                        <el-button type="primary" :loading="saving" @click="save">保存交互设置</el-button>
+                        <span class="form-tip">保存后立即对全站访客生效</span>
+                    </el-form-item>
+                </el-form>
+            </div>
+
+            <div class="panel">
                 <div class="panel-title">额度与计费</div>
                 <el-form label-width="130px">
                     <el-form-item label="新用户赠送额度">
@@ -7996,6 +8053,8 @@
                 quota_per_usd: 500000,
                 pricing_mode: 'USER',
                 allow_user_create_token: true,
+                virtual_keyboard_enabled: false,
+                gesture_enabled: true,
                 email_verification_required: false,
                 oauth_github_client_id: '',
                 oauth_github_client_secret: '',
@@ -8106,6 +8165,8 @@
                     form.quota_per_usd = Number(settings.quota_per_usd || data.quota_per_usd || 500000);
                     form.pricing_mode = ['CNY', 'USD', 'USER'].includes(settings.pricing_mode) ? settings.pricing_mode : 'USER';
                     form.allow_user_create_token = String(settings.allow_user_create_token) === '1';
+                    form.virtual_keyboard_enabled = String(settings.virtual_keyboard_enabled) === '1';
+                    form.gesture_enabled = String(settings.gesture_enabled || '1') === '1';
                     form.email_verification_required = String(settings.email_verification_required) === '1';
                     form.oauth_github_client_id = settings.oauth_github_client_id || '';
                     form.oauth_github_client_secret = settings.oauth_github_client_secret || '';
@@ -8208,6 +8269,8 @@
                         invite_reward_enabled: form.invite_reward_enabled ? 1 : 0,
                         email_verification_required: form.email_verification_required ? 1 : 0,
                         balance_alert_enabled: form.balance_alert_enabled ? 1 : 0,
+                        virtual_keyboard_enabled: form.virtual_keyboard_enabled ? 1 : 0,
+                        gesture_enabled: form.gesture_enabled ? 1 : 0,
                     });
                     form.mail_username = payload.mail_username;
                     form.mail_from_address = payload.mail_from_address;
@@ -8218,6 +8281,10 @@
                     state.announcement = form.announcement;
                     state.quotaPerUsd = Number(form.quota_per_usd || state.quotaPerUsd);
                     applyPricingMode(form.pricing_mode);
+                    state.siteInteraction.keyboard = !!form.virtual_keyboard_enabled;
+                    state.siteInteraction.gesture = !!form.gesture_enabled;
+                    setSiteInteraction('keyboard', form.virtual_keyboard_enabled);
+                    setSiteInteraction('gesture', form.gesture_enabled);
                     ElMessage.success('设置已保存');
                 } catch (e) {
                     ElMessage.error(errMsg(e));
@@ -8391,6 +8458,22 @@
             </div>
 
             <div class="panel" style="max-width: 760px">
+                <div class="panel-title">交互偏好</div>
+                <el-form label-width="110px">
+                    <el-form-item label="屏幕键盘">
+                        <el-switch v-model="keyboardEnabled" @change="saveInteraction('keyboard', $event)" />
+                        <span class="form-tip">站点默认：{{ state.siteInteraction.keyboard ? '开启' : '关闭' }}</span>
+                        <div class="hint">开启后，点击输入框会在页面底部弹出屏幕键盘，适合触屏、展示设备和没有实体键盘的场景。</div>
+                    </el-form-item>
+                    <el-form-item label="手势交互">
+                        <el-switch v-model="gestureEnabled" @change="saveInteraction('gesture', $event)" />
+                        <span class="form-tip">站点默认：{{ state.siteInteraction.gesture ? '开启' : '关闭' }}</span>
+                        <div class="hint">开启后，页面右下角显示 AR 手势按钮；允许摄像头后可用食指移动光标、拇指与食指捏合点击。</div>
+                    </el-form-item>
+                </el-form>
+            </div>
+
+            <div class="panel" style="max-width: 760px">
                 <div class="panel-title">扣费顺序</div>
                 <div class="billing-order-editor">
                     <div
@@ -8436,6 +8519,8 @@
         setup() {
             const saving = ref(false);
             const pwd = reactive({ old_password: '', new_password: '' });
+            const keyboardEnabled = ref(effectiveInteraction('keyboard'));
+            const gestureEnabled = ref(effectiveInteraction('gesture'));
             const billingOrder = ref(billingOrderOf(state.user));
             const billingSteps = computed(() => billingOrderSteps(billingOrder.value));
             const dragIndex = ref(-1);
@@ -8499,7 +8584,23 @@
                 }
             }
 
-            return { ...common(), saving, pwd, inviteCode, billingOrder, billingSteps, dragStart, dragEnd, moveOrder, dropOrder, saveBillingOrder, changePassword };
+            async function saveInteraction(key, value) {
+                const payload = key === 'keyboard'
+                    ? { virtual_keyboard_enabled: value ? 1 : 0 }
+                    : { gesture_enabled: value ? 1 : 0 };
+                try {
+                    const { data } = await api.put('/me/preferences', payload);
+                    if (state.user && data.user) Object.assign(state.user, data.user);
+                    setInteractionPreference(key, !!value);
+                    ElMessage.success('交互偏好已保存');
+                } catch (e) {
+                    if (key === 'keyboard') keyboardEnabled.value = effectiveInteraction('keyboard');
+                    if (key === 'gesture') gestureEnabled.value = effectiveInteraction('gesture');
+                    ElMessage.error(errMsg(e, '交互偏好保存失败'));
+                }
+            }
+
+            return { ...common(), saving, pwd, inviteCode, keyboardEnabled, gestureEnabled, saveInteraction, billingOrder, billingSteps, dragStart, dragEnd, moveOrder, dropOrder, saveBillingOrder, changePassword };
         },
     };
 
@@ -9034,6 +9135,9 @@ export ANTHROPIC_AUTH_TOKEN=sk-你的令牌</pre>
                 state.announcementUnread = Number(data.announcement_unread || 0);
                 state.pendingInvoices = Number(data.pending_invoices || 0);
                 state.subscription = data.subscription || null;
+                if (data.site_interaction) {
+                    Object.assign(state.siteInteraction, interactionPayload(data.site_interaction));
+                }
                 guard();
             }
 
@@ -9047,6 +9151,9 @@ export ANTHROPIC_AUTH_TOKEN=sk-你的令牌</pre>
                     state.usdCnyRate = Number(data.usd_cny_rate || state.usdCnyRate || 7.2);
                     applyPricingMode(data.pricing_mode || 'USER');
                     state.oauthProviders = data.oauth_providers || { github: false, google: false };
+                    if (data.interaction) {
+                        Object.assign(state.siteInteraction, interactionPayload(data.interaction));
+                    }
                 } catch (e) {
                     /* 后端未就绪时仍展示登录页 */
                 }

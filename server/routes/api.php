@@ -54,6 +54,7 @@ Route::middleware('api.auth')->group(function () {
     Route::post('logout', [AuthController::class, 'logout']);
     Route::post('password', [AuthController::class, 'changePassword']);
     Route::put('me/billing-priority', [AuthController::class, 'updateBillingPriority']);
+    Route::put('me/preferences', [AuthController::class, 'updatePreferences']);
     Route::post('auth/email/resend', [AuthController::class, 'resendVerification'])->middleware('throttle:3,1');
 
     Route::get('dashboard', [DashboardController::class, 'user']);

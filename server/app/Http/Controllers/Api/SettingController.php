@@ -19,6 +19,8 @@ class SettingController extends Controller
         'default_quota' => '500000',
         'announcement' => '',
         'allow_user_create_token' => '1',
+        'virtual_keyboard_enabled' => '0',
+        'gesture_enabled' => '1',
         'quota_per_usd' => '500000',
         'pricing_mode' => 'USER',
         'invite_reward_enabled' => '0',
@@ -52,6 +54,10 @@ class SettingController extends Controller
             'quota_per_usd' => Setting::quotaPerUsd(),
             'usd_cny_rate' => (float) Setting::get('payment_usd_rate', 7.2),
             'pricing_mode' => (string) Setting::get('pricing_mode', 'USER'),
+            'interaction' => [
+                'virtual_keyboard_enabled' => (string) Setting::get('virtual_keyboard_enabled', '0') === '1',
+                'gesture_enabled' => (string) Setting::get('gesture_enabled', '1') === '1',
+            ],
             'invite_reward' => [
                 'enabled' => (string) Setting::get('invite_reward_enabled', '0') === '1',
                 'unit' => \App\Services\InviteService::rewardUnit(),
@@ -96,6 +102,8 @@ class SettingController extends Controller
             'pricing_mode' => ['nullable', 'in:CNY,USD,USER'],
             'announcement' => ['nullable', 'string', 'max:2000'],
             'allow_user_create_token' => ['nullable'],
+            'virtual_keyboard_enabled' => ['nullable'],
+            'gesture_enabled' => ['nullable'],
             'invite_reward_enabled' => ['nullable'],
             'invite_reward_unit' => ['nullable', 'in:quota,CNY,USD'],
             'invite_reward_inviter' => ['nullable', 'numeric', 'min:0'],
@@ -144,7 +152,7 @@ class SettingController extends Controller
                 $value = 'enc:'.Crypt::encryptString((string) $value);
             }
 
-            if (in_array($key, ['registration_enabled', 'allow_user_create_token', 'email_verification_required', 'balance_alert_enabled', 'invite_reward_enabled'], true)) {
+            if (in_array($key, ['registration_enabled', 'allow_user_create_token', 'email_verification_required', 'balance_alert_enabled', 'invite_reward_enabled', 'virtual_keyboard_enabled', 'gesture_enabled'], true)) {
                 $value = filter_var($value, FILTER_VALIDATE_BOOLEAN) ? '1' : '0';
             }
 
