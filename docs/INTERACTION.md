@@ -53,8 +53,9 @@
    - `wasm/vision_wasm_module_internal.wasm`
    - `gesture_recognizer.task`
    - `LICENSE`
-3. 每版站点新增约 38 MB 静态资源，主要是两个 WASM 变体和手势模型。不要把这批文件放进 CDN 的自动压缩或改写流程之外的处理链；需要保证 `.wasm` 以 `application/wasm` 返回。
-4. 执行数据库迁移：
+3. 每版站点新增约 38 MB 静态资源，主要是两个 WASM 变体和手势模型。页面优先从 jsDelivr 加载 `wasm/` 和 `gesture_recognizer.task`，失败会自动回退到本站 `public/vendor/mediapipe/`，因此本站目录必须保留作为兜底。CDN 地址固定在 `interaction.js` 的 `cdnBase`，升级模型时同步更新。
+4. 必须保证 `.js` 返回 `application/javascript`、`.wasm` 返回 `application/wasm`。部分 nginx 默认把 `.mjs` 当成 `application/octet-stream`，会导致 `import()` 直接失败，所以模块入口统一使用 `vision_bundle.js`，不要改回 `.mjs`。
+5. 执行数据库迁移：
 
 ```bash
 php artisan migrate --force
@@ -66,7 +67,6 @@ php artisan migrate --force
 php -d extension=pdo_sqlite artisan migrate --force
 ```
 
-5. 不需要配置 Google CDN，模型、WASM 和 JS 均从本站加载。
 
 ## 浏览器支持
 
