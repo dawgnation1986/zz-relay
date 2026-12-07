@@ -375,6 +375,13 @@
         };
     }
 
+    function interactionSpeed(value, fallback = 6) {
+        if (value === null || value === undefined || value === '') return fallback;
+        const speed = Number(value);
+        if (!Number.isFinite(speed)) return fallback;
+        return Math.min(10, Math.max(1, Math.round(speed)));
+    }
+
     function effectiveInteraction(key) {
         const field = key === 'keyboard' ? 'virtual_keyboard_enabled' : 'gesture_enabled';
         const own = state.user ? state.user[field] : null;
@@ -8468,7 +8475,14 @@
                     <el-form-item label="手势交互">
                         <el-switch v-model="gestureEnabled" @change="saveInteraction('gesture', $event)" />
                         <span class="form-tip">站点默认：{{ state.siteInteraction.gesture ? '开启' : '关闭' }}</span>
-                        <div class="hint">开启后，页面右下角显示 AR 手势按钮；允许摄像头后可用食指移动光标、拇指与食指捏合点击。</div>
+                        <div class="hint">开启后，页面右下角显示 AR 手势开关；允许摄像头后可用食指移动光标、拇指与食指捏合点击。</div>
+                    </el-form-item>
+                    <el-form-item label="光标速度">
+                        <div class="interaction-speed-field">
+                            <el-slider v-model="cursorSpeed" :min="1" :max="10" :step="1" show-stops @change="saveInteraction('speed', $event)" />
+                            <span class="form-tip">{{ cursorSpeed }} / 10</span>
+                        </div>
+                        <div class="hint">1 最慢，10 最快；也可以在手势面板里随时调整，登录状态下会自动保存。</div>
                     </el-form-item>
                 </el-form>
             </div>
@@ -8521,6 +8535,7 @@
             const pwd = reactive({ old_password: '', new_password: '' });
             const keyboardEnabled = ref(effectiveInteraction('keyboard'));
             const gestureEnabled = ref(effectiveInteraction('gesture'));
+            const cursorSpeed = ref(state.user ? interactionSpeed(state.user.gesture_cursor_speed) : 6);
             const billingOrder = ref(billingOrderOf(state.user));
             const billingSteps = computed(() => billingOrderSteps(billingOrder.value));
             const dragIndex = ref(-1);
@@ -8585,22 +8600,29 @@
             }
 
             async function saveInteraction(key, value) {
-                const payload = key === 'keyboard'
-                    ? { virtual_keyboard_enabled: value ? 1 : 0 }
-                    : { gesture_enabled: value ? 1 : 0 };
+                let payload;
+                if (key === 'keyboard') {
+                    payload = { virtual_keyboard_enabled: value ? 1 : 0 };
+                } else if (key === 'gesture') {
+                    payload = { gesture_enabled: value ? 1 : 0 };
+                } else {
+                    cursorSpeed.value = interactionSpeed(value);
+                    payload = { gesture_cursor_speed: cursorSpeed.value };
+                }
                 try {
                     const { data } = await api.put('/me/preferences', payload);
                     if (state.user && data.user) Object.assign(state.user, data.user);
-                    setInteractionPreference(key, !!value);
+                    setInteractionPreference(key, key === 'speed' ? cursorSpeed.value : !!value);
                     ElMessage.success('交互偏好已保存');
                 } catch (e) {
                     if (key === 'keyboard') keyboardEnabled.value = effectiveInteraction('keyboard');
                     if (key === 'gesture') gestureEnabled.value = effectiveInteraction('gesture');
+                    if (key === 'speed') cursorSpeed.value = state.user ? interactionSpeed(state.user.gesture_cursor_speed) : 6;
                     ElMessage.error(errMsg(e, '交互偏好保存失败'));
                 }
             }
 
-            return { ...common(), saving, pwd, inviteCode, keyboardEnabled, gestureEnabled, saveInteraction, billingOrder, billingSteps, dragStart, dragEnd, moveOrder, dropOrder, saveBillingOrder, changePassword };
+            return { ...common(), saving, pwd, inviteCode, keyboardEnabled, gestureEnabled, cursorSpeed, saveInteraction, billingOrder, billingSteps, dragStart, dragEnd, moveOrder, dropOrder, saveBillingOrder, changePassword };
         },
     };
 

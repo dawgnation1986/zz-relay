@@ -3,10 +3,11 @@
 
     const API = '/api';
     const CACHE_KEY = 'zz_interaction_defaults_v1';
+    const DEFAULT_SPEED = 6;
 
     const state = {
         defaults: { keyboard: false, gesture: true },
-        user: { keyboard: null, gesture: null },
+        user: { keyboard: null, gesture: null, speed: null },
         ready: false,
     };
 
@@ -14,6 +15,16 @@
         if (value === true || value === 1 || value === '1') return true;
         if (value === false || value === 0 || value === '0') return false;
         return null;
+    }
+
+    function clampSpeed(value) {
+        const speed = Math.round(Number(value));
+        if (!Number.isFinite(speed)) return DEFAULT_SPEED;
+        return Math.min(10, Math.max(1, speed));
+    }
+
+    function effectiveSpeed() {
+        return state.user.speed === null ? DEFAULT_SPEED : clampSpeed(state.user.speed);
     }
 
     function effective(key) {
@@ -48,12 +59,15 @@
     }
 
     function apply() {
-        keyboard.setEnabled(effective('keyboard'));
+        const keyboardOn = gesture.keyboardSession === null ? effective('keyboard') : gesture.keyboardSession;
+        keyboard.setEnabled(keyboardOn);
+        gesture.setCursorSpeed(effectiveSpeed());
         gesture.setEnabled(effective('gesture'));
         document.dispatchEvent(new CustomEvent('zz:interaction-changed', {
             detail: {
-                keyboard: effective('keyboard'),
+                keyboard: keyboardOn,
                 gesture: effective('gesture'),
+                speed: effectiveSpeed(),
             },
         }));
     }
@@ -71,7 +85,11 @@
 
         setEnabled(value) {
             this.enabled = !!value;
-            if (!this.enabled) this.close();
+            if (!this.enabled) {
+                this.close();
+                return;
+            }
+            if (this.isEditable(document.activeElement)) this.open(document.activeElement);
         }
 
         mount() {
@@ -350,15 +368,6 @@
         }
     }
 
-    const HAND_CONNECTIONS = [
-        [0, 1], [1, 2], [2, 3], [3, 4],
-        [0, 5], [5, 6], [6, 7], [7, 8],
-        [5, 9], [9, 10], [10, 11], [11, 12],
-        [9, 13], [13, 14], [14, 15], [15, 16],
-        [13, 17], [17, 18], [18, 19], [19, 20],
-        [0, 17],
-    ];
-
     const GESTURE_LABELS = {
         None: '未识别',
         Closed_Fist: '握拳',
@@ -375,6 +384,7 @@
             this.enabled = false;
             this.active = false;
             this.loading = false;
+            this.session = 0;
             this.launcher = null;
             this.layer = null;
             this.panel = null;
@@ -390,12 +400,46 @@
             this.lastVideoTime = -1;
             this.smoothX = window.innerWidth / 2;
             this.smoothY = window.innerHeight / 2;
+            this.cursorSpeed = DEFAULT_SPEED;
+            this.follow = this.followFor(DEFAULT_SPEED);
             this.pinching = false;
             this.pinchFrames = 0;
             this.paused = false;
             this.lastClick = 0;
             this.lastScroll = 0;
             this.currentGesture = '';
+            this.keyboardToggle = null;
+            this.speedInput = null;
+            this.speedOutput = null;
+            this.keyboardSession = null;
+            this.keyboardWasEnabled = null;
+        }
+
+        followFor(speed) {
+            return 0.12 + ((clampSpeed(speed) - 1) / 9) * 0.68;
+        }
+
+        setCursorSpeed(value) {
+            this.cursorSpeed = clampSpeed(value);
+            this.follow = this.followFor(this.cursorSpeed);
+            if (this.speedInput) this.speedInput.value = String(this.cursorSpeed);
+            if (this.speedOutput) this.speedOutput.textContent = String(this.cursorSpeed);
+        }
+
+        syncKeyboardToggle() {
+            if (!this.keyboardToggle) return;
+            const on = this.keyboardSession === true;
+            this.keyboardToggle.classList.toggle('is-active', on);
+            this.keyboardToggle.setAttribute('aria-checked', on ? 'true' : 'false');
+        }
+
+        restoreKeyboard() {
+            if (this.keyboardSession === null) return;
+            const previous = this.keyboardWasEnabled === true;
+            this.keyboardSession = null;
+            this.keyboardWasEnabled = null;
+            keyboard.setEnabled(previous);
+            this.syncKeyboardToggle();
         }
 
         setEnabled(value) {
@@ -416,7 +460,9 @@
             const button = document.createElement('button');
             button.type = 'button';
             button.className = 'zz-gesture-launcher';
-            button.setAttribute('aria-label', '打开 AR 手势交互');
+            button.setAttribute('role', 'switch');
+            button.setAttribute('aria-checked', 'false');
+            button.setAttribute('aria-label', '开启 AR 手势交互');
             button.innerHTML = [
                 '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">',
                 '<path d="M8 11V5.5a1.5 1.5 0 0 1 3 0V11"/>',
@@ -424,11 +470,24 @@
                 '<path d="M14 10V6.5a1.5 1.5 0 0 1 3 0V12"/>',
                 '<path d="M17 11V9a1.5 1.5 0 0 1 3 0v5.5a6.5 6.5 0 0 1-6.5 6.5H12a6 6 0 0 1-4.24-1.76L4 15.5a1.7 1.7 0 0 1 2.4-2.4L8 14.7"/>',
                 '</svg>',
-                '<span>AR 手势</span>',
+                '<span class="zz-gesture-launcher-label">AR 手势</span>',
+                '<span class="zz-gesture-switch" aria-hidden="true"></span>',
             ].join('');
-            button.addEventListener('click', () => this.start());
+            button.addEventListener('click', () => {
+                if (this.active || this.loading) this.stop();
+                else this.start();
+            });
             document.body.appendChild(button);
             this.launcher = button;
+            this.setLauncherState(false);
+        }
+
+        setLauncherState(active) {
+            if (!this.launcher) return;
+            const on = !!active;
+            this.launcher.classList.toggle('is-active', on);
+            this.launcher.setAttribute('aria-checked', on ? 'true' : 'false');
+            this.launcher.setAttribute('aria-label', on ? '关闭 AR 手势交互' : '开启 AR 手势交互');
         }
 
         ensureLayer() {
@@ -448,6 +507,17 @@
                 '<div class="zz-gesture-video-empty">正在准备摄像头...</div>',
                 '</div>',
                 '<div class="zz-gesture-status"><strong>正在启动</strong><span>首次开启需要允许摄像头权限。</span></div>',
+                '<div class="zz-gesture-controls">',
+                '<div class="zz-gesture-control">',
+                '<span>屏幕键盘</span>',
+                '<button type="button" class="zz-gesture-kb-toggle" role="switch" aria-checked="true" aria-label="手势模式下显示屏幕键盘"><span class="zz-gesture-switch" aria-hidden="true"></span></button>',
+                '</div>',
+                '<label class="zz-gesture-control zz-gesture-speed">',
+                '<span>跟随速度</span>',
+                '<input type="range" min="1" max="10" step="1" value="6" aria-label="光标跟随速度">',
+                '<output>6</output>',
+                '</label>',
+                '</div>',
                 '<div class="zz-gesture-tips">食指移动光标，拇指与食指捏合点击；握拳暂停，张开手掌继续；比耶向下滚动。</div>',
                 '</section>',
                 '<div class="zz-gesture-cursor" hidden></div>',
@@ -461,6 +531,24 @@
             this.cursor = layer.querySelector('.zz-gesture-cursor');
             this.status = layer.querySelector('.zz-gesture-status');
             this.empty = layer.querySelector('.zz-gesture-video-empty');
+            this.keyboardToggle = layer.querySelector('.zz-gesture-kb-toggle');
+            this.speedInput = layer.querySelector('.zz-gesture-speed input');
+            this.speedOutput = layer.querySelector('.zz-gesture-speed output');
+            this.setCursorSpeed(this.cursorSpeed);
+            this.keyboardToggle.addEventListener('click', () => {
+                const next = this.keyboardSession !== true;
+                this.keyboardSession = next;
+                keyboard.setEnabled(next);
+                this.syncKeyboardToggle();
+            });
+            this.speedInput.addEventListener('input', () => {
+                const value = this.speedInput.value;
+                this.setCursorSpeed(value);
+                if (window.ZZInteraction) window.ZZInteraction.setPreference('speed', value);
+            });
+            this.speedInput.addEventListener('change', () => {
+                if (window.ZZInteraction) window.ZZInteraction.setPreference('speed', this.speedInput.value, true);
+            });
             layer.querySelector('.zz-gesture-close').addEventListener('click', () => this.stop());
             document.addEventListener('keydown', (event) => {
                 if (event.key === 'Escape' && this.active) this.stop();
@@ -487,6 +575,11 @@
         async start() {
             if (this.active || this.loading) return;
             this.ensureLayer();
+            this.keyboardWasEnabled = keyboard.enabled;
+            this.keyboardSession = true;
+            keyboard.setEnabled(true);
+            this.syncKeyboardToggle();
+            const session = ++this.session;
             this.loading = true;
             this.active = true;
             this.paused = false;
@@ -499,7 +592,7 @@
             this.empty.textContent = '正在请求摄像头权限...';
             this.cursor.hidden = true;
             this.statusCache = '';
-            if (this.launcher) this.launcher.classList.add('is-active');
+            this.setLauncherState(true);
             this.setStatus('正在启动', '首次开启需要允许摄像头权限。');
 
             try {
@@ -521,22 +614,34 @@
                 const timeout = new Promise((resolve, reject) => {
                     setTimeout(() => reject(new Error('摄像头启动超时，请检查权限或设备后重试')), 30000);
                 });
-                this.stream = await Promise.race([streamPromise, timeout]);
-                streamPromise.then((stream) => {
-                    if (this.stream !== stream) stream.getTracks().forEach((track) => track.stop());
+                const stream = await Promise.race([streamPromise, timeout]);
+                if (!this.active || session !== this.session) {
+                    stream.getTracks().forEach((track) => track.stop());
+                    return;
+                }
+                this.stream = stream;
+                streamPromise.then((lateStream) => {
+                    if (this.stream !== lateStream) lateStream.getTracks().forEach((track) => track.stop());
                 }).catch(() => {});
                 this.video.srcObject = this.stream;
                 await this.video.play();
+                if (!this.active || session !== this.session) {
+                    this.stopStream();
+                    return;
+                }
                 this.empty.hidden = true;
                 this.setStatus('摄像头已就绪', '正在加载本地手势模型，首次会稍慢。');
                 await this.loadRecognizer();
+                if (!this.active || session !== this.session) {
+                    return;
+                }
 
                 this.setStatus('模型已就绪', '把手掌放进画面，食指移动光标，捏合点击。');
                 this.loop();
             } catch (error) {
-                this.fail(error);
+                if (session === this.session) this.fail(error);
             } finally {
-                this.loading = false;
+                if (session === this.session) this.loading = false;
             }
         }
 
@@ -595,8 +700,8 @@
             const indexTip = landmarks[8];
             const targetX = (1 - indexTip.x) * window.innerWidth;
             const targetY = indexTip.y * window.innerHeight;
-            this.smoothX += (targetX - this.smoothX) * 0.38;
-            this.smoothY += (targetY - this.smoothY) * 0.38;
+            this.smoothX += (targetX - this.smoothX) * this.follow;
+            this.smoothY += (targetY - this.smoothY) * this.follow;
             this.cursor.hidden = false;
             this.cursor.style.transform = 'translate3d(' + Math.round(this.smoothX) + 'px,' + Math.round(this.smoothY) + 'px,0)';
             this.cursor.classList.toggle('is-paused', this.paused);
@@ -657,23 +762,23 @@
             context.clearRect(0, 0, width, height);
             if (!landmarks) return;
 
-            context.lineWidth = Math.max(2, width / 220);
-            context.strokeStyle = 'rgba(56, 189, 248, 0.92)';
-            context.fillStyle = 'rgba(250, 204, 21, 0.98)';
-            for (const pair of HAND_CONNECTIONS) {
-                const a = landmarks[pair[0]];
-                const b = landmarks[pair[1]];
-                if (!a || !b) continue;
+            const baseRadius = Math.max(3, width / 180);
+            landmarks.forEach((point, index) => {
+                const isIndexTip = index === 8;
+                const isThumbTip = index === 4;
+                const tip = isIndexTip || isThumbTip;
                 context.beginPath();
-                context.moveTo(a.x * width, a.y * height);
-                context.lineTo(b.x * width, b.y * height);
-                context.stroke();
-            }
-            for (const point of landmarks) {
-                context.beginPath();
-                context.arc(point.x * width, point.y * height, Math.max(3, width / 180), 0, Math.PI * 2);
+                context.fillStyle = isIndexTip
+                    ? 'rgba(37, 99, 235, 0.98)'
+                    : isThumbTip
+                        ? 'rgba(250, 204, 21, 0.98)'
+                        : 'rgba(56, 189, 248, 0.9)';
+                context.shadowColor = isIndexTip ? 'rgba(37, 99, 235, 0.55)' : 'transparent';
+                context.shadowBlur = tip ? baseRadius * 3 : 0;
+                context.arc(point.x * width, point.y * height, tip ? baseRadius * 1.8 : baseRadius, 0, Math.PI * 2);
                 context.fill();
-            }
+            });
+            context.shadowBlur = 0;
         }
 
         clickAt(x, y) {
@@ -698,6 +803,8 @@
             this.setStatus('启动失败', message);
             this.stopStream();
             this.cursor.hidden = true;
+            this.setLauncherState(false);
+            this.restoreKeyboard();
         }
 
         errorMessage(error) {
@@ -719,6 +826,7 @@
         }
 
         stop() {
+            this.session += 1;
             this.active = false;
             this.loading = false;
             if (this.frame) {
@@ -736,7 +844,8 @@
             }
             if (this.layer) this.layer.hidden = true;
             if (this.cursor) this.cursor.hidden = true;
-            if (this.launcher) this.launcher.classList.remove('is-active');
+            this.setLauncherState(false);
+            this.restoreKeyboard();
         }
     }
 
@@ -787,8 +896,12 @@
             const user = data && data.user ? data.user : {};
             const ownKeyboard = asPreference(user.virtual_keyboard_enabled);
             const ownGesture = asPreference(user.gesture_enabled);
+            const ownSpeed = user.gesture_cursor_speed;
             state.user.keyboard = ownKeyboard;
             state.user.gesture = ownGesture;
+            state.user.speed = ownSpeed === null || ownSpeed === undefined || ownSpeed === ''
+                ? null
+                : clampSpeed(ownSpeed);
 
             const site = data && data.site_interaction ? data.site_interaction : null;
             if (site) {
@@ -805,10 +918,41 @@
         }
     }
 
-    function setPreference(key, value) {
+    function setPreference(key, value, persist) {
+        if (key === 'speed') {
+            state.user.speed = clampSpeed(value);
+            apply();
+            if (persist) persistPreference('gesture_cursor_speed', state.user.speed);
+            return;
+        }
         if (key !== 'keyboard' && key !== 'gesture') return;
         state.user[key] = !!value;
         apply();
+        if (persist) persistPreference(key === 'keyboard' ? 'virtual_keyboard_enabled' : 'gesture_enabled', value ? 1 : 0);
+    }
+
+    async function persistPreference(field, value) {
+        let token = '';
+        try {
+            token = localStorage.getItem('zz_token') || '';
+        } catch (error) {
+            token = '';
+        }
+        if (!token) return;
+        try {
+            await fetch(API + '/me/preferences', {
+                method: 'PUT',
+                headers: {
+                    Accept: 'application/json',
+                    'Content-Type': 'application/json',
+                    Authorization: 'Bearer ' + token,
+                },
+                credentials: 'same-origin',
+                body: JSON.stringify({ [field]: value }),
+            });
+        } catch (error) {
+            /* 设置已在本机生效，网络恢复后可在个人中心重新保存 */
+        }
     }
 
     function setSiteDefault(key, value) {
@@ -826,8 +970,9 @@
         closeGesture: () => gesture.stop(),
         openKeyboard: () => keyboard.open(document.activeElement),
         getState: () => ({
-            keyboard: effective('keyboard'),
+            keyboard: gesture.keyboardSession === null ? effective('keyboard') : gesture.keyboardSession,
             gesture: effective('gesture'),
+            speed: effectiveSpeed(),
             site: { ...state.defaults },
             user: { ...state.user },
         }),

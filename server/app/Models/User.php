@@ -13,7 +13,7 @@ class User extends Authenticatable
     protected $fillable = [
         'username', 'email', 'password', 'role', 'group', 'quota', 'points', 'used_quota', 'points_used',
         'billing_priority', 'billing_order', 'token_used', 'status',
-        'virtual_keyboard_enabled', 'gesture_enabled',
+        'virtual_keyboard_enabled', 'gesture_enabled', 'gesture_cursor_speed',
         'invite_code', 'invited_by', 'last_login_at', 'last_login_ip',
         'email_verified_at', 'email_verification_token', 'password_reset_token', 'password_reset_expires_at',
     ];
@@ -32,6 +32,7 @@ class User extends Authenticatable
             'status' => 'boolean',
             'virtual_keyboard_enabled' => 'boolean',
             'gesture_enabled' => 'boolean',
+            'gesture_cursor_speed' => 'integer',
             'last_login_at' => 'datetime',
             'email_verified_at' => 'datetime',
             'password_reset_expires_at' => 'datetime',
@@ -148,6 +149,7 @@ class User extends Authenticatable
             'billing_order' => $this->billingOrder(),
             'virtual_keyboard_enabled' => $this->virtual_keyboard_enabled === null ? null : (bool) $this->virtual_keyboard_enabled,
             'gesture_enabled' => $this->gesture_enabled === null ? null : (bool) $this->gesture_enabled,
+            'gesture_cursor_speed' => $this->gesture_cursor_speed === null ? null : (int) $this->gesture_cursor_speed,
             'status' => $this->status,
             'invite_code' => $this->invite_code,
             'last_login_at' => $this->last_login_at?->toDateTimeString(),
