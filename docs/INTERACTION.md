@@ -46,7 +46,7 @@
 
 1. 摄像头只能在 HTTPS 或 `localhost` 下使用。
 2. 必须随站点部署 `public/vendor/mediapipe/`，包含：
-   - `vision_bundle.mjs`
+   - `vision_bundle.js`
    - `wasm/vision_wasm_internal.js`
    - `wasm/vision_wasm_internal.wasm`
    - `wasm/vision_wasm_module_internal.js`

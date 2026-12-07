@@ -680,7 +680,7 @@
         async loadRecognizer() {
             if (this.recognizer) return this.recognizer;
             this.setStatus('正在加载模型', '本地加载手势模型，约 24 MB，首次会稍慢。');
-            const vision = await import('/vendor/mediapipe/vision_bundle.mjs');
+            const vision = await import('/vendor/mediapipe/vision_bundle.js');
             const fileset = await vision.FilesetResolver.forVisionTasks('/vendor/mediapipe/wasm');
             const options = {
                 baseOptions: {
