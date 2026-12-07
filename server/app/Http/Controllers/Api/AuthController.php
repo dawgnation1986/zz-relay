@@ -59,6 +59,7 @@ class AuthController extends Controller
             'quota_per_usd' => Setting::quotaPerUsd(),
             'quota_per_cny' => max(1, (int) Setting::get('payment_quota_per_cny', 70000)),
             'pricing_mode' => (string) Setting::get('pricing_mode', 'USER'),
+            'site_interaction' => $this->siteInteraction(),
         ]);
     }
 
@@ -133,6 +134,7 @@ class AuthController extends Controller
             'quota_per_usd' => Setting::quotaPerUsd(),
             'quota_per_cny' => max(1, (int) Setting::get('payment_quota_per_cny', 70000)),
             'pricing_mode' => (string) Setting::get('pricing_mode', 'USER'),
+            'site_interaction' => $this->siteInteraction(),
         ], 201);
     }
 
@@ -157,6 +159,7 @@ class AuthController extends Controller
             'announcement' => Setting::get('announcement', ''),
             'announcement_unread' => $announcementUnread,
             'pending_invoices' => $pendingInvoices,
+            'site_interaction' => $this->siteInteraction(),
             'subscription' => app(SubscriptionService::class)->summary($user),
             'wallet' => [
                 'balance' => (int) $user->quota,
@@ -222,6 +225,46 @@ class AuthController extends Controller
             'message' => '扣费顺序已更新',
             'user' => $user->fresh()->toPublicArray(),
         ]);
+    }
+
+    public function updatePreferences(Request $request): JsonResponse
+    {
+        $data = $request->validate([
+            'virtual_keyboard_enabled' => ['sometimes', 'boolean'],
+            'gesture_enabled' => ['sometimes', 'boolean'],
+        ]);
+
+        $user = $request->attributes->get('auth_user');
+        $updates = [];
+
+        if ($request->has('virtual_keyboard_enabled')) {
+            $updates['virtual_keyboard_enabled'] = $request->boolean('virtual_keyboard_enabled');
+        }
+        if ($request->has('gesture_enabled')) {
+            $updates['gesture_enabled'] = $request->boolean('gesture_enabled');
+        }
+
+        if (! $updates) {
+            return response()->json(['message' => '请提交要修改的交互偏好'], 422);
+        }
+
+        $user->forceFill($updates)->save();
+
+        return response()->json([
+            'message' => '交互偏好已更新',
+            'user' => $user->fresh()->toPublicArray(),
+        ]);
+    }
+
+    /**
+     * @return array<string, bool>
+     */
+    private function siteInteraction(): array
+    {
+        return [
+            'virtual_keyboard_enabled' => (string) Setting::get('virtual_keyboard_enabled', '0') === '1',
+            'gesture_enabled' => (string) Setting::get('gesture_enabled', '1') === '1',
+        ];
     }
 
     /**

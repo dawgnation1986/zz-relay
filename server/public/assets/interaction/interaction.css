@@ -1,0 +1,382 @@
+:root {
+    --zz-kb-height: 0px;
+    --zz-interaction-ink: #0f172a;
+    --zz-interaction-muted: #64748b;
+    --zz-interaction-line: #dbe4f0;
+    --zz-interaction-accent: #2563eb;
+    --zz-interaction-accent-soft: #e8efff;
+    --zz-interaction-panel: rgba(255, 255, 255, 0.98);
+}
+
+body.zz-keyboard-open {
+    scroll-padding-bottom: 380px;
+}
+
+.zz-gesture-launcher {
+    position: fixed;
+    right: 20px;
+    bottom: calc(var(--zz-kb-height, 0px) + 18px);
+    z-index: 3600;
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 46px;
+    padding: 0 16px;
+    border: 1px solid rgba(148, 163, 184, 0.32);
+    border-radius: 999px;
+    background: linear-gradient(135deg, #0f172a 0%, #1e3a8a 100%);
+    color: #ffffff;
+    font: 600 14px/1 -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif;
+    letter-spacing: 0.02em;
+    box-shadow: 0 14px 34px rgba(15, 23, 42, 0.24);
+    cursor: pointer;
+    transition: bottom 0.2s ease, transform 0.2s ease, box-shadow 0.2s ease;
+}
+
+.zz-gesture-launcher:hover {
+    transform: translateY(-2px);
+    box-shadow: 0 18px 40px rgba(15, 23, 42, 0.3);
+}
+
+.zz-gesture-launcher:focus-visible {
+    outline: 3px solid #93c5fd;
+    outline-offset: 3px;
+}
+
+.zz-gesture-launcher svg {
+    width: 19px;
+    height: 19px;
+    flex: none;
+}
+
+.zz-gesture-layer {
+    position: fixed;
+    inset: 0;
+    z-index: 3500;
+    pointer-events: none;
+}
+
+.zz-gesture-panel {
+    position: fixed;
+    right: 20px;
+    bottom: calc(var(--zz-kb-height, 0px) + 78px);
+    width: 336px;
+    max-width: calc(100vw - 24px);
+    overflow: hidden;
+    border: 1px solid rgba(148, 163, 184, 0.28);
+    border-radius: 18px;
+    background: var(--zz-interaction-panel);
+    color: var(--zz-interaction-ink);
+    box-shadow: 0 24px 60px rgba(15, 23, 42, 0.26);
+    pointer-events: none;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif;
+}
+
+.zz-gesture-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 12px 14px;
+    border-bottom: 1px solid var(--zz-interaction-line);
+}
+
+.zz-gesture-title {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 13px;
+    font-weight: 700;
+}
+
+.zz-gesture-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: #22c55e;
+    box-shadow: 0 0 0 4px rgba(34, 197, 94, 0.12);
+}
+
+.zz-gesture-panel.is-error .zz-gesture-dot {
+    background: #ef4444;
+    box-shadow: 0 0 0 4px rgba(239, 68, 68, 0.12);
+}
+
+.zz-gesture-close {
+    pointer-events: auto;
+    min-height: 30px;
+    padding: 0 10px;
+    border: 1px solid var(--zz-interaction-line);
+    border-radius: 8px;
+    background: #ffffff;
+    color: var(--zz-interaction-muted);
+    font: 600 12px/1 inherit;
+    cursor: pointer;
+}
+
+.zz-gesture-close:hover {
+    color: var(--zz-interaction-ink);
+    border-color: #b8c6d9;
+}
+
+.zz-gesture-video {
+    position: relative;
+    aspect-ratio: 4 / 3;
+    overflow: hidden;
+    background: #0b1220;
+}
+
+.zz-gesture-video video,
+.zz-gesture-video canvas {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    transform: scaleX(-1);
+}
+
+.zz-gesture-video canvas {
+    pointer-events: none;
+}
+
+.zz-gesture-video-empty {
+    position: absolute;
+    inset: 0;
+    display: grid;
+    place-items: center;
+    padding: 20px;
+    color: #cbd5e1;
+    font-size: 12px;
+    line-height: 1.7;
+    text-align: center;
+}
+
+.zz-gesture-video-empty[hidden] {
+    display: none;
+}
+
+.zz-gesture-status {
+    padding: 10px 14px;
+    border-top: 1px solid var(--zz-interaction-line);
+    color: var(--zz-interaction-muted);
+    font-size: 12px;
+    line-height: 1.6;
+}
+
+.zz-gesture-status strong {
+    display: block;
+    color: var(--zz-interaction-ink);
+}
+
+.zz-gesture-tips {
+    padding: 0 14px 12px;
+    color: var(--zz-interaction-muted);
+    font-size: 11px;
+    line-height: 1.7;
+}
+
+.zz-gesture-cursor {
+    position: fixed;
+    left: 0;
+    top: 0;
+    z-index: 4800;
+    width: 34px;
+    height: 34px;
+    margin: -17px 0 0 -17px;
+    border: 2px solid #38bdf8;
+    border-radius: 50%;
+    background: rgba(56, 189, 248, 0.12);
+    box-shadow: 0 0 0 6px rgba(56, 189, 248, 0.12), 0 8px 24px rgba(14, 165, 233, 0.3);
+    pointer-events: none;
+    transition: opacity 0.15s ease;
+    will-change: transform;
+}
+
+.zz-gesture-cursor::after {
+    content: "";
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    width: 6px;
+    height: 6px;
+    margin: -3px 0 0 -3px;
+    border-radius: 50%;
+    background: #0ea5e9;
+    transition: transform 0.12s ease;
+}
+
+.zz-gesture-cursor.is-clicking::after {
+    transform: scale(2.4);
+}
+
+.zz-gesture-cursor.is-paused {
+    opacity: 0.28;
+}
+
+.zz-keyboard {
+    position: fixed;
+    left: 50%;
+    bottom: 12px;
+    z-index: 4000;
+    width: min(880px, calc(100vw - 20px));
+    padding: 10px;
+    border: 1px solid rgba(148, 163, 184, 0.32);
+    border-radius: 18px;
+    background: rgba(255, 255, 255, 0.99);
+    color: var(--zz-interaction-ink);
+    box-shadow: 0 24px 70px rgba(15, 23, 42, 0.28);
+    transform: translateX(-50%);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif;
+}
+
+.zz-kb-head {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 2px 4px 9px;
+}
+
+.zz-kb-title {
+    font-size: 12px;
+    font-weight: 700;
+}
+
+.zz-kb-target {
+    min-width: 0;
+    overflow: hidden;
+    color: var(--zz-interaction-muted);
+    font-size: 11px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.zz-kb-head-spacer {
+    flex: 1;
+}
+
+.zz-kb-close {
+    min-height: 28px;
+    padding: 0 10px;
+    border: 1px solid var(--zz-interaction-line);
+    border-radius: 8px;
+    background: #ffffff;
+    color: var(--zz-interaction-muted);
+    font: 600 12px/1 inherit;
+    cursor: pointer;
+}
+
+.zz-kb-row {
+    display: flex;
+    gap: 6px;
+    margin-top: 6px;
+}
+
+.zz-kb-key {
+    flex: 1 1 0;
+    min-width: 0;
+    height: 46px;
+    padding: 0 2px;
+    border: 1px solid #d9e2ef;
+    border-radius: 10px;
+    background: #f8fafc;
+    color: #1e293b;
+    font: 600 15px/1 -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif;
+    cursor: pointer;
+    user-select: none;
+    transition: background 0.1s ease, transform 0.1s ease;
+}
+
+.zz-kb-key:hover {
+    background: #eef4ff;
+}
+
+.zz-kb-key:active,
+.zz-kb-key.is-active {
+    background: var(--zz-interaction-accent);
+    color: #ffffff;
+    transform: translateY(1px);
+}
+
+.zz-kb-key:focus-visible {
+    outline: 3px solid #93c5fd;
+    outline-offset: 1px;
+}
+
+.zz-kb-key.is-action {
+    background: var(--zz-interaction-accent-soft);
+    color: #1d4ed8;
+    font-size: 12px;
+}
+
+.zz-kb-key.is-wide {
+    flex-grow: 1.55;
+}
+
+.zz-kb-key.is-space {
+    flex-grow: 5.2;
+}
+
+.zz-kb-key.is-enter {
+    flex-grow: 1.8;
+    background: #1d4ed8;
+    color: #ffffff;
+    font-size: 12px;
+}
+
+.zz-kb-key.is-enter:hover {
+    background: #1e40af;
+}
+
+.zz-kb-key.is-layer {
+    flex-grow: 1.2;
+    font-size: 12px;
+}
+
+@media (max-width: 620px) {
+    .zz-gesture-launcher {
+        right: 12px;
+        min-height: 42px;
+        padding: 0 12px;
+        font-size: 13px;
+    }
+
+    .zz-gesture-panel {
+        right: 12px;
+        bottom: calc(var(--zz-kb-height, 0px) + 70px);
+        width: min(310px, calc(100vw - 24px));
+    }
+
+    .zz-keyboard {
+        bottom: 8px;
+        width: calc(100vw - 12px);
+        padding: 7px;
+        border-radius: 14px;
+    }
+
+    .zz-kb-row {
+        gap: 4px;
+        margin-top: 4px;
+    }
+
+    .zz-kb-key {
+        height: 40px;
+        border-radius: 8px;
+        font-size: 14px;
+    }
+
+    .zz-kb-key.is-action,
+    .zz-kb-key.is-enter,
+    .zz-kb-key.is-layer {
+        font-size: 10px;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .zz-gesture-launcher,
+    .zz-gesture-cursor,
+    .zz-gesture-cursor::after,
+    .zz-kb-key {
+        transition: none;
+    }
+}
