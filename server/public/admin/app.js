@@ -8474,6 +8474,7 @@
                     </el-form-item>
                     <el-form-item label="手势交互">
                         <el-switch v-model="gestureEnabled" @change="saveInteraction('gesture', $event)" />
+                        <el-button class="interaction-start" size="small" plain :disabled="!gestureEnabled" @click="startGesture">立即开启</el-button>
                         <span class="form-tip">站点默认：{{ state.siteInteraction.gesture ? '开启' : '关闭' }}</span>
                         <div class="hint">开启后，页面右下角显示 AR 手势开关；允许摄像头后可用食指移动光标、拇指与食指捏合点击。</div>
                     </el-form-item>
@@ -8599,7 +8600,18 @@
                 }
             }
 
-            async function saveInteraction(key, value) {
+            function startGesture() {
+                if (window.ZZInteraction) window.ZZInteraction.openGesture();
+            }
+
+            let interactionSaveChain = Promise.resolve();
+
+            function saveInteraction(key, value) {
+                interactionSaveChain = interactionSaveChain.then(() => persistInteraction(key, value)).catch(() => {});
+                return interactionSaveChain;
+            }
+
+            async function persistInteraction(key, value) {
                 let payload;
                 if (key === 'keyboard') {
                     payload = { virtual_keyboard_enabled: value ? 1 : 0 };
@@ -8622,7 +8634,7 @@
                 }
             }
 
-            return { ...common(), saving, pwd, inviteCode, keyboardEnabled, gestureEnabled, cursorSpeed, saveInteraction, billingOrder, billingSteps, dragStart, dragEnd, moveOrder, dropOrder, saveBillingOrder, changePassword };
+            return { ...common(), saving, pwd, inviteCode, keyboardEnabled, gestureEnabled, cursorSpeed, saveInteraction, startGesture, billingOrder, billingSteps, dragStart, dragEnd, moveOrder, dropOrder, saveBillingOrder, changePassword };
         },
     };
 

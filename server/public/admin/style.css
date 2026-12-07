@@ -1816,6 +1816,10 @@ a {
     font-variant-numeric: tabular-nums;
 }
 
+.interaction-start {
+    margin-left: 10px;
+}
+
 .settings-page {
     max-width: 860px;
 }

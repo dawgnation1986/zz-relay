@@ -97,33 +97,51 @@ body.zz-keyboard-open {
     position: fixed;
     right: 20px;
     bottom: calc(var(--zz-kb-height, 0px) + 78px);
-    width: 336px;
+    z-index: 2;
+    width: 300px;
     max-width: calc(100vw - 24px);
     overflow: hidden;
     border: 1px solid rgba(148, 163, 184, 0.28);
-    border-radius: 18px;
+    border-radius: 14px;
     background: var(--zz-interaction-panel);
     color: var(--zz-interaction-ink);
-    box-shadow: 0 24px 60px rgba(15, 23, 42, 0.26);
+    box-shadow: 0 18px 44px rgba(15, 23, 42, 0.2);
     pointer-events: none;
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif;
+    transition: width 0.18s ease;
+}
+
+.zz-gesture-panel.is-collapsed {
+    width: 248px;
 }
 
 .zz-gesture-head {
     display: flex;
     align-items: center;
-    justify-content: space-between;
-    gap: 12px;
-    padding: 12px 14px;
+    gap: 8px;
+    padding: 9px 12px;
     border-bottom: 1px solid var(--zz-interaction-line);
 }
 
 .zz-gesture-title {
     display: flex;
     align-items: center;
-    gap: 8px;
-    font-size: 13px;
+    gap: 7px;
+    flex: none;
+    font-size: 12px;
     font-weight: 700;
+    white-space: nowrap;
+}
+
+.zz-gesture-head-state {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    color: var(--zz-interaction-muted);
+    font-size: 11px;
+    line-height: 1.4;
+    text-overflow: ellipsis;
+    white-space: nowrap;
 }
 
 .zz-gesture-dot {
@@ -143,71 +161,56 @@ body.zz-keyboard-open .zz-gesture-panel {
     display: none;
 }
 
-.zz-gesture-close {
+.zz-gesture-panel.is-collapsed .zz-gesture-panel-body {
+    display: none;
+}
+
+.zz-gesture-collapse {
     pointer-events: auto;
-    min-height: 30px;
-    padding: 0 10px;
+    flex: none;
+    min-height: 26px;
+    padding: 0 9px;
     border: 1px solid var(--zz-interaction-line);
-    border-radius: 8px;
+    border-radius: 7px;
     background: #ffffff;
     color: var(--zz-interaction-muted);
-    font: 600 12px/1 inherit;
+    font: 600 11px/1 inherit;
     cursor: pointer;
 }
 
-.zz-gesture-close:hover {
+.zz-gesture-collapse:hover {
     color: var(--zz-interaction-ink);
     border-color: #b8c6d9;
 }
 
-.zz-gesture-video {
-    position: relative;
-    aspect-ratio: 4 / 3;
-    overflow: hidden;
-    background: #0b1220;
-}
-
-.zz-gesture-video video,
-.zz-gesture-video canvas {
-    position: absolute;
+.zz-gesture-overlay {
+    position: fixed;
     inset: 0;
+    z-index: 1;
     width: 100%;
     height: 100%;
-    object-fit: cover;
-    transform: scaleX(-1);
-}
-
-.zz-gesture-video canvas {
     pointer-events: none;
 }
 
-.zz-gesture-video-empty {
-    position: absolute;
-    inset: 0;
-    display: grid;
-    place-items: center;
-    padding: 20px;
-    color: #cbd5e1;
-    font-size: 12px;
-    line-height: 1.7;
-    text-align: center;
-}
-
-.zz-gesture-video-empty[hidden] {
-    display: none;
+.zz-gesture-source {
+    position: fixed;
+    left: 0;
+    bottom: 0;
+    width: 2px;
+    height: 2px;
+    opacity: 0.01;
+    pointer-events: none;
 }
 
 .zz-gesture-status {
-    padding: 10px 14px;
-    border-top: 1px solid var(--zz-interaction-line);
+    padding: 9px 12px;
     color: var(--zz-interaction-muted);
     font-size: 12px;
-    line-height: 1.6;
+    line-height: 1.55;
 }
 
 .zz-gesture-status strong {
-    display: block;
-    color: var(--zz-interaction-ink);
+    display: none;
 }
 
 .zz-gesture-controls {
@@ -319,6 +322,16 @@ body.zz-keyboard-open .zz-gesture-panel {
 
 .zz-gesture-cursor.is-clicking::after {
     transform: scale(2.4);
+}
+
+.zz-gesture-cursor.is-pinching {
+    border-color: #f59e0b;
+    background: rgba(245, 158, 11, 0.18);
+    box-shadow: 0 0 0 8px rgba(245, 158, 11, 0.18), 0 8px 24px rgba(217, 119, 6, 0.32);
+}
+
+.zz-gesture-cursor.is-pinching::after {
+    background: #d97706;
 }
 
 .zz-gesture-cursor.is-paused {
@@ -456,6 +469,10 @@ body.zz-keyboard-open .zz-gesture-panel {
         right: 12px;
         bottom: calc(var(--zz-kb-height, 0px) + 70px);
         width: min(310px, calc(100vw - 24px));
+    }
+
+    .zz-gesture-panel.is-collapsed {
+        width: min(248px, calc(100vw - 24px));
     }
 
     .zz-keyboard {
