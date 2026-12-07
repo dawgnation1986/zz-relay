@@ -1798,6 +1798,24 @@ a {
     font-size: 12px;
 }
 
+.interaction-speed-field {
+    display: flex;
+    align-items: center;
+    width: 100%;
+    max-width: 420px;
+}
+
+.interaction-speed-field .el-slider {
+    flex: 1;
+    margin-right: 14px;
+}
+
+.interaction-speed-field .form-tip {
+    flex: none;
+    margin-left: 0;
+    font-variant-numeric: tabular-nums;
+}
+
 .settings-page {
     max-width: 860px;
 }

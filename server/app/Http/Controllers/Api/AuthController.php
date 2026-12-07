@@ -232,6 +232,7 @@ class AuthController extends Controller
         $data = $request->validate([
             'virtual_keyboard_enabled' => ['sometimes', 'boolean'],
             'gesture_enabled' => ['sometimes', 'boolean'],
+            'gesture_cursor_speed' => ['sometimes', 'integer', 'between:1,10'],
         ]);
 
         $user = $request->attributes->get('auth_user');
@@ -242,6 +243,9 @@ class AuthController extends Controller
         }
         if ($request->has('gesture_enabled')) {
             $updates['gesture_enabled'] = $request->boolean('gesture_enabled');
+        }
+        if ($request->has('gesture_cursor_speed')) {
+            $updates['gesture_cursor_speed'] = (int) $data['gesture_cursor_speed'];
         }
 
         if (! $updates) {
